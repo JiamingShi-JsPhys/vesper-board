@@ -121,7 +121,7 @@ def main() -> int:
     except Exception:
         pyside6 = "unknown"
 
-    dirty = bool(_git("status", "--porcelain"))
+    dirty = bool(_git("status", "--porcelain", "--untracked-files=no"))
     manifest = {
         "product": "VesperBoard",
         "version": _version(),
