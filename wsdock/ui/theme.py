@@ -7,46 +7,47 @@ import re
 from PySide6.QtGui import QColor, QFont
 
 # ------------------------------------------------------------------ palette
-BG_DEEP = QColor(16, 20, 28, 246)
-BG_CARD = QColor(22, 27, 37, 248)
-BG_ROW = QColor(255, 255, 255, 10)
-BG_ROW_HOVER = QColor(255, 255, 255, 18)
+# Apple glass：近黑底、单一材质、系统蓝与 iOS 状态色。
+BG_DEEP = QColor(5, 5, 6, 248)
+BG_CARD = QColor(11, 11, 13, 242)
+BG_ROW = QColor(255, 255, 255, 14)
+BG_ROW_HOVER = QColor(255, 255, 255, 24)
 BORDER = QColor(255, 255, 255, 26)
-BORDER_SOFT = QColor(255, 255, 255, 14)
+BORDER_SOFT = QColor(255, 255, 255, 15)
 
-TEXT = QColor(237, 241, 248)
-TEXT_SOFT = QColor(178, 188, 204)
-TEXT_MUTED = QColor(126, 138, 158)
+TEXT = QColor(245, 245, 247)
+TEXT_SOFT = QColor(209, 209, 214)
+TEXT_MUTED = QColor(142, 142, 147)
 
-ACCENT = QColor(74, 144, 255)
-ACCENT_2 = QColor(48, 200, 178)
-DANGER = QColor(255, 92, 108)
-WARN = QColor(255, 176, 32)
-OK = QColor(60, 200, 122)
+ACCENT = QColor(10, 132, 255)          # iOS system blue
+ACCENT_2 = QColor(90, 200, 250)        # iOS system teal
+DANGER = QColor(255, 69, 58)           # iOS system red
+WARN = QColor(255, 159, 10)            # iOS system orange
+OK = QColor(48, 209, 88)               # iOS system green
 
 COURSE_COLORS = [
-    QColor(74, 144, 255),
-    QColor(48, 200, 178),
-    QColor(168, 130, 255),
-    QColor(255, 159, 67),
-    QColor(255, 107, 149),
-    QColor(96, 205, 255),
-    QColor(190, 220, 90),
-    QColor(255, 196, 87),
+    QColor(10, 132, 255),
+    QColor(48, 209, 88),
+    QColor(94, 92, 230),
+    QColor(255, 159, 10),
+    QColor(255, 55, 95),
+    QColor(100, 210, 255),
+    QColor(255, 214, 10),
+    QColor(191, 90, 242),
 ]
 
 
 # ------------------------------------------------------------------ modes
 DARK = {
-    "BG_DEEP": QColor(16, 20, 28, 246),
-    "BG_CARD": QColor(22, 27, 37, 248),
-    "BG_ROW": QColor(255, 255, 255, 10),
-    "BG_ROW_HOVER": QColor(255, 255, 255, 18),
+    "BG_DEEP": QColor(5, 5, 6, 248),
+    "BG_CARD": QColor(11, 11, 13, 242),
+    "BG_ROW": QColor(255, 255, 255, 14),
+    "BG_ROW_HOVER": QColor(255, 255, 255, 24),
     "BORDER": QColor(255, 255, 255, 26),
-    "BORDER_SOFT": QColor(255, 255, 255, 14),
-    "TEXT": QColor(237, 241, 248),
-    "TEXT_SOFT": QColor(178, 188, 204),
-    "TEXT_MUTED": QColor(126, 138, 158),
+    "BORDER_SOFT": QColor(255, 255, 255, 15),
+    "TEXT": QColor(245, 245, 247),
+    "TEXT_SOFT": QColor(209, 209, 214),
+    "TEXT_MUTED": QColor(142, 142, 147),
     "INK": "255,255,255",
 }
 
@@ -103,9 +104,9 @@ def apply_palette(app) -> None:
     from PySide6.QtGui import QPalette
     palette = QPalette()
     light = is_light()
-    window = QColor(247, 249, 252) if light else QColor(20, 25, 34)
-    base = QColor(255, 255, 255) if light else QColor(16, 20, 28)
-    text = QColor(26, 32, 44) if light else QColor(237, 241, 248)
+    window = QColor(247, 249, 252) if light else QColor(10, 10, 12)
+    base = QColor(255, 255, 255) if light else QColor(5, 5, 6)
+    text = QColor(26, 32, 44) if light else QColor(245, 245, 247)
     palette.setColor(QPalette.ColorRole.Window, window)
     palette.setColor(QPalette.ColorRole.Base, base)
     palette.setColor(QPalette.ColorRole.AlternateBase, base)
@@ -174,6 +175,50 @@ def install_qss_hook() -> None:
     _QSS_HOOKED = True
 
 
+def card_bg() -> str:
+    """卡片底色：深色是一层薄白玻璃，浅色是纯白——靠明度差分层，不靠描边。"""
+    return "#ffffff" if is_light() else "rgba(255,255,255,0.055)"
+
+
+def card_border() -> str:
+    return "rgba(20,26,38,0.07)" if is_light() else "rgba(255,255,255,0.08)"
+
+
+def glass_bg(alpha: int = 16) -> str:
+    """侧栏 / 浮层的玻璃材质；Qt 没有 backdrop-filter，用半透明白 + 细描边模拟。"""
+    if is_light():
+        return "rgba(255,255,255,225)"
+    return "rgba(255,255,255,0.%02d)" % max(1, min(alpha, 99))
+
+
+def page_colors() -> tuple[QColor, QColor]:
+    """窗口底色：Apple 式的近黑画布，顶部只留一层很轻的光。"""
+    if is_light():
+        return QColor("#fbfcfe"), QColor("#eef2f8")
+    return QColor("#0b0b0e"), QColor("#050506")
+
+
+def menu_qss() -> str:
+    """QMenu 的显式配色。
+
+    Windows 11 的 Qt 样式在浅色应用配色下仍会用系统深色来画菜单文字，
+    结果是白字 + 浅底（截图里几乎看不见）。这里把背景/文字/选中态全部
+    写死成当前主题的颜色，不依赖 style 对 palette 的解释。
+    """
+    text = TEXT.name()
+    muted = TEXT_MUTED.name()
+    hover = accent_rgba(0.14) if is_light() else "rgba(255,255,255,0.10)"
+    return (
+        "QMenu { background: %s; color: %s; border: 1px solid %s;"
+        " border-radius: 10px; padding: 6px; }"
+        "QMenu::item { padding: 6px 26px 6px 30px; border-radius: 6px; color: %s; }"
+        "QMenu::item:selected { background: %s; color: %s; }"
+        "QMenu::item:disabled { color: %s; }"
+        "QMenu::separator { height: 1px; background: %s; margin: 5px 8px; }"
+        % (card_bg(), text, card_border(), text, hover, text, muted, card_border())
+    )
+
+
 def course_color(seed: int | str) -> QColor:
     key = str(seed)
     value = sum((i + 1) * ord(ch) for i, ch in enumerate(key))
@@ -181,7 +226,17 @@ def course_color(seed: int | str) -> QColor:
 
 
 def font(size: float = 9, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    f = QFont("Microsoft YaHei UI", int(round(size)))
+    f = QFont()
+    # Apple 式拉丁字形优先，中文交给雅黑/系统字体兜底。
+    try:
+        f.setFamilies(["Segoe UI Variable", "SF Pro Display", "Helvetica Neue",
+                       "Microsoft YaHei UI", "Noto Sans SC", "Noto Sans"])
+    except Exception:
+        f.setFamily("Microsoft YaHei UI")
+    try:
+        f.setPointSizeF(float(size))
+    except Exception:
+        f.setPointSize(int(round(size)))
     f.setWeight(weight)
     f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     return f
@@ -191,40 +246,47 @@ def rgba(color: QColor, alpha: int) -> str:
     return f"rgba({color.red()},{color.green()},{color.blue()},{alpha})"
 
 
+def accent_rgba(alpha: float) -> str:
+    """系统蓝 + 0..1 透明度；输出 0..255 整数 alpha，避免 Qt 对浮点 alpha 的截断。"""
+    value = max(0, min(255, int(round(255 * float(alpha)))))
+    return rgba(ACCENT, value)
+
+
+def accent_hover() -> str:
+    """主按钮悬停色；集中一处，别在各页面散落 #3395ff。"""
+    return "#3395ff"
+
+
 # --------------------------------------------------------------------- QSS
 SCROLL_QSS = """
 QScrollArea { background: transparent; border: none; }
 QScrollBar:vertical {
-    background: transparent; width: 6px; margin: 2px 0 2px 0;
+    background: transparent; width: 5px; margin: 2px 0 2px 0;
 }
 QScrollBar::handle:vertical {
-    background: rgba(255,255,255,40); border-radius: 3px; min-height: 28px;
+    background: __INK30__; border-radius: 3px; min-height: 28px;
 }
-QScrollBar::handle:vertical:hover { background: rgba(255,255,255,70); }
+QScrollBar::handle:vertical:hover { background: __INK60__; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 """
 
 BUTTON_QSS = """
 QPushButton {
-    color: %(text)s;
-    background: rgba(255,255,255,16);
-    border: 1px solid rgba(255,255,255,28);
-    border-radius: 8px;
+    color: __TEXT__;
+    background: __INK16__;
+    border: 1px solid __INK28__;
+    border-radius: 15px;
     padding: 5px 12px;
 }
-QPushButton:hover { background: rgba(255,255,255,30); }
-QPushButton:pressed { background: rgba(255,255,255,12); }
-QPushButton:disabled { color: rgba(255,255,255,60); }
+QPushButton:hover { background: __INK30__; }
+QPushButton:pressed { background: __INK12__; }
+QPushButton:disabled { color: __MUTED__; }
 QPushButton#primary {
-    background: %(accent)s;
+    background: __ACCENT__;
     border: none;
     color: white;
     font-weight: 600;
 }
-QPushButton#primary:hover { background: %(accent_hover)s; }
-""" % {
-    "text": "rgba(237,241,248,230)",
-    "accent": "rgb(74,144,255)",
-    "accent_hover": "rgb(96,160,255)",
-}
+QPushButton#primary:hover { background: %s; }
+""" % accent_hover()

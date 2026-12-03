@@ -70,7 +70,41 @@ def set_cookies(jar, base_url: str, cookies: dict) -> None:
     for name, value in cookies.items():
         if name is None or value is None:
             continue
-        jar.set(str(name), str(value), domain=host, path="/")
+        jar.set(str(name), str(value), domain=host, path="/", secure=True)
+
+
+def snapshot_cookies(jar, host_suffix: str = "") -> list[dict]:
+    """把 jar 里的 cookie 连同属性一起导出，供加密落盘后回放。
+
+    ``requests`` 的 Cookie 对象把 HttpOnly / SameSite 放在 ``_rest`` 里；
+    不取出来，静默续期回放到 QtWebEngine 时就会丢掉这些属性。
+    """
+    out: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+    for cookie in jar:
+        domain = (cookie.domain or "").lstrip(".").lower()
+        if host_suffix and not in_domain(domain, host_suffix):
+            continue
+        key = (cookie.name, cookie.path or "/", domain)
+        if key in seen:
+            continue
+        seen.add(key)
+        rest = {str(k).lower(): v for k, v in (getattr(cookie, "_rest", None) or {}).items()}
+        same_site = rest.get("samesite")
+        if same_site is not None:
+            same_site = str(same_site).strip('"') or None
+        expires = cookie.expires
+        out.append({
+            "name": cookie.name,
+            "value": cookie.value,
+            "domain": cookie.domain or domain,
+            "path": cookie.path or "/",
+            "secure": bool(cookie.secure),
+            "http_only": "httponly" in rest,
+            "same_site": same_site,
+            "expires": int(expires) if isinstance(expires, (int, float)) else None,
+        })
+    return out
 
 
 class TransferSession(requests.Session):

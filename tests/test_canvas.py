@@ -118,6 +118,83 @@ def test_401_becomes_readable_error():
             client._get_json("/api/v1/courses")
 
 
+# ----------------------------------------------------- 重定向与线程隔离
+class FakeSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.headers: dict = {}
+        self.calls: list[tuple] = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        return self.responses.pop(0)
+
+
+def _redirect(location: str):
+    return resp(302, headers={"Location": location})
+
+
+def test_request_follows_same_origin_https_redirect():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    client.session = FakeSession([
+        _redirect("/api/v1/courses?page=2"),
+        resp(200, {"ok": True}),
+    ])
+
+    out = client._request("GET", "/api/v1/courses")
+
+    assert out.status_code == 200
+    assert client.session.calls[0][2]["allow_redirects"] is False
+    assert client.session.calls[1][1] == (
+        "https://canvas.example.edu/api/v1/courses?page=2")
+
+
+def test_request_refuses_http_downgrade_redirect():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    client.session = FakeSession([
+        _redirect("http://canvas.example.edu/api/v1/courses"),
+    ])
+
+    with pytest.raises(CanvasError, match="不安全的重定向"):
+        client._request("GET", "/api/v1/courses")
+
+
+def test_request_refuses_cross_origin_redirect():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    client.session = FakeSession([
+        _redirect("https://evil.example/collect"),
+    ])
+
+    with pytest.raises(CanvasError, match="不安全的重定向"):
+        client._request("GET", "/api/v1/courses")
+
+
+def test_request_refuses_redirect_on_write():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    client.session = FakeSession([
+        _redirect("https://canvas.example.edu/login"),
+    ])
+
+    with pytest.raises(CanvasError, match="写入请求"):
+        client._request("POST", "/api/v1/courses/1/assignments")
+
+
+def test_pool_gets_its_own_session():
+    client = CanvasClient("https://canvas.example.edu", "tok",
+                          cookies={"_session": "abc"})
+
+    clone = client._clone_session()
+    assert clone is not client.session
+    assert clone.headers.get("Authorization") == "Bearer tok"
+    assert {c.name: c.value for c in clone.cookies} == {"_session": "abc"}
+    clone.close()
+
+    with client._pool_scope() as scoped:
+        assert scoped is not client.session
+        assert client._active_session() is scoped
+    assert client._active_session() is client.session
+
+
 def test_session_auth_adds_csrf_only_for_writes():
     client = CanvasClient("https://canvas.example.edu", cookies={"_canvas_session": "abc"})
     client.csrf = "csrf-123"
@@ -312,3 +389,54 @@ def test_safe_filename_handles_windows_quirks():
     assert _safe_filename("..", "fallback") == "fallback"
     long_name = _safe_filename("x" * 400 + ".pdf", "f")
     assert len(long_name) <= 165 and long_name.endswith(".pdf")
+
+
+def test_course_list_is_fetched_once_per_client():
+    """assignments / grades / 公告共用同一份课程列表（审计 O3）。"""
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    calls = []
+
+    def fake_paginate(path, params=None):
+        calls.append((path, params))
+        return [{"id": 1, "name": "微积分",
+                 "enrollments": [{"computed_current_score": 90}]}]
+
+    client._paginate = fake_paginate          # type: ignore[assignment]
+    assert client.courses() == client.courses()
+    assert len(calls) == 1
+    assert "total_scores" in calls[0][1]["include[]"]
+
+
+def test_grades_reuse_the_cached_course_rows(monkeypatch):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    calls = []
+
+    def fake_paginate(path, params=None):
+        calls.append(path)
+        return [{"id": 1, "name": "微积分",
+                 "enrollments": [{"computed_current_score": 90}]}]
+
+    client._paginate = fake_paginate          # type: ignore[assignment]
+    monkeypatch.setattr(client, "_graded_items", lambda cid: [])
+    grades = client.grades()
+    assert len(calls) == 1                   # 只拉了课程列表，没有第二次 courses
+    assert grades[0].current == 90
+
+
+def test_external_download_rejects_http_redirect(tmp_path):
+    from wsdock.models import Attachment
+
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    attachment = Attachment(id=3, name="a.pdf", size=1,
+                            url="https://files.example.net/a.pdf")
+
+    class Redirect:
+        status_code = 302
+        headers = {"Location": "http://files.example.net/a.pdf"}
+
+        def close(self):
+            pass
+
+    with patch("wsdock.canvas.TransferSession.get", lambda *a, **k: Redirect()):
+        with pytest.raises(CanvasError, match="非 https"):
+            client.download(attachment, tmp_path)

@@ -17,11 +17,33 @@ def _file():
     return paths.data_dir() / "archived.json"
 
 
+# 归档文件在两次写入之间不会变；`load()` 之前每次调用都要 AES-GCM 解密 + 解析
+# 全量 JSON，一轮刷新里被调用十几次（角标、悬停、作业页……）。按文件戳缓存，
+# 写入时失效（审计 O2）。
+_CACHE: tuple[object, dict[str, dict]] | None = None
+
+
+def _stamp() -> object:
+    path = _file()
+    try:
+        stat = path.stat()
+        return str(path), stat.st_mtime_ns, stat.st_size
+    except OSError:
+        return str(path), None, None
+
+
 def load() -> dict[str, dict]:
+    global _CACHE
+    stamp = _stamp()
+    if _CACHE is not None and _CACHE[0] == stamp:
+        return _CACHE[1]
     data = vault.read_json("archived", _file(), {})
     if not isinstance(data, dict):
-        return {}
-    return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+        result: dict[str, dict] = {}
+    else:
+        result = {str(k): v for k, v in data.items() if isinstance(v, dict)}
+    _CACHE = (stamp, result)
+    return result
 
 
 def ids() -> set[int]:
@@ -87,7 +109,9 @@ def entries() -> list[Assignment]:
 
 
 def _write(data: dict) -> None:
+    global _CACHE
     try:
         vault.write_json("archived", _file(), data)
-    except OSError:
+        _CACHE = None
+    except (OSError, vault.VaultError):
         pass

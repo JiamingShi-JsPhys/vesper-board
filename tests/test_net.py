@@ -33,13 +33,14 @@ def test_in_domain_is_suffix_not_substring():
     assert not in_domain("westlake.edu.cn", "")
 
 
-def test_set_cookies_binds_domain():
+def test_set_cookies_binds_domain_and_marks_secure():
     jar = RequestsCookieJar()
     set_cookies(jar, "https://canvas.example.edu/api/v1", {"_session": "abc"})
     cookies = list(jar)
     assert len(cookies) == 1
     assert cookies[0].domain == "canvas.example.edu"
     assert cookies[0].path == "/"
+    assert cookies[0].secure is True
 
 
 def test_dedupe_drops_cookies_without_domain():

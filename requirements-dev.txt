@@ -1,0 +1,4 @@
+# 只用于开发/打包：图标生成（make_icon.py）与美术工具（tools/）。
+-r requirements.txt
+Pillow>=10.0
+numpy>=1.26

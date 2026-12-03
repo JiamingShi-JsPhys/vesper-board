@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import (QEvent, QLockFile, QPoint, QRect, QRectF, QSize, Qt,
-                            QTimer, Signal)
+from PySide6.QtCore import (QCoreApplication, QEvent, QLockFile, QPoint, QRect,
+                            QRectF, QSize, Qt, QTimer, Signal)
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import (
     QAction, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
@@ -17,8 +19,10 @@ from PySide6.QtWidgets import (
     QApplication, QMenu, QSystemTrayIcon, QWidget,
 )
 
+from wsdock import agenda as agenda_mod
 from wsdock import archive, paths, reminders, security, vault
 from wsdock import i18n
+from wsdock.timefmt import fmt_relative
 from wsdock.i18n import set_language, t
 from wsdock import autostart as autostart_mod
 from wsdock import session as session_store
@@ -27,7 +31,7 @@ from wsdock.schedule import badge_left, human_left, in_quiet_hours
 from wsdock.settings import Settings
 from wsdock.ui import theme
 from wsdock.ui.ball import Ball
-from wsdock.ui.panel import Panel
+from wsdock.ui.localize import localize_widget
 from wsdock.worker import Worker
 
 log = logging.getLogger("wsdock")
@@ -166,6 +170,7 @@ class SpeechBubble(QWidget):
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTransparentForInput
             | Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -291,12 +296,11 @@ class Dock(QWidget):
         self.ball.set_pet_size(int(getattr(settings, "pet_size", 92) or 92))
         self.ball.set_glow(bool(getattr(settings, "pet_glow", False)))
         self.ball.set_badge(bool(getattr(settings, "show_badge", False)))
-        self.panel = Panel(settings)
-        self.panel.set_user_name(getattr(settings, "user_name", "") or "")
+        self.shell = None                     # 看板窗口，第一次要用时再建
+        self._snapshot = None
         self.toast = Toast()
         self.tip = HoverTip()
         self.bubble = SpeechBubble()
-        self.panel.installEventFilter(self)
         self._speech_key = ""
         self._speech_at = 0.0
         self._first_snap = True
@@ -317,6 +321,12 @@ class Dock(QWidget):
         self._focus_timer = QTimer(self)
         self._focus_timer.setInterval(1000)
         self._focus_timer.timeout.connect(self._tick_focus)
+        # 设置落盘 / worker 重载都走 400ms 防抖：拖一次大小滑块会发几十次
+        # changed，以前每次都 AES-GCM 写盘 + 重新拉数据（审计 O4）。
+        self._settings_timer = QTimer(self)
+        self._settings_timer.setSingleShot(True)
+        self._settings_timer.setInterval(400)
+        self._settings_timer.timeout.connect(self._flush_settings)
 
         self._wire()
         self._reminder_timer.start()
@@ -338,44 +348,70 @@ class Dock(QWidget):
         self.worker.downloaded.connect(self._on_downloaded)
         self.worker.log.connect(self._append_log)
         self.worker.auth_expired.connect(self._on_auth_expired)
-        self._wire_panel()
 
-    def _wire_panel(self) -> None:
-        p = self.panel
-        p.submit_requested.connect(self._on_submit)
-        p.refresh_requested.connect(self.worker.kick)
-        p.settings_requested.connect(self._open_settings)
-        p.open_url.connect(self._open_url)
-        p.detail_requested.connect(self.worker.request_detail)
-        p.download_requested.connect(self.worker.request_download)
-        p.submit_confirmed.connect(self._on_submit_confirmed)
-        p.archive_changed.connect(self.worker.kick)
-        p.export_requested.connect(self._export_ics)
-        p.focus_requested.connect(self._start_focus)
-        p.remind_requested.connect(self._remind)
-        p.login_requested.connect(self._on_login_requested)
-        p.settings_changed.connect(self._on_settings_changed)
-        p.moved.connect(self._follow_ball)
-        p.scheduled_remind.connect(self._on_scheduled_remind)
-        p.scheduled_remind_at.connect(self._on_scheduled_remind_at)
-        p.close_requested.connect(self._close_panel)
-        p.login_done.connect(lambda _mode: self.worker.kick())
-        self.worker.busy.connect(p.set_busy)
-        self.worker.detail_ready.connect(p.show_detail)
-        snap = getattr(self, "_snapshot", None)
-        if snap is not None:
-            p.apply_snapshot(snap)
+    # ------------------------------------------------------------ 看板窗口
+    def _ensure_shell(self) -> "Shell":
+        """看板窗口只建一次；数据、写操作、登录都接在 Dock 上。"""
+        if getattr(self, "shell", None) is None:
+            from wsdock.ui.shell import Shell
+            self.shell = Shell(on_refresh=self.worker.kick,
+                               on_detail=self.worker.request_detail,
+                               on_submit=self.worker.request_submit,
+                               on_download=self.worker.request_download,
+                               settings=self.settings)
+            self.shell.login_requested.connect(self._on_shell_login)
+            self.shell.settings_changed.connect(self._on_settings_changed)
+            self.shell.export_requested.connect(self._export_ics)
+            self.worker.detail_ready.connect(self.shell.show_detail)
+            self.worker.submitted.connect(self.shell.on_submit_result)
+            self.worker.downloaded.connect(self.shell.on_download_result)
+            if self._snapshot is not None:
+                self.shell.apply_snapshot(self._snapshot)
+        return self.shell
 
-    def _rebuild_panel(self) -> None:
-        """换主题后整块重建：颜色是建控件时写死的，只能重来一遍。"""
-        was_open = self.panel.isVisible()
-        self.panel.hide()
-        self.panel.deleteLater()
-        self.panel = Panel(self.settings)
-        self._wire_panel()
-        self._set_native_level(self.panel, "top" if (self.settings.window_level or "top") == "top" else "normal")
-        if was_open:
-            self.panel.popup(self.ball.frameGeometry())
+    def _toggle_panel(self) -> None:
+        """点球 / 托盘 / 快捷方式：总是把主窗口叫到最前，不再第二次点击就收起。"""
+        self.show_main()
+
+    def show_main(self) -> None:
+        shell = self._ensure_shell()
+        # 被最小化时必须 showNormal；普通 show() 不会把它从任务栏还原。
+        if shell.isMinimized():
+            shell.showNormal()
+        else:
+            shell.show()
+        # 窗口被拖到屏幕外时也拉回来
+        try:
+            screen = QApplication.screenAt(shell.frameGeometry().center())                 or QApplication.primaryScreen()
+        except Exception:
+            screen = QApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            if not area.intersects(shell.frameGeometry()):
+                shell.move(area.center() - shell.rect().center())
+        shell.raise_()
+        shell.activateWindow()
+        # 从后台进程/托盘唤醒时，Qt 的 activateWindow 有时会被 Windows 前台锁挡掉。
+        if sys.platform.startswith("win"):
+            try:
+                import ctypes
+                u32 = ctypes.windll.user32
+                u32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                u32.ShowWindow.restype = ctypes.c_bool
+                u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+                u32.SetForegroundWindow.restype = ctypes.c_bool
+                u32.BringWindowToTop.argtypes = [ctypes.c_void_p]
+                u32.BringWindowToTop.restype = ctypes.c_bool
+                hwnd = ctypes.c_void_p(int(shell.winId()))
+                # Qt 不知道窗口被系统隐藏时，show() 可能不会真的 ShowWindow；
+                # SW_RESTORE 同时处理最小化和“外部隐藏”。
+                u32.ShowWindow(hwnd, 9)
+                u32.SetForegroundWindow(hwnd)
+                u32.BringWindowToTop(hwnd)
+            except Exception:
+                pass
+        # 球是置顶窗口，别被刚弹出的窗口压下去
+        self.ball.raise_()
 
     def _place_ball(self) -> None:
         screen = QApplication.primaryScreen().availableGeometry()
@@ -392,8 +428,12 @@ class Dock(QWidget):
         self.tray = QSystemTrayIcon(make_icon(), self)
         self.tray.setToolTip("晚星看板 · Vesper Board")
         menu = QMenu()
-        act_open = QAction("打开面板", self)
+        act_open = QAction("打开看板窗口", self)
         act_open.triggered.connect(self._toggle_panel)
+        self.act_ball = QAction("显示悬浮球", self)
+        self.act_ball.setCheckable(True)
+        self.act_ball.setChecked(bool(getattr(self.settings, "show_ball", True)))
+        self.act_ball.triggered.connect(self._on_toggle_ball)
         act_refresh = QAction("立即刷新", self)
         act_refresh.triggered.connect(self.worker.kick)
         act_settings = QAction("设置…", self)
@@ -401,6 +441,7 @@ class Dock(QWidget):
         act_quit = QAction("退出", self)
         act_quit.triggered.connect(self.shutdown)
         menu.addAction(act_open)
+        menu.addAction(self.act_ball)
         menu.addAction(act_refresh)
         menu.addSeparator()
         menu.addAction(act_settings)
@@ -417,6 +458,8 @@ class Dock(QWidget):
         menu.addSeparator()
         menu.addAction(act_quit)
         menu.aboutToShow.connect(self._sync_level_actions)
+        menu.setStyleSheet(theme.menu_qss())
+        localize_widget(menu)
         self._tray_menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(
@@ -425,10 +468,19 @@ class Dock(QWidget):
         self.tray.show()
 
     def start(self) -> None:
-        self.ball.show()
+        # 正常应用的主窗口先起来；悬浮球只是旁边的附件。
+        shell = self._ensure_shell()
+        shell.show()
+        shell.raise_()
+        shell.activateWindow()
+        logging.getLogger("wsdock.perf").info(
+            "主窗口: visible=%s size=%s title=%s hwnd=%s",
+            shell.isVisible(), shell.size(), shell.windowTitle(), int(shell.winId()))
+
         self.ball.set_skin(getattr(self.settings, "pet_skin", ""))
         self.ball.set_pet_size(int(getattr(self.settings, "pet_size", 92) or 92))
         self._apply_level(self.settings.window_level or "top", persist=False)
+        self._apply_ball_visibility()
         force_setup = "--setup" in sys.argv
         if force_setup or not session_store.has_any_canvas_auth():
             self._open_settings(first_run=True)
@@ -439,10 +491,14 @@ class Dock(QWidget):
                     self.settings.save()
                 except OSError:
                     pass
-                QTimer.singleShot(900, lambda: self.panel.start_first_login("canvas"))
-        elif not session_store.has_ams_session():
-            # Canvas 还在、AMS 掉了：后台悄悄补一次，不打扰
-            QTimer.singleShot(1200, lambda: self._silent_relogin("ams"))
+                QTimer.singleShot(900, self._on_login_requested)
+        elif (session_store.load_cookie_records()
+              and (not session_store.has_ams_session()
+                   or (session_store.auth_age_seconds() or 0) > 6 * 3600)):
+            # 关掉一段时间后 Canvas/AMS 的会话可能先过期，而统一身份认证那层
+            # （IAM 的 usk）还在。启动时先在后台走一遍隐藏的 SSO：能免密就
+            # 把两个会话一起续上，续不上也只是静默失败，不弹窗。
+            QTimer.singleShot(1200, lambda: self._silent_relogin("canvas"))
         self.worker.start()
 
     # ---------------------------------------------------------------- actions
@@ -486,42 +542,8 @@ class Dock(QWidget):
             reminders.remove(item["id"])
 
     def _follow_pet(self) -> None:
-        """拖着人物走时，面板跟着一起走（保持打开时的相对位置）。"""
-        if self._syncing or self._ball_offset is None or not self.panel.isVisible():
-            return
-        self._syncing = True
-        try:
-            top_right = self.ball.pos() - self._ball_offset
-            self.panel.move(top_right.x() - self.panel.width() + 1, top_right.y())
-        finally:
-            self._syncing = False
-
-    def _follow_ball(self) -> None:
-        """面板被拖动/缩放时，让球跟着面板右上角走，保持原来的相对位置。"""
-        if self._syncing:
-            return
-        if self.panel.isVisible() and self._ball_offset is not None:
-            target = self.panel.geometry().topRight() + self._ball_offset
-            self.ball.move(target)
-
-    def _close_panel(self) -> None:
-        self.panel.hide()
-        self._ball_offset = None
-
-    def _toggle_panel(self) -> None:
-        self.panel.toggle_near(self.ball.frameGeometry())
-        if self.panel.isVisible():
-            self.bubble.hide()
-            # 记下球相对面板右上角的偏移，之后面板一挪球就跟着
-            self._ball_offset = self.ball.pos() - self.panel.geometry().topRight()
-        else:
-            self._ball_offset = None
-        # 面板是普通窗口，球是置顶窗口；开合时把球重新提到最前，
-        # 免得某些窗口管理器在激活面板时把它压下去。
-        self.ball.raise_()
-        level = self.settings.window_level or "top"
-        self._set_native_level(self.ball, level)
-        self._set_native_level(self.panel, "top" if level == "top" else "normal")
+        """拖着人物走：没有面板了，球就是唯一的悬浮件。"""
+        pass
 
     # ------------------------------------------------------------ reminders
     @staticmethod
@@ -648,6 +670,39 @@ class Dock(QWidget):
             return ""
         return "%s（%s）" % (title, human_left((due - now).total_seconds()))
 
+    def _pending_count(self, snap: Snapshot) -> tuple[int, bool]:
+        """(还要交几件，24 小时内有没有急件)。原来在 Panel 里，搬到这。"""
+        if not snap:
+            return 0, False
+        items = self._active(snap)
+        now = datetime.now()
+        built = agenda_mod.build(items, now)
+        return built.actionable, built.urgent
+
+    def _hover_summary(self) -> str:
+        """球悬停条的一句摘要：在上课 / 下一节 / 下一件要交的。"""
+        snap = self._snapshot
+        if not snap:
+            return ""
+        if snap.ams_ok and snap.lessons:
+            now = datetime.now()
+            for lesson in snap.lessons:
+                if lesson.start and lesson.end and lesson.start <= now <= lesson.end:
+                    where = f" · {lesson.location}" if lesson.location else ""
+                    return t("hover.in_class") % (lesson.start.strftime("%H:%M"),
+                                                  lesson.end.strftime("%H:%M"), where)
+            upcoming = [l for l in snap.lessons if l.start and l.start > now]
+            if upcoming:
+                nxt = upcoming[0]
+                return t("hover.next_class") % (nxt.start.strftime("%H:%M"), nxt.title)
+        active = self._active(snap)
+        active.sort(key=lambda a: (a.due_at is None, a.due_at or datetime.now()))
+        if active and not active[0].is_submitted:
+            item = active[0]
+            when = fmt_relative(item.due_at) if item.due_at else t("time.nodeadline")
+            return f"下一件 {when} · {item.title}"
+        return ""
+
     def _badge_text(self, snap: Snapshot) -> str | None:
         """角标口径：默认是待交数量；选了 due 就显示离最近截止还有多久。"""
         if getattr(self.settings, "badge_mode", "count") != "due":
@@ -684,24 +739,41 @@ class Dock(QWidget):
             return
         try:
             from wsdock.ui.login import LoginWindow
-        except Exception:
+        except Exception as exc:
+            logging.getLogger("wsdock.perf").warning(
+                "静默续期窗口不可用：%s", exc, exc_info=True)
             return
         window = LoginWindow(mode)
         window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         window.succeeded.connect(self._on_silent_login)
         window.show()          # WA_DontShowOnScreen：不可见、不抢焦点
         self._relogin_window = window
+        self._set_login_refreshing(True)
         logging.getLogger("wsdock.perf").info("静默续期（%s）…", mode)
         QTimer.singleShot(15000, lambda: self._end_silent_login(window))
 
     def _on_silent_login(self, mode: str, payload: dict) -> None:
-        from wsdock import session as session_store
+        self._on_login_payload(mode, payload)
+
+    def _on_login_payload(self, mode: str, payload: dict) -> None:
+        """登录窗成功后的唯一落盘入口——可见登录和静默续期都走这里。
+
+        之前可见登录只 kick 了 worker，没有把新 cookie 写进 canvas_session.bin /
+        ams_session.bin，worker 继续拿旧会话请求，就表现为「重新登录了还是断」。
+        """
         cookies = (payload or {}).get("cookies") or {}
-        if mode == "canvas":
-            session_store.save_cookies(cookies)
-        else:
-            session_store.save_ams_cookies(cookies)
+        if cookies:
+            if mode == "ams":
+                session_store.save_ams_cookies(cookies)
+            else:
+                session_store.save_cookies(cookies)
+        self._set_login_refreshing(False)
         self.worker.kick()
+
+    def _set_login_refreshing(self, refreshing: bool) -> None:
+        shell = getattr(self, "shell", None)
+        if shell is not None and hasattr(shell, "set_login_refreshing"):
+            shell.set_login_refreshing(refreshing)
 
     def _end_silent_login(self, window) -> None:
         try:
@@ -710,8 +782,7 @@ class Dock(QWidget):
             pass
         if self._relogin_window is window:
             self._relogin_window = None
-        if not session_store.has_any_canvas_auth():
-            self.panel.set_needs_login(True)
+        self._set_login_refreshing(False)
 
     def _on_busy(self, busy: bool) -> None:
         self._busy = bool(busy)
@@ -765,7 +836,7 @@ class Dock(QWidget):
     def _export_ics(self) -> None:
         from wsdock.ics import build_ics
 
-        snap = self.panel.snapshot()
+        snap = self._snapshot
         if snap is None:
             self.toast.show_text("还没有数据，先刷新一次", self.ball.frameGeometry())
             return
@@ -798,13 +869,13 @@ class Dock(QWidget):
         self._maybe_daily_brief(snap)
         if getattr(snap, "user_name", "") and snap.user_name != getattr(self.settings, "user_name", ""):
             self.settings.user_name = snap.user_name
-            self.panel.set_user_name(snap.user_name)
             try:
                 self.settings.save()
             except OSError:
                 pass
-        self.panel.apply_snapshot(snap)
-        count, urgent = self.panel.pending_count()
+        if getattr(self, "shell", None) is not None:
+            self.shell.apply_snapshot(snap)
+        count, urgent = self._pending_count(snap)
         self.ball.set_state(count, urgent, snap.canvas_ok, self._badge_text(snap))
         tip = "晚星看板 · Vesper Board"
         if snap.canvas_ok:
@@ -815,59 +886,124 @@ class Dock(QWidget):
         self.tray.setToolTip(tip)
         self._speak_snapshot(snap, count, urgent)
 
-    def _on_submit(self, assignment: Assignment) -> None:
-        # 文件在面板里一行一行挑，全部挑好再一次性提交（Canvas 那种）
-        self.panel.show_submit(assignment)
-
     def _on_submitted(self, result: dict) -> None:
         # 提交成功与否都留一行日志，出问题时能直接看到 Canvas 的原话
         self._append_log("提交结果：%s" % result.get("message", ""))
         if result.get("ok"):
-            self.panel.mark_submitted(result.get("assignment"))
             self.worker.kick()
         message = result.get("message", "完成")
         self.toast.show_text(message, self.ball.frameGeometry(),
                              msec=4200 if result.get("ok") else 6000)
-        if not self.panel.isVisible():
+        if self.shell is None or not self.shell.isVisible():
             self.tray.showMessage("Vesper Board", message, QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def _on_downloaded(self, result: dict) -> None:
         message = result.get("message", "完成")
         self.toast.show_text(message, self.ball.frameGeometry(),
                              msec=4200 if result.get("ok") else 6000)
-        if not self.panel.isVisible():
+        if self.shell is None or not self.shell.isVisible():
             self.tray.showMessage("Vesper Board", message,
                                   QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def _open_settings(self, first_run: bool = False) -> None:
-        if not self.panel.isVisible():
-            self.panel.popup(self.ball.frameGeometry())
-        self.panel.show_settings()
+        """设置就是看板窗口里的设置页。"""
+        shell = self._ensure_shell()
+        shell.open_page("settings")
+        shell.show()
+        shell.raise_()
+        shell.activateWindow()
+
+    def _on_shell_login(self, mode: str) -> None:
+        """从主窗口点登录：开一个看得见的登录窗，成功后立刻刷新。"""
+        try:
+            from wsdock.ui.login import LoginWindow
+        except Exception:
+            return
+        self._cancel_silent_login()
+        window = LoginWindow(mode)
+        window.succeeded.connect(self._on_login_payload)
+        window.show()
+        window.raise_()
+        self._shell_login = window
 
     def _on_login_requested(self) -> None:
-        self._open_settings()
-        self.panel.start_first_login("canvas")
+        """从球/托盘点登录：直接开登录窗，成功后刷新。"""
+        try:
+            from wsdock.ui.login import LoginWindow
+        except Exception:
+            return
+        self._cancel_silent_login()
+        window = LoginWindow("canvas")
+        window.succeeded.connect(self._on_login_payload)
+        window.show()
+        window.raise_()
+        self._shell_login = window
+
+    def _cancel_silent_login(self) -> None:
+        """用户主动点登录时，先收掉后台那个不可见的续期窗，避免两个登录窗打架。"""
+        window = self._relogin_window
+        if window is None:
+            return
+        try:
+            window.close()
+        except RuntimeError:
+            pass
+        self._relogin_window = None
+        self._set_login_refreshing(False)
 
     def _on_settings_changed(self) -> None:
-        try:
-            self.settings.save()
-        except OSError:
-            pass
+        # 落盘和 worker 重载合并到 400ms 后执行；拖动过程中只做便宜的即时预览。
+        self._settings_timer.start()
         self.ball.set_skin(getattr(self.settings, "pet_skin", ""))
         self.ball.set_pet_size(int(getattr(self.settings, "pet_size", 92) or 92))
         self.ball.set_glow(bool(getattr(self.settings, "pet_glow", False)))
         self.ball.set_badge(bool(getattr(self.settings, "show_badge", False)))
-        before_mode = theme.MODE
-        if theme.apply_mode(getattr(self.settings, "theme_mode", "system")) != before_mode:
-            theme.apply_palette(QApplication.instance())
-            self._rebuild_panel()
-        # 换形象 / 改大小只动小人，面板留在原地看着不动：
-        # 这里只重算一下跟随用的偏移，不重新弹面板（否则窗口会"跳"一下）
-        if self.panel.isVisible():
-            self._ball_offset = self.ball.pos() - self.panel.geometry().topRight()
+        self._apply_ball_visibility()
+        before = theme.MODE
+        theme.apply_mode(getattr(self.settings, "theme_mode", "system"))
+        theme.apply_palette(QApplication.instance())
+        if getattr(self, "_tray_menu", None) is not None:
+            # 托盘菜单是常驻对象，换主题后要重新套一遍配色；语言同理。
+            self._tray_menu.setStyleSheet(theme.menu_qss())
+            localize_widget(self._tray_menu)
+        if self.shell is not None:
+            if theme.MODE != before:
+                # 颜色在控件创建时就写进了 QSS，换主题只能整窗重建。
+                QTimer.singleShot(0, self._rebuild_shell)
+            else:
+                self.shell.update()
         self._apply_level(self.settings.window_level or "top", persist=False)
+
+    def _flush_settings(self) -> None:
+        """一次设置变更的收尾：落盘 + 让 worker 用新设置重拉。"""
+        try:
+            self.settings.save()
+        except OSError:
+            pass
         self.worker.reload(self.settings)
         self.worker.kick()
+
+    def _rebuild_shell(self) -> None:
+        was_open = self.shell is not None and self.shell.isVisible()
+        # 换主题会重建整窗；重建后回到用户原来那一页，而不是甩回「今天」。
+        key = "today"
+        section = ""
+        if self.shell is not None:
+            key = getattr(self.shell, "_current_key", "today") or "today"
+            if key == "settings":
+                section = self.shell.settings_page.current_section()
+            self.shell.hide()
+            self.shell.deleteLater()
+            self.shell = None
+        if was_open:
+            shell = self._ensure_shell()
+            shell.show()
+            shell.raise_()
+            shell.activateWindow()
+            if key != "today":
+                shell.open_page(key)
+                if key == "settings" and section:
+                    shell.settings_page.show_section(section)
 
     def _on_submit_confirmed(self, assignment, paths) -> None:
         files = paths if isinstance(paths, (list, tuple)) else [paths]
@@ -884,10 +1020,7 @@ class Dock(QWidget):
         if parsed.scheme() not in ("http", "https") or not parsed.host():
             self._append_log(f"拒绝打开非 http(s) 链接：{url[:60]}")
             return
-        # 浏览器启动后会抢焦点，面板会误以为你切走了；先按住几秒
-        self.panel.hold(True)
         QDesktopServices.openUrl(parsed)
-        QTimer.singleShot(5000, lambda: self.panel.hold(False))
 
     @staticmethod
     def _append_log(message: str) -> None:
@@ -897,6 +1030,8 @@ class Dock(QWidget):
     # ------------------------------------------------------------------ close
     # ------------------------------------------------------------ z-order
     def _sync_level_actions(self) -> None:
+        if hasattr(self, "act_ball"):
+            self.act_ball.setChecked(bool(getattr(self.settings, "show_ball", True)))
         current = self.settings.window_level or "top"
         for key, action in self.level_actions.items():
             action.setChecked(key == current)
@@ -911,10 +1046,28 @@ class Dock(QWidget):
             except OSError:
                 pass
         self._set_native_level(self.ball, level)
-        # 面板是挂在人物旁边的，人物置顶时面板也置顶
-        self._set_native_level(self.panel, "top" if level == "top" else "normal")
         if level != "top":
             self.tip.hide()
+
+    def _on_toggle_ball(self, checked: bool) -> None:
+        self.settings.show_ball = bool(checked)
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+        self._apply_ball_visibility()
+
+    def _apply_ball_visibility(self) -> None:
+        show = bool(getattr(self.settings, "show_ball", True))
+        if show:
+            self.ball.show()
+            self._set_native_level(self.ball, self.settings.window_level or "top")
+        else:
+            self.ball.hide()
+            self.tip.hide()
+            self.bubble.hide()
+        if hasattr(self, "act_ball"):
+            self.act_ball.setChecked(show)
 
     @staticmethod
     def _set_native_level(widget, level: str) -> None:
@@ -947,25 +1100,19 @@ class Dock(QWidget):
 
     # -------------------------------------------------------------- hover
     def _show_hover(self) -> None:
-        if self.panel.isVisible():
-            return
-        text = self._focus_text() or self.panel.hover_summary()
+        text = self._focus_text() or self._hover_summary()
         self.tip.show_text(text, self.ball.frameGeometry())
 
     def _hide_hover(self) -> None:
         self.tip.hide()
 
     def eventFilter(self, obj, event):  # noqa: N802
-        # 面板一出现就把气泡收起来，免得被弹窗挡住/从边上露出来
-        if obj is self.panel and event.type() == QEvent.Type.Show:
-            if self.bubble.isVisible():
-                self.bubble.hide()
         return super().eventFilter(obj, event)
 
     # ------------------------------------------------------------- speech
     def _say(self, key: str, text: str, seconds: float = 6.0) -> None:
-        """人物说一句话。同一句 45 秒内不重复，面板打开时不打扰。"""
-        if self.panel.isVisible():
+        """人物说一句话。同一句 45 秒内不重复，看板窗口开着时不打扰。"""
+        if self.shell is not None and self.shell.isVisible():
             return
         now = time.time()
         if key and key == self._speech_key and now - self._speech_at < 45:
@@ -991,7 +1138,7 @@ class Dock(QWidget):
         if urgent:
             self._say("urgent", t("say.urgent") % count, 5.0)
             return
-        nxt = self.panel.hover_summary()
+        nxt = self._hover_summary()
         if nxt:
             self._say("next", nxt, 5.0)
 
@@ -1006,9 +1153,16 @@ class Dock(QWidget):
             self.settings.save()
         except OSError:
             pass
-        self.worker.stop()
+        if not self.worker.stop():
+            # 线程还在收尾：保留引用，别让 QThread 在运行中被回收；
+            # 进程退出时由系统回收，好过强行 terminate 留下半个加密文件。
+            _ORPHAN_WORKERS.append(self.worker)
         self.tray.hide()
         QApplication.quit()
+
+
+# 退出流程中还在收尾的工作线程（避免 QThread 被提前析构）
+_ORPHAN_WORKERS: list = []
 
 
 _MUTEX = None
@@ -1027,6 +1181,9 @@ def already_running() -> bool:
         # 把自己误判成「已有实例」。
         return False
 
+    # 开发时可并开一个实例（VESPER_INSTANCE=dev），正式版永远是同一个名字
+    name = os.environ.get("VESPER_INSTANCE") or paths.APP_NAME
+
     if sys.platform.startswith("win"):
         try:
             import ctypes
@@ -1036,7 +1193,7 @@ def already_running() -> bool:
             # CreateMutexW 成功时不会清零 last error，必须先自己置 0，
             # 否则读到上一次调用残留的 ERROR_ALREADY_EXISTS（183）会误判。
             ctypes.set_last_error(0)
-            handle = k32.CreateMutexW(None, False, "VesperBoard")
+            handle = k32.CreateMutexW(None, False, name)
             already = ctypes.get_last_error() == 183   # ERROR_ALREADY_EXISTS
             if not handle:
                 raise OSError(ctypes.get_last_error())
@@ -1054,7 +1211,7 @@ def already_running() -> bool:
     except OSError:
         import tempfile
         lock_dir = Path(tempfile.gettempdir())
-    lock = QLockFile(str(lock_dir / ("%s.lock" % paths.APP_NAME)))
+    lock = QLockFile(str(lock_dir / ("%s.lock" % name)))
     lock.setStaleLockTime(30_000)
     if not lock.tryLock(100):
         return True
@@ -1062,10 +1219,49 @@ def already_running() -> bool:
     return False
 
 
+def _activate_name() -> str:
+    suffix = os.environ.get("VESPER_INSTANCE") or ""
+    return "VesperBoard-activate" + (("-" + suffix) if suffix else "")
+
+
+def _activate_existing() -> bool:
+    """第二个实例启动时，让已经在跑的那个把主窗口叫到前面。"""
+    sock = QLocalSocket()
+    sock.connectToServer(_activate_name())
+    if not sock.waitForConnected(350):
+        print("activate failed:", sock.errorString(), file=sys.stderr)
+        return False
+    try:
+        sock.write(b"show\n")
+        sock.flush()
+        sock.waitForBytesWritten(350)
+    finally:
+        sock.disconnectFromServer()
+    return True
+
+
+def _accept_activate(server, dock) -> None:
+    logging.getLogger("wsdock.perf").info("收到快捷方式唤醒")
+    while server.hasPendingConnections():
+        conn = server.nextPendingConnection()
+        if conn is None:
+            break
+        try:
+            conn.readAll()
+        except Exception:
+            pass
+        conn.disconnectFromServer()
+        conn.deleteLater()
+    dock.show_main()
+
+
 def main() -> int:
     # 单实例检查必须在任何 paths.data_dir() 之前：日志、迁移都会碰数据目录，
     # 两个实例并发迁移会互相踩 staging。
     if already_running():
+        # 轻量 core app 只用来发唤醒消息，不碰数据目录/日志/迁移。
+        QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
+        _activate_existing()
         return 0
 
     # 日志也加密：dock.log 里会出现课程名、作业标题——这些同样是用户数据。
@@ -1091,6 +1287,23 @@ def main() -> int:
     gone_legacy = paths.purge_legacy_dir()
     if gone_legacy is not None:
         logging.getLogger("wsdock.privacy").info("已清理改名前的数据目录：%s", gone_legacy.name)
+    if "--hub-check" in sys.argv:
+        # 命令行自检：列出已加载的插件与视图，并真的读一次内置视图
+        from wsdock.hub import ActionGate, AuthBroker, CookieAuth, HubRegistry
+
+        broker = AuthBroker(cookie=CookieAuth(("westlake.edu.cn",)))
+        registry = HubRegistry(broker, ActionGate())
+        for manifest in registry.manifests():
+            print("plugin %-18s %s" % (manifest.id, manifest.name))
+        for view in registry.views():
+            print("view   %-18s %-10s %s" % (view["plugin"], view["id"], view["title"]))
+        try:
+            payload = registry.read_view("vesper.clock", "today")
+            print("clock  %s" % payload["items"][0]["title"])
+        except Exception as exc:
+            print("read_view failed:", exc)
+        return 0
+
     _t0 = time.perf_counter()
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings, True)
@@ -1134,7 +1347,55 @@ def main() -> int:
         len(archive.ids()),
     )
     logging.getLogger("wsdock.perf").info("启动: Qt 就绪 %.0f ms", (time.perf_counter() - _t0) * 1000)
+    if "--window" in sys.argv:
+        # 只开主窗口（排查界面用）；不建悬浮球，避免挡住截图。
+        # 它自己起一个 worker，和悬浮球走同一条 Canvas / AMS 通路，不碰令牌。
+        from wsdock.ui.shell import Shell
+        from wsdock.worker import Worker
+
+        worker = Worker(settings)
+        window = Shell(on_refresh=worker.kick, on_detail=worker.request_detail,
+                       on_submit=worker.request_submit,
+                       on_download=worker.request_download, settings=settings)
+        worker.snapshot.connect(window.apply_snapshot)
+        worker.detail_ready.connect(window.show_detail)
+        worker.submitted.connect(window.on_submit_result)
+        worker.downloaded.connect(window.on_download_result)
+
+        def _open_login(mode: str) -> None:
+            from wsdock.ui.login import LoginWindow
+            login = LoginWindow(mode, parent=window)
+
+            def _save(login_mode, payload):
+                cookies = (payload or {}).get("cookies") or {}
+                if cookies:
+                    if login_mode == "ams":
+                        session_store.save_ams_cookies(cookies)
+                    else:
+                        session_store.save_cookies(cookies)
+                worker.kick()
+
+            login.succeeded.connect(_save)
+            login.show()
+            login.raise_()
+            window._login = login          # 保住引用，别被回收
+
+        window.login_requested.connect(_open_login)
+        worker.log.connect(lambda text: logging.getLogger("wsdock.worker").info("%s", text))
+        app.aboutToQuit.connect(worker.stop)
+        worker.start()
+        window.show()
+        return app.exec()
+
     dock = Dock(settings)
+    # 本地唤醒通道：之后点快捷方式/再次启动时，由第二个实例通知这里 show_main。
+    server = QLocalServer()
+    QLocalServer.removeServer(_activate_name())
+    listening = server.listen(_activate_name())
+    logging.getLogger("wsdock.perf").info("唤醒通道: %s", listening)
+    if listening:
+        dock._server = server
+        server.newConnection.connect(lambda s=server, d=dock: _accept_activate(s, d))
     logging.getLogger("wsdock.perf").info("启动: Dock 构建 %.0f ms", (time.perf_counter() - _t0) * 1000)
     dock.show()
     dock.start()

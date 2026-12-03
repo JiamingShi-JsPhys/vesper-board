@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -15,7 +15,16 @@ from . import paths, security, session as session_store
 from .ams import AmsClient, AmsError
 from .canvas import CanvasClient, CanvasError
 from .models import Assignment, Snapshot
+from .net import snapshot_cookies
 from .settings import Settings
+from .timefmt import to_local
+
+log = logging.getLogger("wsdock.worker")
+
+
+def notice_sort_key(notice):
+    """公告排序：Canvas 是 aware UTC、AMS 是 naive 本地，先统一再比。"""
+    return (notice.posted_at is not None, to_local(notice.posted_at) or datetime.min)
 
 
 class Worker(QThread):
@@ -46,11 +55,11 @@ class Worker(QThread):
     def kick(self) -> None:
         self._wake.set()
 
-    def request_submit(self, assignment: Assignment, paths) -> None:
-        if isinstance(paths, (str, Path)):
-            paths = [paths]
+    def request_submit(self, assignment: Assignment, files) -> None:
+        if isinstance(files, (str, Path)):
+            files = [files]
         with self._lock:
-            self._job = (assignment, list(paths))
+            self._job = (assignment, list(files))
         self._wake.set()
 
     def request_detail(self, assignment: Assignment) -> None:
@@ -58,19 +67,31 @@ class Worker(QThread):
             self._detail_job = assignment
         self._wake.set()
 
-    def request_download(self, attachment) -> None:
+    def request_download(self, attachment, target=None) -> None:
         with self._lock:
-            self._download_job = attachment
+            self._download_job = (attachment, target)
         self._wake.set()
 
-    def stop(self) -> None:
+    def stop(self, timeout_ms: int = 8000) -> bool:
+        """协作式停止；超时也不 terminate。
+
+        强杀 Python 线程可能正好卡在写 cookie / AES 加密 / 持有锁的瞬间，
+        留下半个文件反而更危险。所有网络请求都有超时，等它自己结束；
+        真等不及就保留引用、让进程退出时由系统回收。
+        """
         self._stop = True
         self._wake.set()
-        self.wait(5000)
+        if self.wait(timeout_ms):
+            return True
+        log.warning("工作线程 %d ms 内未结束；不强制终止，等进程退出", timeout_ms)
+        return False
 
     # ------------------------------------------------------------------ loop
     def run(self) -> None:  # noqa: C901 - simple state machine
         while not self._stop:
+            # 先清唤醒再读任务：生产者如果在「读完任务」和「清唤醒」之间 set()，
+            # 旧顺序会把这次唤醒吞掉，任务要等下一个轮询周期（审查 高-1）。
+            self._wake.clear()
             with self._lock:
                 job = self._job
                 detail_job = self._detail_job
@@ -83,7 +104,7 @@ class Worker(QThread):
                 try:
                     self._do_submit(*job, settings)
                 except Exception:                 # 任何意外都不能把工作线程打死
-                    traceback.print_exc()
+                    log.exception("提交任务异常")
                     self.submitted.emit({"ok": False,
                                          "message": "提交时出错，详情见日志",
                                          "assignment": job[0]})
@@ -95,7 +116,6 @@ class Worker(QThread):
                 self._do_download(download_job, settings)
                 continue
 
-            self._wake.clear()
             self.busy.emit(True)
             _t0 = time.time()
             try:
@@ -104,7 +124,7 @@ class Worker(QThread):
                     "数据刷新 %.0f ms", (time.time() - _t0) * 1000)
                 self.snapshot.emit(snap)
             except Exception as exc:            # never let the thread die
-                traceback.print_exc()
+                log.exception("刷新异常")
                 self.log.emit(f"刷新异常：{exc}")
             finally:
                 self.busy.emit(False)
@@ -114,87 +134,138 @@ class Worker(QThread):
 
     # --------------------------------------------------------------- helpers
     def _collect(self, settings: Settings) -> Snapshot:
-        snap = Snapshot(updated_at=datetime.now())
+        """Canvas 与 AMS 互不依赖，两路并行拉；最后合并成一个快照。
 
+        以前是串行，刷新耗时 = 两者之和（审计 O5）。cookie 快照的写回放在
+        两路都结束后再做：cookies.bin 是读-改-写，两个线程同时写会互相覆盖，
+        登录态会莫名其妙丢一半。
+        """
+        snap = Snapshot(updated_at=datetime.now())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            canvas_job = pool.submit(self._collect_canvas, settings)
+            ams_job = pool.submit(self._collect_ams, settings)
+            try:
+                canvas = canvas_job.result()
+            except Exception as exc:        # 一路挂了不能把另一路也丢掉
+                canvas = {"assignments": [], "ok": False,
+                          "error": f"意外错误：{exc}", "user_name": "",
+                          "grades": [], "notices": [], "client": None}
+                self.log.emit(f"Canvas: {exc}")
+            try:
+                ams = ams_job.result()
+            except Exception as exc:
+                ams = {"week": None, "ok": False, "error": f"意外错误：{exc}",
+                       "notices": [], "client": None}
+                self.log.emit(f"AMS: {exc}")
+
+        if canvas.get("client") is not None:
+            self._persist_canvas(canvas["client"])
+        if ams.get("client") is not None:
+            self._persist_ams(ams["client"])
+
+        snap.assignments = canvas["assignments"]
+        snap.canvas_ok = canvas["ok"]
+        snap.canvas_error = canvas["error"]
+        snap.user_name = canvas["user_name"]
+        snap.grades = canvas["grades"]
+
+        week = ams["week"]
+        if week is not None:
+            today = datetime.now().date()
+            tomorrow = today + timedelta(days=1)
+            snap.lessons_week = week
+            snap.lessons = [l for l in week if l.start and l.start.date() == today]
+            snap.lessons_tomorrow = [l for l in week if l.start and l.start.date() == tomorrow]
+        snap.ams_ok = ams["ok"]
+        snap.ams_error = ams["error"]
+
+        snap.notices = canvas["notices"] + ams["notices"]
+        snap.notices.sort(key=notice_sort_key, reverse=True)
+        return snap
+
+    def _collect_canvas(self, settings: Settings) -> dict:
+        result = {"assignments": [], "ok": False, "error": "",
+                  "user_name": "", "grades": [], "notices": [], "client": None}
         cookies = session_store.load_cookies()
         canvas_token = security.load_secret(paths.canvas_token_file())
-        if cookies or canvas_token:
+        if not (cookies or canvas_token):
+            result["error"] = "尚未设置 Canvas 访问令牌"
+            return result
+        try:
+            client = CanvasClient(
+                settings.canvas_url,
+                token="" if cookies else canvas_token,
+                cookies=cookies or None,
+            )
+            result["client"] = client
+            result["assignments"] = client.assignments()
+            result["ok"] = True
+            result["user_name"] = client.self_name()
             try:
-                client = CanvasClient(
-                    settings.canvas_url,
-                    token="" if cookies else canvas_token,
-                    cookies=cookies or None,
-                )
-                snap.assignments = client.assignments()
-                snap.canvas_ok = True
-                snap.user_name = client.self_name()
-                try:
-                    snap.grades = client.grades()
-                except CanvasError as exc:
-                    self.log.emit(f"成绩: {exc}")
-                try:
-                    snap.notices.extend(client.announcements())
-                except CanvasError as exc:
-                    self.log.emit(f"公告: {exc}")
+                result["grades"] = client.grades()
             except CanvasError as exc:
-                snap.canvas_error = str(exc)
-                if "登录已失效" in str(exc):
-                    self.auth_expired.emit("canvas")
-                self.log.emit(f"Canvas: {exc}")
-            except Exception as exc:
-                snap.canvas_error = f"意外错误：{exc}"
-                self.log.emit(f"Canvas: {exc}")
-        else:
-            snap.canvas_error = "尚未设置 Canvas 访问令牌"
+                self.log.emit(f"成绩: {exc}")
+            try:
+                result["notices"] = client.announcements()
+            except CanvasError as exc:
+                self.log.emit(f"公告: {exc}")
+        except CanvasError as exc:
+            result["error"] = str(exc)
+            if "登录已失效" in str(exc):
+                self.auth_expired.emit("canvas")
+            self.log.emit(f"Canvas: {exc}")
+        except Exception as exc:
+            result["error"] = f"意外错误：{exc}"
+            self.log.emit(f"Canvas: {exc}")
+        return result
 
+    def _collect_ams(self, settings: Settings) -> dict:
+        result = {"week": None, "ok": False, "error": "", "notices": [], "client": None}
         ams_cookies = session_store.load_ams_cookies()
-        if ams_cookies:
-            week = None
-            err = ""
-            ams = None
-            for attempt in (1, 2):          # 偶发失败重试一次，别整页清空
-                try:
-                    ams = AmsClient(settings.ams_url, cookies=ams_cookies)
-                    week = ams.week()
+        if not ams_cookies:
+            result["error"] = "尚未登录 AMS"
+            return result
+
+        week = None
+        err = ""
+        ams = None
+        for attempt in (1, 2):              # 偶发失败重试一次，别整页清空
+            try:
+                ams = AmsClient(settings.ams_url, cookies=ams_cookies)
+                week = ams.week()
+                break
+            except AmsError as exc:
+                err = str(exc)
+                if "登录已失效" in err:
+                    self.auth_expired.emit("ams")
                     break
-                except AmsError as exc:
-                    err = str(exc)
-                    if "登录已失效" in err:
-                        self.auth_expired.emit("ams")
-                        break
-                    if attempt == 1:
-                        time.sleep(1.2)
-                except Exception as exc:
-                    err = f"意外错误：{exc}"
-                    if attempt == 1:
-                        time.sleep(1.2)
+                if attempt == 1:
+                    time.sleep(1.2)
+            except Exception as exc:
+                err = f"意外错误：{exc}"
+                if attempt == 1:
+                    time.sleep(1.2)
 
-            if week is None and getattr(self, "_last_week", None):
-                week = self._last_week       # 拉不到就沿用上一份，别让课表空掉
-                self.log.emit(f"AMS: {err}（沿用上次课表）")
-            if week is not None:
-                self._last_week = week
-                today = datetime.now().date()
-                tomorrow = today + timedelta(days=1)
-                snap.lessons_week = week
-                snap.lessons = [l for l in week if l.start and l.start.date() == today]
-                snap.lessons_tomorrow = [l for l in week if l.start and l.start.date() == tomorrow]
-                snap.ams_ok = not err
-                snap.ams_error = err
-                if not err:
-                    self.log.emit("AMS: 课表已更新")
-                if ams is not None:
-                    try:
-                        snap.notices.extend(ams.notices())
-                    except AmsError as exc:
-                        self.log.emit(f"AMS 通知: {exc}")
-                snap.notices.sort(
-                    key=lambda n: n.posted_at or datetime.min, reverse=True
-                )
-        else:
-            snap.ams_error = "尚未登录 AMS"
+        if week is None and getattr(self, "_last_week", None):
+            week = self._last_week           # 拉不到就沿用上一份，别让课表空掉
+            self.log.emit(f"AMS: {err}（沿用上次课表）")
+        if week is None:
+            result["error"] = err or "尚未登录 AMS"
+            return result
 
-        return snap
+        self._last_week = week
+        result["week"] = week
+        result["ok"] = not err
+        result["error"] = err
+        if not err:
+            self.log.emit("AMS: 课表已更新")
+        if ams is not None:
+            result["client"] = ams
+            try:
+                result["notices"] = ams.notices()
+            except AmsError as exc:
+                self.log.emit(f"AMS 通知: {exc}")
+        return result
 
     def _client(self, settings: Settings):
         cookies = session_store.load_cookies()
@@ -204,6 +275,37 @@ class Worker(QThread):
         return CanvasClient(settings.canvas_url, token="" if cookies else token,
                             cookies=cookies or None)
 
+    @staticmethod
+    def _persist_canvas(client) -> None:
+        """把服务端刚轮换过的 cookie 写回加密快照。
+
+        Canvas 的 `_csrf_token` / `log_session_id` 每次响应都可能更新；
+        只靠登录时那一次快照，关掉程序再打开就会拿着旧的 CSRF 去提交。
+        """
+        try:
+            records = snapshot_cookies(client.session.cookies,
+                                       "canvas.westlake.edu.cn")
+            records = [r for r in records if r.get("name") and r.get("value") is not None]
+            if not records:
+                return
+            session_store.update_cookie_map("canvas.westlake.edu.cn", records)
+            session_store.save_cookies({r["name"]: r["value"] for r in records})
+        except Exception:
+            # 这是登录态持久化的唯一路径；静默失败会导致「重开就掉登录」无从排查。
+            log.warning("Canvas 会话写回失败", exc_info=True)
+
+    @staticmethod
+    def _persist_ams(client) -> None:
+        try:
+            records = snapshot_cookies(client.session.cookies, "ams.westlake.edu.cn")
+            records = [r for r in records if r.get("name") and r.get("value") is not None]
+            if not records:
+                return
+            session_store.update_cookie_map("ams.westlake.edu.cn", records)
+            session_store.save_ams_cookies({r["name"]: r["value"] for r in records})
+        except Exception:
+            log.warning("AMS 会话写回失败", exc_info=True)
+
     def _do_detail(self, assignment: Assignment, settings: Settings) -> None:
         from .models import AssignmentDetail
         client = self._client(settings)
@@ -212,21 +314,25 @@ class Worker(QThread):
             return
         self.busy.emit(True)
         try:
-            self.detail_ready.emit(client.assignment_detail(assignment))
+            detail = client.assignment_detail(assignment)
+            self._persist_canvas(client)
+            self.detail_ready.emit(detail)
         except Exception as exc:
             self.detail_ready.emit(AssignmentDetail(assignment=assignment, error=str(exc)))
         finally:
             self.busy.emit(False)
 
-    def _do_download(self, attachment, settings: Settings) -> None:
+    def _do_download(self, job, settings: Settings) -> None:
+        attachment, target_path = job
         client = self._client(settings)
         if client is None:
             self.downloaded.emit({"ok": False, "message": "尚未登录 Canvas"})
             return
         self.busy.emit(True)
         try:
-            target = Path.home() / "Downloads" / "VesperBoard"
-            path = client.download(attachment, target)
+            target = paths.download_dir() / "VesperBoard"
+            path = client.download(attachment, target, target_path=target_path)
+            self._persist_canvas(client)
             self.downloaded.emit({"ok": True, "message": f"已下载到 {path}"})
         except Exception as exc:
             self.downloaded.emit({"ok": False, "message": f"下载失败：{exc}"})
@@ -248,6 +354,7 @@ class Worker(QThread):
                 cookies=cookies or None,
             )
             client.submit_files(assignment, [Path(p) for p in files])
+            self._persist_canvas(client)
             self.submitted.emit({
                 "ok": True,
                 "message": f"已提交：{assignment.title}（{len(files)} 个文件）" if len(files) > 1 else f"已提交：{assignment.title}",
@@ -256,7 +363,7 @@ class Worker(QThread):
         except CanvasError as exc:
             self.submitted.emit({"ok": False, "message": str(exc), "assignment": assignment})
         except Exception as exc:
-            traceback.print_exc()
+            log.exception("提交失败")
             self.submitted.emit({"ok": False, "message": f"提交失败：{exc}", "assignment": assignment})
         finally:
             self.busy.emit(False)

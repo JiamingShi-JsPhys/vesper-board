@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import logging
 import time
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
-from PySide6.QtCore import QTimer, QUrl, Signal, Qt
+from PySide6.QtCore import QDateTime, QTimer, QUrl, Signal, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtNetwork import QNetworkCookie
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
@@ -32,6 +34,63 @@ log = logging.getLogger("wsdock.perf")
 CANVAS_START = "https://canvas.westlake.edu.cn/"
 AMS_START = "https://ams.westlake.edu.cn/home/"
 
+# 登录窗只允许在校内域名之间做主框架导航；弹窗、下载、http 一律拒绝。
+LOGIN_DOMAINS = ("westlake.edu.cn",)
+
+_LIVE_WINDOWS: "weakref.WeakSet[LoginWindow]" = weakref.WeakSet()
+
+
+def _login_host_allowed(host: str) -> bool:
+    host = (host or "").lower().strip(".")
+    return any(host == d or host.endswith("." + d) for d in LOGIN_DOMAINS)
+
+
+class _LoginPage(QWebEnginePage):
+    """把登录窗的导航面收窄：学校域名、https、无弹窗、无下载。"""
+
+    def __init__(self, profile, parent=None) -> None:
+        super().__init__(profile, parent)
+        self._recoveries = 0
+
+    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame):  # noqa: N802
+        scheme = (url.scheme() or "").lower()
+        if scheme in ("about", "data", "blob"):
+            return super().acceptNavigationRequest(url, nav_type, is_main_frame)
+        if scheme != "https":
+            log.warning("登录窗拒绝非 https 导航：%s", url.host())
+            return False
+        if is_main_frame and not _login_host_allowed(url.host()):
+            log.warning("登录窗拒绝跳转到校外域名：%s", url.host())
+            return False
+        return super().acceptNavigationRequest(url, nav_type, is_main_frame)
+
+    def createWindow(self, _window_type):  # noqa: N802
+        """不弹新窗：需要跳转的链接让用户复制到系统浏览器。"""
+        log.warning("登录窗拒绝新窗口")
+        return None
+
+    def certificateError(self, error) -> bool:  # noqa: N802
+        log.warning("登录窗证书错误：%s", error.description())
+        return False
+
+    def renderProcessTerminated(self, status, exit_code):  # noqa: N802
+        """渲染进程崩溃时自动重载一次，避免登录窗停在白屏。"""
+        log.warning("登录页渲染进程退出：%s %s", status, exit_code)
+        if self._recoveries >= 2:
+            return
+        self._recoveries += 1
+        QTimer.singleShot(400, self.reload)
+
+
+def clear_web_sessions() -> None:
+    """登出时清掉还活着的登录窗的 cookie 与页面缓存。"""
+    for window in list(_LIVE_WINDOWS):
+        try:
+            window.profile.cookieStore().deleteAllCookies()
+            window.profile.clearHttpCache()
+        except RuntimeError:                 # 窗口已经被 Qt 回收
+            continue
+
 
 def _log(message: str) -> None:
     """Diagnostics for the login flow — counts and hosts only, never values."""
@@ -45,6 +104,46 @@ def _as_text(value) -> str:
         return bytes(value).decode("utf-8", "ignore")
     except Exception:
         return str(value)
+
+
+def _same_site_name(policy) -> str | None:
+    name = getattr(policy, "name", "")
+    return {"None_": "None", "Lax": "Lax", "Strict": "Strict"}.get(name)
+
+
+def _same_site_policy(text):
+    from PySide6.QtNetwork import QNetworkCookie
+
+    table = {
+        "none": getattr(QNetworkCookie.SameSite, "None_", None),
+        "lax": QNetworkCookie.SameSite.Lax,
+        "strict": QNetworkCookie.SameSite.Strict,
+    }
+    return table.get(str(text or "").lower()) or QNetworkCookie.SameSite.Default
+
+
+def _cookie_record(host: str, cookie) -> dict:
+    """把 QNetworkCookie 的完整属性留下来，回放时才能重建同一个 cookie。"""
+    try:
+        expiration = cookie.expirationDate()
+        expires = (None if cookie.isSessionCookie() or not expiration.isValid()
+                   else int(expiration.toSecsSinceEpoch()))
+    except Exception:
+        expires = None
+    try:
+        http_only = bool(cookie.isHttpOnly())
+    except Exception:
+        http_only = False
+    return {
+        "name": _as_text(cookie.name()),
+        "value": _as_text(cookie.value()),
+        "domain": _as_text(cookie.domain()) or host,
+        "path": _as_text(cookie.path()) or "/",
+        "secure": bool(cookie.isSecure()),
+        "http_only": http_only,
+        "same_site": _same_site_name(cookie.sameSitePolicy()),
+        "expires": expires,
+    }
 
 
 class LoginWindow(QDialog):
@@ -67,9 +166,20 @@ class LoginWindow(QDialog):
         self._last_seen: frozenset = frozenset()
         self._ams_cookies: dict[str, str] = {}
         self._all_cookies: dict[str, dict[str, str]] = {}
+        self._all_records: dict[str, list[dict]] = {}
+        # 会话校验曾经在 UI 线程里同步跑（timeout=6），登录期间每 4 秒卡一次。
+        # 现在丢给后台线程，QTimer 只负责轮询结果。
+        self._verify_pool = ThreadPoolExecutor(max_workers=1,
+                                               thread_name_prefix="login-verify")
+        self._verify_future = None
+        self._verify_cookies: dict[str, str] = {}
+        self._verify_timer = QTimer(self)
+        self._verify_timer.setSingleShot(True)
+        self._verify_timer.timeout.connect(self._poll_verify)
 
         self.setWindowTitle("登录 Canvas · Vesper Board" if mode == "canvas"
                             else "登录 AMS · Vesper Board")
+        _LIVE_WINDOWS.add(self)
         # 悬浮球和面板都是置顶窗口；登录窗如果只是普通对话框，会被压在它们下面，
         # 学校的输入框正好被挡住。让它自己也置顶，并在 showEvent 里提到最前。
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
@@ -114,15 +224,25 @@ class LoginWindow(QDialog):
                 QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
             )
         else:
-            # 主动登录用一次性的内存 profile：天然没有旧 cookie，
-            # 不再依赖「清完再等 600ms」这种有竞态的时序。
-            self.profile = QWebEngineProfile(self)
+            # 主动登录也必须用命名 profile：Qt 的默认 profile 在本机会卡在
+            # 空白页（页面一直不进 loadFinished）。给一个独立名字/目录，
+            # 天然没有旧 cookie，也不会和静默续期抢同一个 profile。
+            name = "wsdock-login-active-%d" % id(self)
+            self.profile = QWebEngineProfile(name, self)
+            self.profile.setPersistentStoragePath(
+                str(paths.web_profile_dir() / name))
+            self.profile.setHttpCacheType(
+                QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+            self.profile.setPersistentCookiesPolicy(
+                QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
+            )
         self._cookie_store = self.profile.cookieStore()
         self._cookie_store.cookieAdded.connect(self._on_cookie)
         if seed:
             self._seed_cookies()
+        self.profile.downloadRequested.connect(self._deny_download)
 
-        self.page = QWebEnginePage(self.profile, self)
+        self.page = _LoginPage(self.profile, self)
         self.view = QWebEngineView(self)
         self.view.setPage(self.page)
         root.addWidget(self.view, 1)
@@ -132,7 +252,9 @@ class LoginWindow(QDialog):
         footer.setStyleSheet("background: __CARD__; border-top: 1px solid __INK14__;")
         foot_row = QHBoxLayout(footer)
         foot_row.setContentsMargins(18, 0, 14, 0)
-        self.status = QLabel("等待登录…密码不会离开这个窗口，程序只保存登录后的会话。")
+        self.status = QLabel(
+            "等待登录…密码不会离开这个窗口；如果登录页有「记住我」，"
+            "勾选它可以延长免登录时间。")
         self.status.setFont(theme.font(7.5))
         self.status.setStyleSheet("color: __MUTED__;")
         foot_row.addWidget(self.status, 1)
@@ -143,7 +265,7 @@ class LoginWindow(QDialog):
         manual.setStyleSheet(
             "QPushButton { color: white; background: __ACCENT__;"
             " border: none; border-radius: 12px; padding: 0 14px; }"
-            "QPushButton:hover { background: #60A0FF; }"
+            "QPushButton:hover { background: %s; }" % theme.accent_hover()
         )
         foot_row.addWidget(manual)
         root.addWidget(footer)
@@ -173,31 +295,67 @@ class LoginWindow(QDialog):
         self.raise_()
         self.activateWindow()
 
+    @staticmethod
+    def _deny_download(item) -> None:
+        """登录窗不需要下载任何东西；拒绝掉，避免被页面诱导落盘。"""
+        try:
+            log.warning("登录窗拒绝下载：%s", item.url().host())
+            item.cancel()
+        except RuntimeError:
+            pass
+
     def _seed_cookies(self) -> None:
         """内存 profile 没有磁盘 cookie，静默续期会变成要求重新登录。
 
         这里把 DPAPI 里存着的会话注入进去：页面带着有效 cookie 打开，
         多数情况下直接就是已登录状态，用户不用再输密码。
         """
-        maps = session_store.load_cookie_map()
+        maps = session_store.load_cookie_records()
         if not maps:                       # 老版本只有单域的两份
-            maps = {
+            legacy = {
                 "canvas.westlake.edu.cn": session_store.load_cookies(),
                 "ams.westlake.edu.cn": session_store.load_ams_cookies(),
             }
-        jars = list(maps.items())
-        for host, jar in jars:
+            maps = {
+                host: [{"name": name, "value": value, "domain": host,
+                        "path": "/", "secure": True, "http_only": False,
+                        "same_site": None, "expires": None}
+                       for name, value in jar.items()]
+                for host, jar in legacy.items() if jar
+            }
+        for host, records in maps.items():
             # 只回放校内域：存过的 map 可能是被旧版本（或伪造页面）写坏的
             if not in_domain(str(host), "westlake.edu.cn"):
                 continue
-            for name, value in (jar or {}).items():
-                if not name or not value:
+            for record in records or []:
+                name = str(record.get("name") or "")
+                value = str(record.get("value") or "")
+                if not name or value == "":
                     continue
-                cookie = QNetworkCookie(str(name).encode("utf-8"),
-                                        str(value).encode("utf-8"))
-                cookie.setDomain(host)
-                cookie.setPath("/")
-                cookie.setSecure(True)
+                record_domain = str(record.get("domain") or host)
+                if not in_domain(record_domain, "westlake.edu.cn"):
+                    continue          # 快照被改坏时也别往浏览器里塞外域 cookie
+                cookie = QNetworkCookie(name.encode("utf-8"), value.encode("utf-8"))
+                cookie.setDomain(record_domain)
+                cookie.setPath(str(record.get("path") or "/"))
+                cookie.setSecure(bool(record.get("secure", True)))
+                try:
+                    cookie.setHttpOnly(bool(record.get("http_only", False)))
+                except Exception:
+                    pass
+                same_site = record.get("same_site")
+                if same_site:
+                    try:
+                        cookie.setSameSitePolicy(_same_site_policy(same_site))
+                    except Exception:
+                        pass
+                expires = record.get("expires")
+                if isinstance(expires, (int, float)) and expires:
+                    try:
+                        cookie.setExpirationDate(
+                            QDateTime.fromSecsSinceEpoch(int(expires)))
+                    except Exception:
+                        pass
                 self._cookie_store.setCookie(cookie)
 
     def _on_cookie(self, cookie) -> None:
@@ -211,6 +369,20 @@ class LoginWindow(QDialog):
             self._ams_cookies[name] = value
         if in_domain(domain, "westlake.edu.cn"):
             self._all_cookies.setdefault(domain, {})[name] = value
+            self._remember_cookie(domain, cookie)
+
+    def _remember_cookie(self, host: str, cookie) -> None:
+        """同名同路径只留最新一条，属性一起留下。"""
+        record = _cookie_record(host, cookie)
+        if not record["name"]:
+            return
+        bucket = self._all_records.setdefault(host, [])
+        for index, old in enumerate(bucket):
+            if old.get("name") == record["name"] and \
+                    (old.get("path") or "/") == record["path"]:
+                bucket[index] = record
+                return
+        bucket.append(record)
 
     def _on_loaded(self, ok: bool) -> None:
         log.info("登录页加载完成 %.0f ms（ok=%s）",
@@ -249,13 +421,50 @@ class LoginWindow(QDialog):
         self._throttled(lambda: self._verify_canvas(found))
 
     def _verify_canvas(self, cookies: dict[str, str]) -> None:
-        works = self._canvas_session_works(cookies)
-        _log(f"canvas 验证: {len(cookies)} 个 cookie, 结果 {works}")
-        if not works:
-            self.status.setText("会话已拿到但尚未登录成功，请在这个窗口里完成登录…")
+        self._start_verify("canvas", cookies)
+
+    def _start_verify(self, mode: str, cookies: dict[str, str]) -> None:
+        if self._verify_future is not None and not self._verify_future.done():
             return
-        self._finish("canvas", {"cookies": cookies},
-                     f"canvas 登录成功，保存 {len(cookies)} 个 cookie")
+        self._verify_cookies = dict(cookies)
+        try:
+            self._verify_future = self._verify_pool.submit(
+                _verify_sync, mode, dict(cookies))
+        except RuntimeError:              # 窗口已经关掉、线程池已 shutdown
+            return
+        self._verify_timer.start(200)
+
+    def _poll_verify(self) -> None:
+        future = self._verify_future
+        if future is None or self._done:
+            return
+        if not future.done():
+            self._verify_timer.start(200)
+            return
+        self._verify_future = None
+        try:
+            mode, ok, _name = future.result()
+        except Exception as exc:          # 后台线程里的意外只记日志，不碰界面
+            _log(f"会话校验异常: {type(exc).__name__}: {exc}")
+            return
+        self._on_verify_done(mode, ok)
+
+    def _on_verify_done(self, mode: str, ok: bool) -> None:
+        cookies = self._verify_cookies
+        if mode == "canvas":
+            _log(f"canvas 验证: {len(cookies)} 个 cookie, 结果 {ok}")
+            if not ok:
+                self.status.setText("会话已拿到但尚未登录成功，请在这个窗口里完成登录…")
+                return
+            self._finish("canvas", {"cookies": cookies},
+                         f"canvas 登录成功，保存 {len(cookies)} 个 cookie")
+        else:
+            _log(f"ams 验证: {len(cookies)} 个 cookie, 身份已识别={ok}")
+            if not ok:
+                self.status.setText("已到 AMS，但会话还没生效，完成登录后会自动继续…")
+                return
+            self._finish("ams", {"cookies": cookies},
+                         f"ams 登录成功，保存 {len(cookies)} 个 cookie")
 
     @staticmethod
     def _canvas_session_works(cookies: dict[str, str]) -> bool:
@@ -291,13 +500,7 @@ class LoginWindow(QDialog):
         self._throttled(lambda: self._verify_ams(found))
 
     def _verify_ams(self, cookies: dict[str, str]) -> None:
-        name = self._ams_person_name(cookies)
-        _log(f"ams 验证: {len(cookies)} 个 cookie, 身份已识别={bool(name)}")
-        if not name:
-            self.status.setText("已到 AMS，但会话还没生效，完成登录后会自动继续…")
-            return
-        self._finish("ams", {"cookies": cookies},
-                     f"ams 登录成功，保存 {len(cookies)} 个 cookie")
+        self._start_verify("ams", cookies)
 
     @staticmethod
     def _ams_person_name(cookies: dict[str, str]) -> str:
@@ -331,12 +534,14 @@ class LoginWindow(QDialog):
 
     def _finish(self, mode: str, payload: dict, message: str) -> None:
         _log(message)
-        if self._all_cookies:
+        if self._all_records:
+            session_store.save_cookie_map(self._all_records)
+        elif self._all_cookies:
             session_store.save_cookie_map(self._all_cookies)
         self.succeeded.emit(mode, payload)
 
         # 同一个统一身份认证账号：Canvas 登进去之后顺手把 AMS 也带上
-        if mode == "canvas" and not self._ams_pass and not session_store.has_ams_session():
+        if mode == "canvas" and not self._ams_pass:
             self._ams_pass = True
             self._phase = "ams"
             self._last_verify = 0.0
@@ -348,7 +553,16 @@ class LoginWindow(QDialog):
 
         self._done = True
         self._timer.stop()
+        self._stop_verify()
         self.accept()
+
+    def _stop_verify(self) -> None:
+        self._verify_timer.stop()
+        self._verify_future = None
+        try:
+            self._verify_pool.shutdown(wait=False)
+        except RuntimeError:
+            pass
 
     def _finish_ams_pass(self) -> None:
         """Give the AMS hop 10 s; if it doesn't take, keep what we have."""
@@ -357,9 +571,21 @@ class LoginWindow(QDialog):
         _log("ams 复用登录超时，先只保存 Canvas")
         self._done = True
         self._timer.stop()
+        self._stop_verify()
         self.accept()
 
     def reject(self) -> None:
         if not self._done:
             self.cancelled.emit(self.mode)
+        self._done = True
+        self._timer.stop()
+        self._stop_verify()
         super().reject()
+
+
+def _verify_sync(mode: str, cookies: dict[str, str]):
+    """后台线程里跑的会话校验；绝不碰任何 QWidget。"""
+    if mode == "canvas":
+        return mode, LoginWindow._canvas_session_works(cookies), ""
+    name = LoginWindow._ams_person_name(cookies)
+    return mode, bool(name), name

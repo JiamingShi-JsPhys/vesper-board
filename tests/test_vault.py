@@ -128,3 +128,20 @@ def test_migrate_is_idempotent_for_sealed_log(data):
     assert vault.migrate_log(data / "dock.log") is False
     assert (data / "dock.log").read_bytes() == before
     assert vault.LogSink(data / "dock.log").read() == "一行\n"
+
+
+def test_corrupt_ciphertext_is_read_only(data):
+    """解不开的文件：读回默认值，但绝不能被默认值覆盖掉。"""
+    path = data / "settings.json"
+    original = vault.MAGIC + b"garbage-after-magic"
+    path.write_bytes(original)
+
+    assert vault.read_json("settings", path, {"a": 1}) == {"a": 1}
+    assert vault.is_blocked(path)
+    with pytest.raises(vault.VaultError):
+        vault.write_json("settings", path, {"a": 2})
+    assert path.read_bytes() == original
+
+    vault.release(path)
+    vault.write_json("settings", path, {"a": 3})
+    assert vault.read_json("settings", path, {}) == {"a": 3}

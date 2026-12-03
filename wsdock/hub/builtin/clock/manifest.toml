@@ -1,0 +1,21 @@
+id = "vesper.clock"
+name = "时钟"
+version = "1.0.0"
+api = 1
+kind = "inproc"
+entry = "wsdock.hub.builtin.clock"
+description = "日期与今日倒计时。离线可用，不碰网络。"
+
+activation = ["onStartup", "onView:today"]
+
+[[views]]
+id = "today"
+title = "时钟"
+icon = "sun"
+order = 10
+kind = "list"
+
+[[commands]]
+id = "refresh"
+title = "刷新「今天」"
+keys = ["ctrl+shift+t"]

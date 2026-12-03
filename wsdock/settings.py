@@ -46,6 +46,7 @@ class Settings:
     panel_section: str = "homework"       # homework | schedule
     opacity: float = 1.0
     show_badge: bool = False       # 右上角红/黄点：默认关
+    show_ball: bool = True         # 悬浮球是主窗口的附件，可单独隐藏
     pet_glow: bool = False         # 小球背后的柔光：默认关
     user_name: str = ""            # Canvas 上的名字，用于问候语
     star_hint: bool = False        # 已点过/关掉「给项目点个 Star」气泡
@@ -85,4 +86,9 @@ class Settings:
         return obj
 
     def save(self) -> None:
-        vault.write_json("settings", paths.settings_file(), asdict(self))
+        try:
+            vault.write_json("settings", paths.settings_file(), asdict(self))
+        except vault.VaultError as exc:
+            # 主密钥坏掉时文件是只读的；把它转成调用方已经在处理的 OSError，
+            # 程序按「本次不保存」降级，而不是在每个保存点崩一次。
+            raise OSError("设置暂时无法保存：%s" % exc) from exc

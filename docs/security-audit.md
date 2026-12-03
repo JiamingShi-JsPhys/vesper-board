@@ -404,3 +404,79 @@ P2 处理：
 - 密钥丢失（换账户、重装系统、删除 `key.bin`）等于数据丢失，程序会退回默认设置。
 - Windows 上 `os.chmod(0o600)` 只动只读位，真正的保护来自 DPAPI 与用户目录 ACL。
 
+
+---
+
+## 1.0.3 改动：解不开的文件不再被覆盖
+
+**问题**：`vault.read_bytes` 在 `unseal` 失败时返回 `None`，调用方按默认值继续跑；
+下一次保存（改设置、清提醒）就把那份**仍可能救回来的密文**覆盖掉了。换账户、
+`key.bin` 暂时读不到、文件被改过一个字节，都会走到这条路上——用户看到的是
+「设置全没了」，实际是被自己的默认值冲掉的。
+
+**现在**：
+
+- 读失败时把路径记进 `_BLOCKED`，返回默认值让界面照常起来（不崩）。
+- `write_bytes` 发现目标在 `_BLOCKED` 里就抛 `VaultError("… 拒绝用新内容覆盖")`，
+  原文件一个字节都不动。
+- 只有显式 `vault.release(path)` 才解除写保护——留给「用户确认放弃旧内容」的界面用。
+- `reset_cache()` 同时清空写保护（测试与换密钥时用）。
+- 日志从 `warning` 升到 `error`，明确写「本次只读，不会覆盖」。
+
+单测：`tests/test_vault.py::test_corrupt_ciphertext_is_read_only` —— 造一段坏密文，
+断言读回默认值、写入被拒、文件字节不变、`release` 之后才可写。
+
+### 主窗口（`wsdock/ui/shell.py`）的数据边界
+
+- 搜索索引只存在内存（`Shell._build_index`），不落盘：标题、课程名都是用户数据。
+- 窗口不新增任何持久化文件；插件卸载时先 `PluginStore(id).clear()` 删掉该插件的
+  加密 KV，再删目录，删除目标必须正好是 `plugins/<合法 id>`（`uninstall_target`），
+  内置插件和任意其它路径一律拒绝。
+- 日志只记数量与插件 id，不记作业标题、邮件主题。
+- 消息页的「已读」只存 `Notice.uid` 列表，文件 `<数据目录>/msg_read.json`，
+  AAD `msg:read`，走同一套 vault；文件里没有标题，读不出来就当没读过，不影响使用。
+- 主窗口的提交走和面板同一条路：对话框里选文件 → 二次确认 → `worker.request_submit`；
+  附件下载先弹系统「保存附件」，用户选定路径后 `worker.request_download` 才发请求。
+- 归档写 `archived.json`（AAD `archived`，同一套 vault）；归档只影响显示，不改 Canvas。
+- 插件安装只读 `manifest.toml`（不执行插件代码），确认权限后才把目录复制到
+  `plugins/<id>`；先复制到 `.installing` 再改名，半途失败不会留下半个插件。
+  装好后默认**不加载**，需要在插件卡片上再点一次「启用」。
+
+### 2026-12-03 第三方审核整改（插件边界 / 网络 / 退出）
+
+- **OIDC 不再交给插件**：`HostAPI.oidc()` 已移除，改为 `api.oidc_request(name, path, method)`；
+  令牌只由宿主注入，插件只拿 JSON；只允许 GET/POST、issuer 同源相对路径，不跟重定向。
+- **会话不再外露**：`api.session_for(url)` 返回只有 `get()` 的 `PluginSession`，
+  不暴露 cookie 与原始 `requests.Session`；重定向逐跳校验、只允许同主机。
+- **插件 GET 重定向**：`api.get()` 手动跟 3xx，每一跳重新检查 https / 域名，
+  跨主机直接拒绝；响应只给 `status/text/content_type` 快照。
+- **第三方插件默认关闭**：内置插件仍默认启用；用户插件必须在卡片上「启用」并二次确认。
+  `kind = "process"` 目前没有进程宿主，Registry 明确拒绝加载并写日志。
+- **退出不再强杀线程**：`Worker.stop()` 只做协作式停止 + 等待，超时保留引用让进程退出，
+  不再 `terminate()`（避免写 cookie / AES 文件到一半被杀）。
+- **登录窗收窄**：主框架只允许 `https://*.westlake.edu.cn`；禁止新窗口、下载、证书错误；
+  登出时清掉仍存活登录窗的 WebEngine cookie 与 HTTP 缓存。
+- **日志导出脱敏**：`wsdock/redact.py` 抹掉 Authorization / Cookie / 签名参数 / 常见令牌。
+- **Windows 数据目录 ACL**：`paths._harden_dir()` 用 `icacls` 去掉继承，只保留当前用户 + SYSTEM。
+- **AMS 重定向**：不再自动跟随 3xx，重定向按「登录已失效」处理，避免把请求带去别的域名。
+
+### 2026-12-03 源码审查整改（code-review-1.1.0）
+
+- **Worker 唤醒竞态**：`_wake.clear()` 移到读取任务之前，生产者的 `set()` 不再被吞；
+  提交/详情/下载不再最坏等一个轮询周期。
+- **日志导出统一脱敏**：日志导出一律走 `redact_sensitive_data()`；新增裸 JWT 规则。
+  （旧设置页与 `panel.py` 已删除，更新检查抽到 `ui/updates.py`。）
+- **Vault 只读降级**：`Settings.save()` 把 `VaultError` 转成 `OSError`；插件状态、审计、
+  插件缓存、归档的写入点都补了 `VaultError`，主密钥损坏时不再整页崩。
+- **插件完整性锚定**：安装完成时把插件目录每个文件的 SHA-256 写入 `hub/integrity.json`；
+  每次加载前比对，不一致拒绝执行；卸载时清除记录。内置插件不走这套。
+- **OIDC 重定向纪律**：discovery / token / profile / 授权检查全部 `allow_redirects=False`；
+  endpoint 必须在 issuer 同源；issuer 必须是 https。
+- **恶意清单防护**：`order = "abc"` 这类字段改为抛 `ManifestError`，不再打穿单插件隔离。
+- **QLabel 纯文本**：标题/说明/Toast 强制 `PlainText`，插件或公告文本不会被当作富文本解析。
+- **消息角标**：改用 `MessagesPage.unread_count("all")`，并新增 `unread_changed` 信号，
+  读完消息后角标即时归零。
+- **插件默认关闭 + 完整性**：用户插件必须通过安装界面安装并手动启用；`process` 清单明确拒绝。
+- **杂项**：用户插件 dotted entry 不再 `import` 任意模块；URL 只打开 https 且受插件域名
+  白名单约束；`icacls` 用进程 SID 并只在成功时记为已加固；下载默认目录走
+  `QStandardPaths`；插件状态扫描加 `_scanned`；Toast 改单例定时器。

@@ -23,10 +23,15 @@ import logging
 import os
 import struct
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
 from . import paths, security
+
+# append_log() 每次新建一个 LogSink，锁必须跨实例共享；否则 UI 与 Worker
+# 同时写日志时，轮转和 append 会互相踩。
+_LOG_LOCK = threading.Lock()
 
 MAGIC = b"VBX1"
 NONCE = 12
@@ -120,9 +125,10 @@ def master_key() -> bytes:
 
 
 def reset_cache() -> None:
-    """测试用：忘掉内存里的密钥。"""
+    """测试用：忘掉内存里的密钥，也忘掉写保护。"""
     global _KEY
     _KEY = None
+    _BLOCKED.clear()
 
 
 # ------------------------------------------------------------------ 加解密
@@ -188,6 +194,27 @@ def _scrub(path: Path) -> None:
         pass
 
 
+# 本次运行里解不开的文件。读的时候按空处理（界面不能崩），但绝不允许写回去——
+# 用默认值覆盖一份还有救的密文，等于把用户数据删掉。
+_BLOCKED: set[str] = set()
+
+
+def _key(path: Path) -> str:
+    try:
+        return str(path.resolve())
+    except OSError:
+        return str(path)
+
+
+def is_blocked(path: Path) -> bool:
+    return _key(path) in _BLOCKED
+
+
+def release(path: Path) -> None:
+    """用户明确要求重建这一份（放弃旧内容）时调用，解除写保护。"""
+    _BLOCKED.discard(_key(path))
+
+
 def read_bytes(name: str, path: Path) -> bytes | None:
     """读密文；碰到旧版本的明文文件就原样返回（调用方下次写入时会转成密文）。"""
     try:
@@ -197,13 +224,18 @@ def read_bytes(name: str, path: Path) -> bytes | None:
     if not is_sealed(blob):
         return blob
     try:
-        return unseal(name, blob)
+        data = unseal(name, blob)
     except VaultError:
-        log.warning("%s 解不开，按空文件处理", path.name)
+        _BLOCKED.add(_key(path))
+        log.error("%s 解不开（%s），本次只读，不会覆盖", path.name, name)
         return None
+    _BLOCKED.discard(_key(path))
+    return data
 
 
 def write_bytes(name: str, path: Path, data: bytes) -> None:
+    if is_blocked(path):
+        raise VaultError("%s 本次解不开，拒绝用新内容覆盖" % path.name)
     _write_bytes_atomic(path, seal(name, data))
 
 
@@ -239,18 +271,19 @@ class LogSink:
     def append(self, text: str) -> None:
         frame = seal("log", text.encode("utf-8", "replace"))
         record = struct.pack(">I", len(frame)) + frame
-        try:
-            size = self.path.stat().st_size
-        except OSError:
-            size = 0
-        if size and size + len(record) > self.max_bytes:
-            self._rotate()
-        with open(self.path, "ab") as fh:
-            fh.write(record)
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        with _LOG_LOCK:
+            try:
+                size = self.path.stat().st_size
+            except OSError:
+                size = 0
+            if size and size + len(record) > self.max_bytes:
+                self._rotate()
+            with open(self.path, "ab") as fh:
+                fh.write(record)
+            try:
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
 
     def _rotate(self) -> None:
         for i in range(self.backups, 0, -1):
@@ -266,10 +299,11 @@ class LogSink:
 
     def read(self) -> str:
         """把主文件按顺序解开；解不动的地方就停下，返回已经读出来的部分。"""
-        try:
-            blob = self.path.read_bytes()
-        except OSError:
-            return ""
+        with _LOG_LOCK:
+            try:
+                blob = self.path.read_bytes()
+            except OSError:
+                return ""
         out: list[str] = []
         pos = 0
         while pos + 4 <= len(blob):

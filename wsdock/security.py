@@ -134,6 +134,20 @@ def _plain_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".plain")
 
 
+def _write_atomic(path: Path, data: bytes) -> None:
+    """先写临时文件再 replace：崩在半路也不会留下半个 cookie 文件。"""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def save_secret(path: Path, value: str) -> None:
     if not value:
         for p in (path, _plain_path(path)):
@@ -145,12 +159,12 @@ def save_secret(path: Path, value: str) -> None:
         return
 
     if sys.platform.startswith("win"):
-        path.write_bytes(_protect(value.encode("utf-8")))
+        _write_atomic(path, _protect(value.encode("utf-8")))
     elif _kc_available() and _kc_set(path.name, value):
-        path.write_bytes(_MARKER)
+        _write_atomic(path, _MARKER)
     else:
         plain = _plain_path(path)
-        plain.write_text(value, encoding="utf-8")
+        _write_atomic(plain, value.encode("utf-8"))
         try:
             os.chmod(plain, 0o600)
         except OSError:

@@ -44,6 +44,8 @@ a = Analysis(
         (str(PROJECT / "assets" / "pet"), "assets/pet"),
         (str(PROJECT / "assets" / "app_icon.png"), "assets"),
         (str(PROJECT / "assets" / "emblems"), "assets/emblems"),
+        # 内置插件是目录 + manifest.toml，PyInstaller 不会自动收
+        (str(PROJECT / "wsdock" / "hub" / "builtin"), "wsdock/hub/builtin"),
         # LGPL / Apache / PSF 要求随发行物附带许可证文本
         (str(PROJECT / "licenses"), "licenses"),
         (str(PROJECT / "LICENSE"), "."),
@@ -92,8 +94,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "Vesper Board",
             "CFBundleDisplayName": "晚星看板",
-            "CFBundleShortVersionString": "1.0.2",
-            "CFBundleVersion": "1.0.2",
+            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleVersion": "1.1.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
         },
@@ -111,6 +113,37 @@ def _trim(root: Path) -> None:
         target = resources / name
         if target.exists():
             target.unlink()
+
+    # QtWebEngine 只依赖 QtQuick/Qml（见 Qt6WebEngineCore.dll 的导入表），
+    # 其余 Quick3D / Qt3D / Charts / Multimedia / Controls2 等模块不会被加载。
+    # 每个都实测过：删完后 `--login-check`（真实 WebEngine 登录页）与
+    # `--window` 启动都正常。qml/ 目录是给 QML 应用用的，本程序不用。
+    qt = resources.parent
+    # 调试版资源与 QML 调试插件在发行包里用不到（约 5 MB）。
+    for pattern in ("*.debug.pak", "v8_context_snapshot.debug.bin"):
+        for target in resources.glob(pattern):
+            if target.is_file():
+                target.unlink()
+    qmltooling = qt / "plugins" / "qmltooling"
+    if qmltooling.is_dir():
+        shutil.rmtree(qmltooling)
+    drop = (
+        "Qt6Quick3D*", "Qt63D*", "Qt6Charts*", "Qt6DataVisualization*",
+        "Qt6Graphs*", "Qt6Multimedia*", "Qt6Pdf*", "Qt6Location*",
+        "Qt6Sql*", "Qt6QuickControls2*", "Qt6QuickTemplates2*",
+        "Qt6QuickDialogs2*", "Qt6LabsStyleKit*", "Qt6ShaderTools*",
+        "Qt6Designer*", "Qt6Help*", "Qt6Test*", "Qt6Bluetooth*", "Qt6Nfc*",
+        "Qt6Sensors*", "Qt6SerialPort*", "Qt6NetworkAuth*",
+        "Qt6TextToSpeech*", "Qt6RemoteObjects*", "Qt6WebSockets*",
+        "Qt6QuickNativeStyle*",
+    )
+    for pattern in drop:
+        for target in qt.glob(pattern):
+            if target.is_file():
+                target.unlink()
+    qml = qt / "qml"
+    if qml.is_dir():
+        shutil.rmtree(qml)
 
     # PyInstaller 6 把 datas 放进 _internal/，许可证应该摆在安装目录根下
     internal = root / "_internal"
@@ -152,6 +185,17 @@ def _trim(root: Path) -> None:
             for pak in locales.iterdir():
                 if pak.name not in ("en-US.pak", "zh-CN.pak", "zh-TW.pak"):
                     pak.unlink()
+
+    # datas 会把源码目录里的 __pycache__ 一起带进来，.pyc 里嵌着开发机的
+    # 绝对路径（C:\Users\<name>\...）。发行包里一个都不留。
+    for cache in root.rglob("__pycache__"):
+        if cache.is_dir():
+            shutil.rmtree(cache, ignore_errors=True)
+    for pyc in root.rglob("*.pyc"):
+        try:
+            pyc.unlink()
+        except OSError:
+            pass
 
 
 _dist = PROJECT / "dist"

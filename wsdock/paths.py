@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -60,18 +61,77 @@ def root_dir() -> Path:
     return Path(base) / APP_NAME
 
 
-def _harden_dir(path: Path) -> None:
-    """POSIX 上把数据目录收紧到 0700。
+_HARDENED: set[str] = set()
+_HARDEN_FAILED: set[str] = set()
 
-    umask 022 建出来的目录是 0755，同机其他用户能读 archived.json / dock.log
-    （课程名、作业标题）。
-    """
-    if os.name == "nt":
-        return
+
+def _windows_user_sid() -> str:
+    """优先用进程所属用户的 SID；用户名在域账户/本地化系统上都可能不唯一。"""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     try:
-        os.chmod(path, 0o700)
-    except OSError:
+        out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
+                             capture_output=True, text=True, timeout=5,
+                             creationflags=flags)
+        if out.returncode == 0:
+            for part in reversed(out.stdout.strip().split(",")):
+                value = part.strip().strip('"')
+                if value.upper().startswith("S-1-"):
+                    return "*" + value
+    except (OSError, subprocess.SubprocessError):
         pass
+    return os.environ.get("USERNAME") or ""
+
+
+def _harden_dir(path: Path) -> None:
+    """把数据目录收紧到「只有当前用户和 SYSTEM」。
+
+    POSIX 是 0700；Windows 上继承来的 ACL 常常让 Users / Everyone 也能读，
+    里面虽然有加密，但课程名、作业标题这类元数据不该给同机其他账户看。
+    用 icacls 去掉继承并只保留当前用户 + SYSTEM；失败就算了，不能因为
+    权限设置失败让程序起不来。
+    """
+    key = str(path)
+    if key in _HARDENED or key in _HARDEN_FAILED:
+        return
+    if os.name == "nt":
+        user = _windows_user_sid()
+        if not user or os.environ.get("VESPER_SKIP_ACL") == "1":
+            _HARDENED.add(key)              # 没尝试或主动跳过，不再重复
+            return
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        ok = True
+        for sid in (user, "SYSTEM"):
+            try:
+                out = subprocess.run(
+                    ["icacls", str(path), "/inheritance:r",
+                     "/grant:r", "%s:(OI)(CI)F" % sid],
+                    check=False, capture_output=True, timeout=5,
+                    creationflags=flags)
+                if out.returncode != 0:
+                    ok = False
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+                break
+        (_HARDENED if ok else _HARDEN_FAILED).add(key)
+    else:
+        try:
+            os.chmod(path, 0o700)
+            _HARDENED.add(key)
+        except OSError:
+            _HARDEN_FAILED.add(key)
+
+
+def download_dir() -> Path:
+    """系统下载目录；Windows 上它可能被重定向到别的盘，不能写死 ~/Downloads。"""
+    try:
+        from PySide6.QtCore import QStandardPaths
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DownloadLocation)
+        if location:
+            return Path(location)
+    except Exception:
+        pass
+    return Path.home() / "Downloads"
 
 
 def data_dir() -> Path:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -100,6 +101,12 @@ class Ball(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self._images: dict[str, QPixmap] = {}
+        # 院徽 / APP 图标 / 校徽的原图只在换形象时读一次；缩放结果按尺寸缓存。
+        # 之前 paintEvent 每帧都 QPixmap(path) + SmoothTransformation，动画期间就是
+        # 持续读盘 + 平滑缩放（审计 O1）。
+        self._aux: dict[str, QPixmap | None] = {}
+        self._scaled: dict[tuple[str, int], QPixmap] = {}
+        self._last_move_emit = 0.0
         self._pet_size = PET_SIZE
         self._load_skin()
         size = self._pet_size if (self._images or ICON_BALL) else SIZE
@@ -129,6 +136,12 @@ class Ball(QWidget):
 
     # ----------------------------------------------------------------- skin
     def _load_skin(self) -> None:
+        self._scaled.clear()
+        self._aux = {
+            "emblem": _emblem_pixmap(EMBLEM) if EMBLEM else None,
+            "icon": _app_icon_pixmap() if ICON_BALL else None,
+            "crest": _crest_pixmap() if CREST else None,
+        }
         folder = pet_dir()
         if not folder.is_dir():
             log.warning("形象目录不存在：%s", folder)
@@ -142,6 +155,34 @@ class Ball(QWidget):
         if not self._images and SKIN:
             # 选了具体形象却一张图都没读到，才值得记一笔；默认圆球是正常配置。
             log.warning("形象目录里没有可用的 PNG：%s", folder)
+
+    def _aux_scaled(self, role: str, side: int) -> QPixmap | None:
+        """院徽 / 图标 / 校徽的缩放结果；同一 (角色, 尺寸) 只平滑缩放一次。"""
+        source = self._aux.get(role)
+        if source is None or source.isNull():
+            return None
+        side = max(1, int(side))
+        key = (role, side)
+        cached = self._scaled.get(key)
+        if cached is None:
+            cached = source.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+            self._scaled[key] = cached
+        return cached
+
+    def _skin_scaled(self, state: str, side: int) -> QPixmap | None:
+        """立绘状态图的缩放结果；换状态或换尺寸才重新缩放。"""
+        source = self._images.get(state) or self._images.get("idle")
+        if source is None or source.isNull():
+            return None
+        side = max(1, int(side))
+        key = ("skin:" + state, side)
+        cached = self._scaled.get(key)
+        if cached is None:
+            cached = source.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+            self._scaled[key] = cached
+        return cached
 
     def set_skin(self, skin: str) -> None:
         global SKIN, CREST, ICON_BALL, EMBLEM
@@ -183,6 +224,7 @@ class Ball(QWidget):
         size = self._pet_size if (self._images or ICON_BALL or EMBLEM) else SIZE
         if size != self.width():
             self.setFixedSize(size, size)
+            self._scaled.clear()          # 尺寸变了，缓存里的缩放图作废
         self.update()
 
     def current_state(self) -> str:
@@ -255,6 +297,7 @@ class Ball(QWidget):
             self._press_pos = event.globalPosition().toPoint()
             self._drag_origin = self.pos()
             self._dragging = False
+            self._last_move_emit = 0.0
         elif event.button() == Qt.MouseButton.RightButton:
             self.context_requested.emit(event.globalPosition().toPoint())
         super().mousePressEvent(event)
@@ -269,7 +312,12 @@ class Ball(QWidget):
             self._dragging = True
         if self._dragging:
             self.move(self._drag_origin + delta)
-            self.moved.emit()
+            # 拖动时 moved 会洪泛：30ms 一次足够跟住气泡，松手时 _snap_to_edge
+            # 还会再发一次终值（审计 O4/O8）。
+            now = time.monotonic()
+            if now - self._last_move_emit >= 0.03:
+                self._last_move_emit = now
+                self.moved.emit()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
@@ -320,12 +368,9 @@ class Ball(QWidget):
             painter.drawEllipse(QPointF(cx, cy), radius + 8, radius + 8)
 
         if EMBLEM:
-            em = _emblem_pixmap(EMBLEM)
-            if em is not None:
+            scaled = self._aux_scaled("emblem", int(self.width() * 0.94))
+            if scaled is not None:
                 # 院徽不是「球」：直接画院徽本身的形状（四叶草 / 六边形 / 圆盘）
-                side = int(self.width() * 0.94)
-                scaled = em.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio,
-                                   Qt.TransformationMode.SmoothTransformation)
                 painter.drawPixmap((self.width() - scaled.width()) // 2,
                                    (self.height() - scaled.height()) // 2, scaled)
                 if self._badge_on and (self._count > 0 or self._badge_text):
@@ -333,11 +378,8 @@ class Ball(QWidget):
                 return
 
         if ICON_BALL:
-            icon = _app_icon_pixmap()
-            if icon is not None:
-                side = self.width() - 8
-                scaled = icon.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.SmoothTransformation)
+            scaled = self._aux_scaled("icon", self.width() - 8)
+            if scaled is not None:
                 painter.drawPixmap((self.width() - scaled.width()) // 2,
                                    (self.height() - scaled.height()) // 2, scaled)
                 if self._badge_on and (self._count > 0 or self._badge_text):
@@ -345,10 +387,8 @@ class Ball(QWidget):
                 return
 
         state = self.current_state()
-        picture = self._images.get(state) or self._images.get("idle")
-        if picture is not None:
-            scaled = picture.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                    Qt.TransformationMode.SmoothTransformation)
+        scaled = self._skin_scaled(state, self.width())
+        if scaled is not None:
             painter.drawPixmap((self.width() - scaled.width()) // 2,
                                self.height() - scaled.height(), scaled)
             if self._badge_on and (self._count > 0 or self._badge_text):
@@ -385,11 +425,8 @@ class Ball(QWidget):
         painter.setFont(glyph)
         painter.setPen(QPen(QColor(255, 255, 255, 240)))
         if CREST:
-            pix = _crest_pixmap()
-            if pix is not None:
-                side = int(self.width() * 0.62)
-                scaled = pix.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio,
-                                    Qt.TransformationMode.SmoothTransformation)
+            scaled = self._aux_scaled("crest", int(self.width() * 0.62))
+            if scaled is not None:
                 painter.drawPixmap((self.width() - scaled.width()) // 2,
                                    (self.height() - scaled.height()) // 2, scaled)
             else:

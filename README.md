@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.0.2" src="https://img.shields.io/badge/version-1.0.2-1f6feb">
+  <img alt="Version 1.0.2" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -56,6 +56,28 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 - **主题**：跟随系统 / 浅色 / 深色，切换即时生效；光晕与右上角标点默认关闭。
 - **其它**：专注 25 分钟、导出 `.ics`、中英双语、开机自启、托盘菜单、气泡说话。
 
+## 主窗口
+
+托盘菜单 → **打开看板窗口**（开发时也可以 `python main.py --window` 直接开）。悬浮球还是原来的样子，
+主窗口是另一个普通窗口，不跟随球移动。
+
+- **左栏**：今天 / 课程 / 作业 / 消息，下面是「插件」段——只列已经装上的插件，没装就不出现，
+  底部是插件中心、设置和账号。
+- **今天**：顶部搜索（`Ctrl+K`），下面依次是下一节课、今天的课、要交的。搜索只查内存里的快照，
+  不写盘、不发网络请求；没登录时右上角出现「登录 Canvas / 登录 AMS」。
+- **课程**：周一到周日七列，今天的列高亮；每节课一张小卡，按时间排。
+- **作业**：按「今天 / 明天 / 7 天内 / 更晚 / 已交」分组；点开是详情对话框——说明、附件下载、
+  在窗口里选文件提交（提交前一定弹一次确认，提交后旧提交会被覆盖）、归档；
+  已归档的在列表底部单独一段，点一下恢复。
+- **消息**：通知 / 公告 / 成绩 / 邮件四个渠道，带未读点与计数，点一条就标已读（只存 uid，
+  加密落盘），可以一键全部已读；邮件只读，回复跳网页版。
+- **设置**：把原来的设置页整页搬进来（账号、外观、提醒、关于、检查更新）。
+- **插件中心**：随包页面、已安装插件（用户插件可卸载，连同加密缓存一起删；随包插件标「随包」）、
+  从本地目录安装（先读清单 → 列权限 → 确认 → 复制）。随包带一个示例插件「时钟」，
+  点开就是插件视图真正渲染出来的样子。
+
+窗口只读快照：数据走同一套 Canvas / AMS 客户端和同一份加密会话，令牌从不经过窗口。从托盘打开时与悬浮球共用一个轮询线程；`--window` 单独启动时自己起一个。
+
 ## 数据从哪来
 
 | 功能 | 数据来源 | 方式 |
@@ -72,21 +94,21 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ### Windows
 
-- **安装包**：运行 `VesperBoard-1.0.2-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 `VesperBoard-1.1.0-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 `VesperBoard-1.0.2-win-x64.zip`，运行里面的 `VesperBoard.exe`。
-- **静默安装**：`VesperBoard-1.0.2-setup.exe /S`，默认保留已有数据。
+- **免安装**：解压 `VesperBoard-1.1.0-win-x64.zip`，运行里面的 `VesperBoard.exe`。
+- **静默安装**：`VesperBoard-1.1.0-setup.exe /S`，默认保留已有数据。
 
 ### Linux
 
-- 解压 `VesperBoard-1.0.2-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
+- 解压 `VesperBoard-1.1.0-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
   zip 里保留了符号链接，请用会保留链接的 `unzip`、`bsdtar` 或文件管理器解压；
   用 Python 的 `zipfile` 解压会把链接写成文本文件，程序起不来。
 - 或者安装 `.deb`（由 `packaging/build_deb.sh` 生成）。
 
 ### macOS
 
-从 Release 下载 `VesperBoard-v1.0.2-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
+从 Release 下载 `VesperBoard-v1.1.0-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
 
 - 这是**未签名、未公证**的 `.app`：解压后首次打开会被 Gatekeeper 拦下，
   右键 →「打开」→「打开」，或执行 `xattr -dr com.apple.quarantine "Vesper Board.app"`。
@@ -149,7 +171,7 @@ python main.py
 
 **AMS 一直失败** —— 先确认浏览器里能打开课表页，再在设置里点「登录」重新走一遍统一身份认证。
 
-**登录页白屏** —— 旧版本残留的会话 cookie 会造成 `canvas ↔ iam` 循环重定向；1.0.2 起主动登录会使用干净的内存会话，仍有问题请提 issue 并附上 `dock.log`。
+**登录页白屏** —— 旧版本残留的会话 cookie 会造成 `canvas ↔ iam` 循环重定向；1.1.0 起主动登录会使用干净的内存会话，仍有问题请提 issue 并附上 `dock.log`。
 
 **卸载删不掉数据** —— 卸载器会先结束正在运行的实例；选择「删除数据」时会同时清理新旧两个数据目录。
 

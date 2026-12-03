@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from wsdock.ams import AmsClient, clean_location, _to_dt
+from wsdock.ams import AmsClient, AmsError, clean_location, _to_dt
 
 
 def sample_payload(day: str, title: str, start: str, end: str, kind: str = "上课") -> dict:
@@ -121,3 +121,69 @@ def test_error_code_becomes_ams_error():
     with pytest.raises(Exception) as excinfo:
         client._get("/api/v1/schedule/search")
     assert "不能为空" in str(excinfo.value)
+
+
+def test_html_login_page_is_reported_as_expired():
+    """会话过期时 AMS 返回 IAM 登录页 HTML；worker 靠这句话触发静默续期。"""
+    client = AmsClient("https://ams.westlake.edu.cn", cookies={"SESSION": "x"})
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            raise ValueError("Expecting value")
+
+    client.session.get = lambda *a, **k: FakeResp()   # type: ignore[assignment]
+    try:
+        client._get("/portal-service/api/v1/home/index")
+    except AmsError as exc:
+        assert "登录已失效" in str(exc)
+    else:                                              # pragma: no cover
+        raise AssertionError("should raise AmsError")
+
+
+def test_week_covers_the_whole_calendar_week(monkeypatch):
+    """课表页画周一到周日，`week()` 也必须请求同一区间。
+
+    之前的「今天起 7 天」会让周四打开时周一~周三空白，看起来像课表缺了一半。
+    """
+    client = AmsClient("https://ams.westlake.edu.cn", cookies={"SESSION": "x"})
+    captured = {}
+
+    def fake_lessons(start, end, courses_only=True):
+        captured["start"], captured["end"] = start, end
+        return []
+
+    monkeypatch.setattr(client, "lessons", fake_lessons)
+    client.week()
+
+    today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    expected_end = monday + timedelta(days=6)
+    if today.weekday() == 6:                 # 周日多取一天，给「明天」用
+        expected_end = today + timedelta(days=1)
+    assert captured["start"] == monday
+    assert captured["end"] == expected_end
+
+
+def test_redirect_is_treated_as_expired_and_not_followed():
+    """AMS API 被 302 到 IAM 时不能跟过去（跨域），直接按会话失效处理。"""
+    client = AmsClient("https://ams.westlake.edu.cn", cookies={"SESSION": "x"})
+    seen = {}
+
+    class FakeResp:
+        status_code = 302
+        headers = {"Location": "https://iam.westlake.edu.cn/login"}
+
+    def fake_get(*args, **kwargs):
+        seen.update(kwargs)
+        return FakeResp()
+
+    client.session.get = fake_get     # type: ignore[assignment]
+    try:
+        client._get("/portal-service/api/v1/home/index")
+    except AmsError as exc:
+        assert "登录已失效" in str(exc)
+    else:                              # pragma: no cover
+        raise AssertionError("should raise AmsError")
+    assert seen.get("allow_redirects") is False

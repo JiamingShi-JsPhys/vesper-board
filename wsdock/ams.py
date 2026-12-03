@@ -24,6 +24,7 @@ import requests
 
 from .net import GuardedSession, set_cookies
 from .models import Lesson, Notice
+from .timefmt import to_local
 
 USER_AGENT = "Mozilla/5.0 VesperBoard/1.0"
 COURSE_TYPE_NAMES = {"上课", "课程", "course"}
@@ -77,9 +78,14 @@ class AmsClient:
     def _get(self, path: str, params: dict | None = None) -> Any:
         url = f"{self.base}{path}"
         try:
-            resp = self.session.get(url, params=params, timeout=self.timeout)
+            # 不自动跟重定向：API 被 302 到 IAM 登录页时，requests 会把请求
+            # 带到另一个域名。这里直接把重定向当作会话失效处理。
+            resp = self.session.get(url, params=params, timeout=self.timeout,
+                                    allow_redirects=False)
         except requests.RequestException as exc:
             raise AmsError(f"网络不通：{exc}") from exc
+        if resp.status_code in (301, 302, 303, 307, 308):
+            raise AmsError("AMS 登录已失效（请求被重定向到登录页）")
         if resp.status_code in (401, 403):
             raise AmsError("AMS 登录已失效，请重新登录")
         if resp.status_code >= 400:
@@ -87,7 +93,9 @@ class AmsClient:
         try:
             payload = resp.json()
         except ValueError as exc:
-            raise AmsError("AMS 返回的不是 JSON（可能被重定向到登录页）") from exc
+            # 会话过期时 AMS 会 302 到 IAM 登录页，拿到的是 HTML。
+            # 这里必须带上「登录已失效」，worker 才会触发静默续期。
+            raise AmsError("AMS 登录已失效（返回的不是 JSON，可能被重定向到登录页）") from exc
         if isinstance(payload, dict) and payload.get("code") not in (0, None):
             raise AmsError(payload.get("msg") or "AMS 返回错误")
         return payload
@@ -135,9 +143,20 @@ class AmsClient:
         return today_list, tomorrow_list, meta
 
     def week(self) -> list[Lesson]:
-        """Today through six days ahead, in one request."""
+        """本周一到周日，一次请求拿全。
+
+        以前是「今天起 7 天」：周四打开时周一~周三是空的，课表看起来只有
+        5 节课。课表页画的是周一到周日，数据也必须是同一个区间。
+
+        周日额外多取一天（下周一）：Today 页要用它显示「明天的课」，
+        课表页按 day_index 过滤，多出来的那天不会画进本周。
+        """
         today = date.today()
-        return self.lessons(today, today + timedelta(days=6))
+        monday = today - timedelta(days=today.weekday())
+        end = monday + timedelta(days=6)
+        if today.weekday() == 6:
+            end = today + timedelta(days=1)
+        return self.lessons(monday, end)
 
     def notices(self) -> list[Notice]:
         payload = self._get("/api/v1/notice-view/get-all-notice", {})
@@ -156,11 +175,12 @@ class AmsClient:
             out.append(Notice(
                 uid="ams-%s" % (item.get("id") or item.get("noticeId") or title[:20]),
                 title=str(title),
-                posted_at=_to_dt(str(posted)) if posted else None,
+                posted_at=to_local(_to_dt(str(posted))) if posted else None,
                 url="",
                 source="ams",
             ))
-        out.sort(key=lambda n: n.posted_at or datetime.min, reverse=True)
+        out.sort(key=lambda n: (n.posted_at is not None, n.posted_at or datetime.min),
+                 reverse=True)
         return out
 
     def _week_number(self) -> str:

@@ -165,9 +165,10 @@ class AssignmentRow(QFrame):
                 resubmit.setCursor(Qt.CursorShape.PointingHandCursor)
                 resubmit.setFixedHeight(26)
                 resubmit.setStyleSheet(
-                    "QPushButton { color: white; background: rgba(74,144,255,150);"
+                    "QPushButton { color: white; background: %s;"
                     " border: none; border-radius: 13px; padding: 0 12px; }"
-                    "QPushButton:hover { background: rgba(96,160,255,215); }"
+                    "QPushButton:hover { background: %s; }"
+                    % (theme.accent_rgba(150 / 255), theme.accent_rgba(215 / 255))
                 )
                 resubmit.clicked.connect(lambda: self.submit_requested.emit(self.assignment))
                 layout.addWidget(resubmit, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -179,9 +180,10 @@ class AssignmentRow(QFrame):
             self.action.setCursor(Qt.CursorShape.PointingHandCursor)
             self.action.setFixedHeight(26)
             self.action.setStyleSheet(
-                "QPushButton { color: white; background: rgba(74,144,255,190);"
+                "QPushButton { color: white; background: %s;"
                 " border: none; border-radius: 13px; padding: 0 12px; }"
-                "QPushButton:hover { background: rgba(96,160,255,230); }"
+                "QPushButton:hover { background: %s; }"
+                % (theme.accent_rgba(190 / 255), theme.accent_rgba(230 / 255))
             )
             if assignment.can_upload:
                 self.action.clicked.connect(lambda: self.submit_requested.emit(self.assignment))
@@ -215,6 +217,7 @@ class AssignmentRow(QFrame):
             return
         from datetime import datetime, timedelta
         menu = QMenu(self)
+        menu.setStyleSheet(theme.menu_qss())
         menu.addAction(t("row.remind_30")).triggered.connect(
             lambda: self.remind_requested.emit(self.assignment, 30))
         menu.addAction(t("row.remind_1h")).triggered.connect(
@@ -589,6 +592,15 @@ class EmptyState(QWidget):
         # 文字居中即可。
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
+        mark = QLabel("○")
+        mark.setFixedSize(46, 46)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setFont(theme.font(15))
+        mark.setStyleSheet(
+            "background: __INK8__; border: 1px solid __INK14__;"
+            " border-radius: 23px; color: __MUTED__;")
+        layout.addWidget(mark, 0, Qt.AlignmentFlag.AlignHCenter)
+
         title = QLabel(headline)
         title.setFont(theme.font(10))
         title.setWordWrap(True)
@@ -692,7 +704,7 @@ class RemindDialog(QDialog):
         ok.setStyleSheet(
             "QPushButton { color: white; background: #4A90FF; border: none;"
             " border-radius: 14px; padding: 0 18px; }"
-            "QPushButton:hover { background: #60A0FF; }"
+            "QPushButton:hover { background: %s; }" % theme.accent_hover()
         )
         ok.clicked.connect(self.accept)
         buttons.addWidget(cancel)
@@ -835,6 +847,9 @@ class DropArea(QWidget):
             self.files_dropped.emit(files)
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        # 先让样式表把背景画出来（DetailPanel 用它做卡片底），
+        # 拖拽时再叠一圈虚线。
+        super().paintEvent(event)
         if not self._hot:
             return
         painter = QPainter(self)

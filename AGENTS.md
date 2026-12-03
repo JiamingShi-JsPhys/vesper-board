@@ -19,6 +19,8 @@ python packaging/make_icon.py      # 由 assets/app_icon.png 生成 build/icon.i
 
 ```powershell
 python -m PyInstaller packaging/WestlakeDock.spec --noconfirm --clean --distpath dist --workpath build/pyinstaller
+# 内置插件（wsdock/hub/builtin/*/manifest.toml）靠 spec 的 datas 打包；新加内置插件不用改 spec
+# 打包前先退出正在运行的 VesperBoard，否则 dist 里的 DLL 被占用、COLLECT 会失败
 ```
 
 Linux 包没有对应系统时走 WSL：`scripts/wsl_build_linux.sh` → `scripts/wsl_pack_linux.sh`。
@@ -31,7 +33,8 @@ Linux 包没有对应系统时走 WSL：`scripts/wsl_build_linux.sh` → `script
 | `wsdock/canvas.py` `ams.py` | 两个数据源的客户端；`worker.py` 是后台轮询线程 |
 | `wsdock/security.py` `session.py` | DPAPI 加解密与会话落盘 |
 | `wsdock/skins.py` `settings.py` | 形象清单、设置读写 |
-| `wsdock/ui/` | `ball.py` 悬浮球、`panel.py` 面板、`settings_page.py` 设置页、`theme.py` 主题 |
+| `wsdock/ui/` | `ball.py` 悬浮球、`shell.py` 主窗口骨架、`kit.py` 卡片与页面基类、`localize.py` 英文层、`pages/` 各页面（今天/课程/作业/消息/设置/详情）、`updates.py` 更新与连通性检查、`theme.py` 主题 |
+| `wsdock/hub/` | 插件框架：清单、加载器、认证代理、加密存储、写操作门（见 `docs/hub-plugins.md`） |
 | `assets/pet/<角色>/` | 运行时会读的形象素材，7 个状态 × 512×512 |
 | `packs/` | 可导入的默认形象包，不进 1.0.0 安装包 |
 | `releases/` | 1.0.0 / 1.1.0 待发布快照，不参与开发 |

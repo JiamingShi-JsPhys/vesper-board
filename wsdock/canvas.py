@@ -5,10 +5,12 @@ from __future__ import annotations
 import mimetypes
 import math
 import re as _re
+import threading
+from contextlib import contextmanager
 from html.parser import HTMLParser
 import re
 import time
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,13 +19,16 @@ from typing import Any
 import requests
 
 from .net import (
-    GuardedSession, TransferSession, cookie_value, same_origin, set_cookies,
+    GuardedSession, TransferSession, cookie_value, in_domain, same_origin,
+    set_cookies,
 )
 from .models import (
     Assignment, AssignmentDetail, Attachment, CourseGrade, GradeItem, Notice,
 )
+from .timefmt import to_local
 
 USER_AGENT = "VesperBoard/1.0 (+desktop widget)"
+_MAX_REDIRECTS = 5
 
 
 def _error_text(resp: requests.Response) -> str:
@@ -151,11 +156,42 @@ class CanvasClient:
         self.session_auth = bool(cookies)
         self.csrf: str | None = None
         self._raw_cache: dict[int, list] = {}
+        # 一轮刷新里 assignments / grades / 公告都要课程列表，缓存起来只拉一次。
+        self._courses_cache: tuple[float, list[dict]] | None = None
+        # ThreadPoolExecutor 里的每个线程拿一份自己的 Session：requests 的
+        # cookie jar / 连接池不是线程安全的，共享会偶发丢 cookie 或串会话。
+        self._pool_session = threading.local()
         if token:
             self.session.headers["Authorization"] = f"Bearer {token}"
         if cookies:
             # 不能 jar.update()：那样造出的 cookie 没有域名，会被发给任意主机。
             set_cookies(self.session.cookies, self.base, cookies)
+
+    def _clone_session(self) -> GuardedSession:
+        """给池线程的独立 Session：复制默认头和域名绑定后的 cookie。"""
+        session = GuardedSession()
+        session.headers.update(self.session.headers)
+        host = urlsplit(self.base).hostname or ""
+        cookies = {
+            c.name: c.value
+            for c in self.session.cookies
+            if in_domain((c.domain or "").lstrip("."), host)
+        }
+        set_cookies(session.cookies, self.base, cookies)
+        return session
+
+    @contextmanager
+    def _pool_scope(self):
+        session = self._clone_session()
+        self._pool_session.session = session
+        try:
+            yield session
+        finally:
+            self._pool_session.session = None
+            session.close()
+
+    def _active_session(self):
+        return getattr(self._pool_session, "session", None) or self.session
 
     def self_name(self) -> str:
         """Canvas 上当前登录用户的名字，用来做问候语。失败就返回空串。"""
@@ -189,14 +225,45 @@ class CanvasClient:
         if path.startswith("http") and not self._trusted(url):
             # 分页 Link、重定向目标都算输入；跨来源一律不带凭据。
             raise CanvasError("拒绝向 Canvas 之外的地址发送登录凭据")
-        resp: requests.Response | None = None
-        for attempt in range(3):
+
+        timeout = kwargs.pop("timeout", self.timeout)
+        attempt = 0
+        redirects = 0
+        while True:
             try:
-                resp = self.session.request(method, url, timeout=self.timeout, **kwargs)
+                resp = self._active_session().request(
+                    method, url, timeout=timeout, allow_redirects=False, **kwargs)
             except requests.RequestException as exc:
-                if attempt == 2:
+                if attempt >= 2:
                     raise CanvasError(f"网络不通：{exc}") from exc
-                time.sleep(1.5 * (attempt + 1))
+                attempt += 1
+                time.sleep(1.5 * attempt)
+                continue
+
+            if resp.status_code in (301, 302, 303, 307, 308):
+                redirects += 1
+                if redirects > _MAX_REDIRECTS:
+                    raise CanvasError("Canvas 重定向次数过多")
+                if method.upper() not in ("GET", "HEAD"):
+                    raise CanvasError(
+                        "Canvas 对写入请求返回了重定向，已拒绝继续携带登录凭据")
+                location = (resp.headers.get("Location")
+                            or resp.headers.get("location") or "")
+                if not location:
+                    raise CanvasError("Canvas 返回了没有目标地址的重定向")
+                target = urljoin(url, location)
+                if ((urlsplit(target).scheme or "").lower() != "https"
+                        or not same_origin(target, self.base)):
+                    raise CanvasError(
+                        "Canvas 返回了不安全的重定向，已拒绝携带登录凭据")
+                url = target
+                # 跟随重定向时不再重复带上一次请求的 body / 参数
+                for key in ("json", "data", "files", "params"):
+                    kwargs.pop(key, None)
+                try:
+                    resp.close()          # stream=True 的下载也要把旧连接放掉
+                except Exception:
+                    pass
                 continue
 
             if resp.status_code == 429:
@@ -206,15 +273,16 @@ class CanvasClient:
                     wait = 3.0    # Retry-After 也可能是 HTTP-date，或代理给的怪值
                 if not math.isfinite(wait):
                     wait = 3.0
+                if attempt >= 2:
+                    return resp
+                attempt += 1
                 time.sleep(max(0.0, min(wait, 30)))
                 continue
             if resp.status_code in (500, 502, 503, 504) and attempt < 2:
-                time.sleep(1.5 * (attempt + 1))
+                attempt += 1
+                time.sleep(1.5 * attempt)
                 continue
             return resp
-        if resp is None:  # pragma: no cover
-            raise CanvasError("请求失败")
-        return resp
 
     def _ensure_csrf(self) -> None:
         """Session-cookie auth needs a CSRF token for POST/PUT/DELETE."""
@@ -223,13 +291,14 @@ class CanvasClient:
         try:
             # 默认 Accept 是 application/json，首页会直接 406；
             # 想拿 <meta name="csrf-token"> 就得明确要 HTML。
-            page = self.session.get(self.base + "/", timeout=self.timeout,
-                                    headers={"Accept": "text/html,application/xhtml+xml"})
+            page = self._request(
+                "GET", "/",
+                headers={"Accept": "text/html,application/xhtml+xml"})
             m = re.search(r'name="csrf-token"[^>]*content="([^"]+)"', page.text)
             if m:
                 self.csrf = m.group(1)
                 return
-        except requests.RequestException:
+        except (requests.RequestException, CanvasError):
             pass
         # cookie 里存的是拼进 Set-Cookie 的百分号编码版本（%2F、%2B、%3D），
         # 原样放进 X-CSRF-Token 会让 Rails 校验失败并回一句通用的 422。
@@ -277,12 +346,28 @@ class CanvasClient:
     def whoami(self) -> dict:
         return self._get_json("/api/v1/users/self")
 
-    def courses(self) -> list[dict]:
+    def _course_rows(self, ttl: float = 300) -> list[dict]:
+        """课程列表：一次刷新只拉一次（审计 O3）。
+
+        assignments / grades / 公告原先各自 `_paginate('/api/v1/courses')`，
+        参数不同但课程列表相同，一轮刷新多付两个请求。这里统一带上
+        `total_scores`（grades 需要 enrollments 里的分数）并做 TTL 缓存。
+        """
+        cached = self._courses_cache
+        if cached is not None and time.time() - cached[0] < ttl:
+            return cached[1]
         data = self._paginate(
             "/api/v1/courses",
-            {"enrollment_state": "active", "include[]": ["term"], "state[]": ["available"]},
+            {"enrollment_state": "active",
+             "include[]": ["term", "total_scores"],
+             "state[]": ["available"], "per_page": 100},
         )
-        return [c for c in data if c.get("id")]
+        rows = [c for c in data if c.get("id")]
+        self._courses_cache = (time.time(), rows)
+        return rows
+
+    def courses(self) -> list[dict]:
+        return list(self._course_rows())
 
     def assignments(self, look_back_days: int = 60, look_ahead_days: int = 120) -> list[Assignment]:
         courses = self.courses()
@@ -292,37 +377,38 @@ class CanvasClient:
         results: list[Assignment] = []
 
         def one(course: dict) -> list[Assignment]:
-            cid = course["id"]
-            name = course.get("name") or course.get("course_code") or f"课程 {cid}"
-            try:
-                raw = self._assignments_raw(cid)
-            except CanvasError:
-                return []
-            items: list[Assignment] = []
-            for a in raw:
-                sub = a.get("submission") or {}
-                state = (sub.get("workflow_state") or "").lower()
-                submitted = bool(sub.get("submitted_at")) or state in {"submitted", "graded", "pending_review"}
-                graded = state == "graded"
-                due = _parse_time(a.get("due_at"))
-                if due is not None and not (earliest <= due <= latest):
-                    continue
-                items.append(Assignment(
-                    id=a["id"],
-                    course_id=cid,
-                    course_name=name,
-                    title=a.get("name") or "(未命名作业)",
-                    due_at=due,
-                    html_url=a.get("html_url") or "",
-                    submitted=submitted,
-                    graded=graded,
-                    submission_types=list(a.get("submission_types") or []),
-                    points_possible=a.get("points_possible"),
-                    quiz=bool(a.get("quiz_id")),
-                    discussion=bool(a.get("discussion_topic")),
-                    submitted_at=_parse_time(sub.get("submitted_at")),
-                ))
-            return items
+            with self._pool_scope():
+                cid = course["id"]
+                name = course.get("name") or course.get("course_code") or f"课程 {cid}"
+                try:
+                    raw = self._assignments_raw(cid)
+                except CanvasError:
+                    return []
+                items: list[Assignment] = []
+                for a in raw:
+                    sub = a.get("submission") or {}
+                    state = (sub.get("workflow_state") or "").lower()
+                    submitted = bool(sub.get("submitted_at")) or state in {"submitted", "graded", "pending_review"}
+                    graded = state == "graded"
+                    due = _parse_time(a.get("due_at"))
+                    if due is not None and not (earliest <= due <= latest):
+                        continue
+                    items.append(Assignment(
+                        id=a["id"],
+                        course_id=cid,
+                        course_name=name,
+                        title=a.get("name") or "(未命名作业)",
+                        due_at=due,
+                        html_url=a.get("html_url") or "",
+                        submitted=submitted,
+                        graded=graded,
+                        submission_types=list(a.get("submission_types") or []),
+                        points_possible=a.get("points_possible"),
+                        quiz=bool(a.get("quiz_id")),
+                        discussion=bool(a.get("discussion_topic")),
+                        submitted_at=_parse_time(sub.get("submitted_at")),
+                    ))
+                return items
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             for batch in pool.map(one, courses):
@@ -373,10 +459,7 @@ class CanvasClient:
 
     def grades(self) -> list["CourseGrade"]:
         """One row per course, even when Canvas lists several sections of it."""
-        data = self._paginate(
-            "/api/v1/courses",
-            {"enrollment_state": "active", "include[]": ["total_scores"], "per_page": 100},
-        )
+        data = self.courses()
         merged: dict[str, CourseGrade] = {}
         ids_by_key: dict[str, list[int]] = {}
 
@@ -407,11 +490,12 @@ class CanvasClient:
                     existing.final = final
 
         def one(key: str) -> tuple[str, list]:
-            collected: list[GradeItem] = []
-            for cid in ids_by_key.get(key, [])[:3]:
-                collected.extend(self._graded_items(cid))
-            collected.sort(key=lambda i: i.graded_at or datetime.min, reverse=True)
-            return key, collected[:12]
+            with self._pool_scope():
+                collected: list[GradeItem] = []
+                for cid in ids_by_key.get(key, [])[:3]:
+                    collected.extend(self._graded_items(cid))
+                collected.sort(key=lambda i: i.graded_at or datetime.min, reverse=True)
+                return key, collected[:12]
 
         if merged:
             with ThreadPoolExecutor(max_workers=6) as pool:
@@ -429,9 +513,7 @@ class CanvasClient:
         return result
 
     def _announcements_uncached(self, limit: int = 30) -> list["Notice"]:
-        courses = self._paginate(
-            "/api/v1/courses", {"enrollment_state": "active", "per_page": 100}
-        )
+        courses = self.courses()
         codes = ["course_%d" % c["id"] for c in courses if c.get("id")]
         if not codes:
             return []
@@ -447,13 +529,14 @@ class CanvasClient:
             out.append(Notice(
                 uid="canvas-%s" % item["id"],
                 title=str(item.get("title") or "(无标题公告)"),
-                posted_at=_parse_time(item.get("posted_at")),
+                posted_at=to_local(_parse_time(item.get("posted_at"))),
                 url=str(item.get("html_url") or ""),
                 source="canvas",
                 course=names.get(str(item.get("context_code") or ""), ""),
                 body=html_to_text(item.get("message") or "")[:3000],
             ))
-        out.sort(key=lambda n: n.posted_at or datetime.min.replace(tzinfo=None), reverse=True)
+        out.sort(key=lambda n: (n.posted_at is not None, n.posted_at or datetime.min),
+                 reverse=True)
         return out
 
     # ----------------------------------------------------------------- detail
@@ -517,10 +600,35 @@ class CanvasClient:
             url=str(data.get("url") or ""),
         )
 
-    def download(self, attachment: Attachment, target_dir: Path) -> Path:
-        target_dir.mkdir(parents=True, exist_ok=True)
+    def _transfer_get(self, session, url: str):
+        """对象存储下载：手动跟重定向，每一跳都必须是 https。"""
+        current = url
+        for _ in range(4):
+            if not current.lower().startswith("https://"):
+                raise CanvasError("下载被重定向到非 https 地址，已拒绝")
+            resp = session.get(current, stream=True, timeout=self.timeout,
+                               allow_redirects=False)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                location = resp.headers.get("Location")
+                resp.close()
+                if not location:
+                    raise CanvasError("下载重定向缺少 Location")
+                current = urljoin(current, location)
+                continue
+            return resp
+        raise CanvasError("下载重定向次数过多")
+
+    def download(self, attachment: Attachment, target_dir: Path,
+                 target_path: Path | None = None) -> Path:
+        """下载附件。给了 `target_path` 就写到用户选的位置（含改名），
+        否则落到 `target_dir` 下按附件名保存。"""
         safe = _safe_filename(attachment.name, f"file-{attachment.id}")
-        target = target_dir / safe
+        if target_path is not None:
+            target = Path(target_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = target_dir / safe
         url = attachment.url or f"/api/v1/files/{attachment.id}/download"
         url = url if url.startswith("http") else f"{self.base}{url}"
         if not url.lower().startswith("https://"):
@@ -533,8 +641,7 @@ class CanvasClient:
         else:
             # 文件可能放在对象存储上：那里靠 URL 里的签名，不需要也不该拿到登录态。
             transfer = TransferSession(USER_AGENT)
-            resp = transfer.get(url, stream=True, timeout=self.timeout,
-                                allow_redirects=True)
+            resp = self._transfer_get(transfer, url)
         try:
             if resp.status_code >= 400:
                 raise CanvasError(f"下载失败：HTTP {resp.status_code}")
@@ -605,7 +712,7 @@ class CanvasClient:
             if not self._trusted(url):
                 raise CanvasError(
                     "上传成功后 Canvas 返回了外部回调地址，已拒绝携带登录凭据访问")
-            follow = self.session.get(url, timeout=120, allow_redirects=True)
+            follow = self._request("GET", url, timeout=120)
             # 这个响应可能是 text/html 的 Content-Type 但正文其实是 JSON，
             # 所以不看头，直接试着解析。
             try:

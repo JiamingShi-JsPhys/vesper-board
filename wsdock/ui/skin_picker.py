@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from ..i18n import LANG, t
 from ..skins import all_characters
@@ -19,7 +19,7 @@ from . import theme
 CARD_W = 66
 CARD_H = 96
 PAD = 8
-PER_ROW = 5
+PER_ROW = 6
 
 
 def _crest_pix() -> QPixmap | None:
@@ -103,7 +103,7 @@ class SkinCard(QFrame):
         painter.setOpacity(1.0 if self._enabled else 0.42)
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
 
-        fill = QColor(74, 144, 255, 34) if self._selected else QColor(255, 255, 255, 10)
+        fill = QColor(10, 132, 255, 34) if self._selected else QColor(255, 255, 255, 10)
         painter.setBrush(fill)
         painter.setPen(QPen(theme.ACCENT if self._selected else QColor(255, 255, 255, 26),
                             1.6 if self._selected else 1.0))
@@ -171,65 +171,48 @@ class SkinPicker(QWidget):
         super().__init__(parent)
         self._current = current
         self._cards: dict[str, SkinCard] = {}
-        self._col = QVBoxLayout(self)
-        self._col.setContentsMargins(0, 0, 0, 0)
-        self._col.setSpacing(6)
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(8)
+        self._grid.setVerticalSpacing(8)
         self.reload()
 
     def reload(self) -> None:
         """重扫一遍角色清单（导入新形象后调用）。"""
-        while self._col.count():
-            item = self._col.takeAt(0)
+        while self._grid.count():
+            item = self._grid.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
-            elif item.layout() is not None:
-                lay = item.layout()
-                while lay.count():
-                    sub = lay.takeAt(0)
-                    if sub.widget() is not None:
-                        sub.widget().deleteLater()
         self._cards.clear()
 
         from .ball import pet_root
         from .. import paths as _paths
 
         root = pet_root()
+        index = 0
         for ch in all_characters():
-            row_widget = QWidget()
-            row = QHBoxLayout(row_widget)
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(6)
-            name = QLabel(ch.en if LANG == "en" else ch.zh)
-            name.setFont(theme.font(8, QFont.Weight.DemiBold))
-            name.setFixedWidth(64)
-            name.setStyleSheet("color: %s;" % theme.TEXT_SOFT.name())
-            row.addWidget(name)
-
             if ch.empty:
-                soon = QLabel(t("set.skin_soon"))
-                soon.setFont(theme.font(7.5))
-                soon.setStyleSheet("color: %s;" % theme.TEXT_MUTED.name())
-                row.addWidget(soon)
-            else:
-                for v in ch.variants:
-                    if v.kind == "skin":
-                        folder = (_paths.pet_user_dir() / v.key[5:]
-                                  if v.key.startswith("user/") else root / v.key)
-                    else:
-                        folder = None
-                    thumb = _idle_thumb(folder) if folder is not None else None
-                    if v.kind == "icon":
-                        thumb = _icon_thumb()
-                    elif v.kind == "emblem":
-                        thumb = _emblem_thumb(v.key)
-                    glyph = "W" if v.key == "crest" else "西"
-                    card = SkinCard(v.key, v.en if LANG == "en" else v.zh, "", thumb, True, glyph)
-                    card.picked.connect(self._pick)
-                    self._cards[v.key] = card
-                    row.addWidget(card)
-            row.addStretch(1)
-            self._col.addWidget(row_widget)
+                continue
+            for v in ch.variants:
+                if v.kind == "skin":
+                    folder = (_paths.pet_user_dir() / v.key[5:]
+                              if v.key.startswith("user/") else root / v.key)
+                else:
+                    folder = None
+                thumb = _idle_thumb(folder) if folder is not None else None
+                if v.kind == "icon":
+                    thumb = _icon_thumb()
+                elif v.kind == "emblem":
+                    thumb = _emblem_thumb(v.key)
+                glyph = "W" if v.key == "crest" else "西"
+                card = SkinCard(v.key, v.en if LANG == "en" else v.zh,
+                                ch.en if LANG == "en" else ch.zh,
+                                thumb, True, glyph)
+                card.picked.connect(self._pick)
+                self._cards[v.key] = card
+                self._grid.addWidget(card, index // PER_ROW, index % PER_ROW)
+                index += 1
 
         for k, card in self._cards.items():
             card.set_selected(k == self._current)

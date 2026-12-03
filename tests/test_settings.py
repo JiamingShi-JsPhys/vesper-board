@@ -20,3 +20,14 @@ def test_base_url_rejects_lookalike_and_http():
     assert safe_base_url("http://canvas.westlake.edu.cn", DEFAULT_CANVAS) == DEFAULT_CANVAS
     assert safe_base_url("https://evil.example.com", DEFAULT_CANVAS) == DEFAULT_CANVAS
     assert safe_base_url("", DEFAULT_CANVAS) == DEFAULT_CANVAS
+
+
+def test_release_url_is_whitelisted_to_this_repository():
+    from wsdock.ui.updates import RELEASES_URL, safe_release_url
+
+    good = "https://github.com/JiamingShi-JsPhys/vesper-board/releases/tag/v1.2.3"
+    assert safe_release_url(good) == good
+    assert safe_release_url("https://evil.example/phish") == RELEASES_URL
+    assert safe_release_url("javascript:alert(1)") == RELEASES_URL
+    assert safe_release_url(
+        "https://github.com/JiamingShi-JsPhys/vesper-board/\n.evil") == RELEASES_URL

@@ -1,0 +1,915 @@
+"""设置页：单层分段导航 + 玻璃卡片 + 统一行高的原生设置界面。
+
+旧实现把 `ui/settings_page.py` 整页嵌进来看起来像两层侧栏、控件左一堆右一堆。
+这里按 Apple / Fluent 的设置页惯例重做：
+
+* 顶部只有一层分段导航（常规 / 账号 / 作业 / 高级）；
+* 每个分组是一张 18px 玻璃卡片，行高统一 48px；
+* 左侧标题 + 说明，右侧控件右对齐；
+* 开关统一用 iOS 式 Switch，按钮统一胶囊；
+* 页面本身不整体滚动，控制项按一屏排布。
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
+from PySide6.QtWidgets import (
+    QAbstractButton, QButtonGroup, QComboBox, QFileDialog, QFrame,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox,
+    QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from ... import paths, security, session as session_store, vault
+from ...autostart import is_enabled as autostart_enabled, set_enabled as set_autostart
+from ...i18n import set_language, t
+from ...redact import redact_sensitive_data
+from ...settings import Settings
+from ...version import VERSION, version_line
+from .. import theme
+from ..kit import Page, _hline, _label, _muted
+from ..updates import (
+    RELEASES_URL, _ConnectionCheck, _UpdateCheck, safe_release_url,
+)
+from ..skin_picker import SkinPicker
+
+log = logging.getLogger("wsdock.settings")
+
+try:
+    from ..login import LoginWindow, clear_web_sessions
+    WEB_LOGIN = True
+except Exception:                       # pragma: no cover - env dependent
+    LoginWindow = None                  # type: ignore[assignment]
+    clear_web_sessions = None           # type: ignore[assignment]
+    WEB_LOGIN = False
+
+SECTIONS = ("常规", "形象", "账号", "作业", "高级")
+# 显示文案与内部键分开：改「常规」这类文案不会把持久化/跳转用的键一起改坏。
+SECTION_KEYS = ("general", "character", "account", "assign", "advanced")
+_RUNNING_CHECKS: set = set()
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", str(text))[:3]
+    return tuple(int(x) for x in nums) or (0,)
+
+
+# ---------------------------------------------------------------- 基础控件
+class Switch(QAbstractButton):
+    """iOS 式开关：40x24 的轨道 + 会滑动的白色圆点。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedSize(42, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(42, 24)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        track = QRectF(1, 2, 40, 20)
+        if on:
+            painter.setBrush(theme.ACCENT)
+        elif theme.is_light():
+            painter.setBrush(QColor(20, 26, 38, 40))
+        else:
+            painter.setBrush(QColor(255, 255, 255, 34))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(track, 10, 10)
+        painter.setBrush(QColor(255, 255, 255))
+        painter.drawEllipse(QRectF(21 if on else 3, 3, 18, 18))
+        painter.end()
+
+
+def _pill(text: str, slot, kind: str = "neutral") -> QPushButton:
+    btn = QPushButton(text)
+    btn.setFont(theme.font(8.5))
+    btn.setFixedHeight(30)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    if kind == "primary":
+        qss = ("QPushButton { color: white; background: %s; border: none;"
+               " border-radius: 15px; padding: 0 16px; }"
+               "QPushButton:hover { background: %s; }"
+               "QPushButton:disabled { background: __INK18__; color: __TEXT__; }"
+               % (theme.ACCENT.name(), theme.accent_hover()))
+    elif kind == "danger":
+        qss = ("QPushButton { color: %s; background: transparent;"
+               " border: 1px solid rgba(255,69,58,0.35); border-radius: 15px;"
+               " padding: 0 14px; }"
+               "QPushButton:hover { background: rgba(255,69,58,0.12); }"
+               % theme.DANGER.name())
+    else:
+        qss = ("QPushButton { color: __TEXT__; background: __INK10__;"
+               " border: 1px solid __INK18__; border-radius: 15px;"
+               " padding: 0 14px; }"
+               "QPushButton:hover { background: __INK20__; }")
+    btn.setStyleSheet(qss)
+    if slot is not None:
+        btn.clicked.connect(slot)
+    return btn
+
+
+def _combo(items: list[tuple[str, object]]) -> QComboBox:
+    box = QComboBox()
+    for label, value in items:
+        box.addItem(label, value)
+    box.setFont(theme.font(8.5))
+    box.setFixedHeight(30)
+    box.setMinimumWidth(190)
+    box.setCursor(Qt.CursorShape.PointingHandCursor)
+    box.setStyleSheet(
+        "QComboBox { background: __INK10__; border: 1px solid __INK18__;"
+        " border-radius: 15px; padding: 0 12px; color: __TEXT__; }"
+        "QComboBox:hover { background: __INK16__; }"
+        "QComboBox QAbstractItemView { background: __CARD__; color: __TEXT__;"
+        " selection-background-color: __ACCENT__; border: 1px solid __INK18__; }")
+    return box
+
+
+def _spin(maximum: int, suffix: str = "", minimum: int = 0) -> QSpinBox:
+    box = QSpinBox()
+    box.setRange(minimum, maximum)
+    if suffix:
+        box.setSuffix(" " + suffix)
+    box.setFont(theme.font(8.5))
+    box.setFixedHeight(30)
+    box.setMinimumWidth(104)
+    box.setStyleSheet(
+        "QSpinBox { background: __INK10__; border: 1px solid __INK18__;"
+        " border-radius: 8px; padding: 0 8px; color: __TEXT__; }")
+    return box
+
+
+class SettingsRow(QWidget):
+    """一行设置：左侧标题/说明，右侧控件。"""
+
+    def __init__(self, title: str, control: QWidget | None,
+                 hint: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(48)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(16, 8, 16, 8)
+        row.setSpacing(16)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(_label(title, 9))
+        if hint:
+            note = _muted(hint, 8)
+            note.setWordWrap(True)
+            col.addWidget(note)
+        row.addLayout(col, 1)
+        if control is not None:
+            row.addWidget(control, 0, Qt.AlignmentFlag.AlignRight
+                           | Qt.AlignmentFlag.AlignVCenter)
+
+
+class SettingsGroup(QWidget):
+    """一个分组：小标题 + 玻璃卡片 + 可选说明。"""
+
+    def __init__(self, title: str = "", hint: str = "", parent=None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        if title:
+            layout.addWidget(_label(title, 8.5, weight=QFont.Weight.DemiBold))
+        self.card = QFrame()
+        self.card.setObjectName("setCard")
+        self.card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.card.setStyleSheet(
+            "QFrame#setCard { background: %s; border: 1px solid %s;"
+            " border-radius: 18px; }" % (theme.card_bg(), theme.card_border()))
+        self.rows = QVBoxLayout(self.card)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(0)
+        layout.addWidget(self.card)
+        if hint:
+            note = _muted(hint, 7.5)
+            note.setWordWrap(True)
+            layout.addWidget(note)
+
+    def add(self, row: QWidget) -> None:
+        if self.rows.count():
+            self.rows.addWidget(_hline())
+        self.rows.addWidget(row)
+
+    def add_block(self, widget: QWidget) -> None:
+        if self.rows.count():
+            self.rows.addWidget(_hline())
+        holder = QWidget()
+        holder.setStyleSheet("background: transparent;")
+        box = QVBoxLayout(holder)
+        box.setContentsMargins(16, 12, 16, 12)
+        box.addWidget(widget)
+        self.rows.addWidget(holder)
+
+
+class SettingsPage(Page):
+    changed = Signal()
+    logged_in = Signal(str)
+    logged_out = Signal(str)
+    export_requested = Signal()
+    language_changed = Signal(str)
+
+    def __init__(self, settings: Settings | None = None, parent=None) -> None:
+        super().__init__("", "", parent)
+        self.settings = settings or Settings.load()
+        # 设置页不再写第二遍「设置」标题，也不整体滚动。
+        self.title.hide()
+        self.subtitle.hide()
+        self.layout().setContentsMargins(26, 8, 22, 16)
+        self.layout().setSpacing(10)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        self._check_thread = None
+        self._update_thread = None
+        self._update_url = RELEASES_URL
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(250)
+        self._save_timer.timeout.connect(self._save_now)
+
+        self._build_nav()
+        self.stack = QStackedWidget()
+        self.body.addWidget(self.stack, 1)
+        self._pages = {
+            "general": self._build_general(),
+            "character": self._build_character(),
+            "account": self._build_account(),
+            "assign": self._build_assignments(),
+            "advanced": self._build_advanced(),
+        }
+        for key in SECTION_KEYS:
+            self.stack.addWidget(self._pages[key])
+        self._segments.button(0).setChecked(True)
+        self.stack.setCurrentIndex(0)
+        self.refresh()
+
+    # ------------------------------------------------------------- 顶部导航
+    def _build_nav(self) -> None:
+        trough = QFrame()
+        trough.setObjectName("segTrough")
+        trough.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        trough.setStyleSheet(
+            "QFrame#segTrough { background: __INK6__; border: 1px solid __INK12__;"
+            " border-radius: 12px; }")
+        row = QHBoxLayout(trough)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(2)
+        self._segments = QButtonGroup(self)
+        self._segments.setExclusive(True)
+        for index, text in enumerate(SECTIONS):
+            btn = QPushButton(text)
+            btn.setCheckable(True)
+            btn.setFont(theme.font(8.5))
+            btn.setFixedHeight(30)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton { color: __MUTED__; background: transparent;"
+                " border: none; border-radius: 9px; padding: 0 20px; }"
+                "QPushButton:hover { color: __TEXT__; }"
+                "QPushButton:checked { color: __TEXT__; background: __INK14__; }")
+            self._segments.addButton(btn, index)
+            row.addWidget(btn)
+        row.addStretch(1)
+        self.body.addWidget(trough)
+        self._segments.idClicked.connect(self.stack_set_index)
+
+    def stack_set_index(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+
+    def show_section(self, key: str) -> None:
+        """外部入口（点侧栏头像）直接跳到某一段：general / character /
+        account / assign / advanced。"""
+        index = SECTION_KEYS.index(key) if key in SECTION_KEYS else 0
+        button = self._segments.button(index)
+        if button is not None:
+            button.setChecked(True)
+        self.stack.setCurrentIndex(index)
+        self.refresh()
+
+    def current_section(self) -> str:
+        """当前停在哪一段；换主题重建窗口后据此回到原位。"""
+        index = self.stack.currentIndex()
+        return SECTION_KEYS[index] if 0 <= index < len(SECTION_KEYS) else "general"
+
+    # ------------------------------------------------------------- 通用页
+    def _make_page(self) -> tuple[QWidget, QVBoxLayout]:
+        page = QWidget()
+        page.setStyleSheet("background: transparent;")
+        box = QVBoxLayout(page)
+        box.setContentsMargins(0, 0, 8, 0)
+        box.setSpacing(16)
+        return page, box
+
+    def _build_general(self) -> QWidget:
+        page, box = self._make_page()
+
+        look = SettingsGroup("外观")
+        size_box = QWidget()
+        size_row = QHBoxLayout(size_box)
+        size_row.setContentsMargins(0, 0, 0, 0)
+        size_row.setSpacing(10)
+        self.size_slider = QSlider(Qt.Orientation.Horizontal)
+        self.size_slider.setRange(48, 200)
+        self.size_slider.setSingleStep(4)
+        self.size_slider.setFixedWidth(190)
+        self.size_slider.setStyleSheet(
+            "QSlider::groove:horizontal { height: 4px; background: __INK26__;"
+            " border-radius: 2px; }"
+            "QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0;"
+            " border-radius: 7px; background: %s; }" % theme.ACCENT.name())
+        self.size_slider.valueChanged.connect(self._on_size)
+        size_row.addWidget(self.size_slider)
+        self.size_value = _muted("92 px", 8.5)
+        self.size_value.setFixedWidth(48)
+        size_row.addWidget(self.size_value)
+        look.add(SettingsRow("大小", size_box, "拖动后立即应用到悬浮球。"))
+
+        self.glow_switch = Switch()
+        self.glow_switch.toggled.connect(self._on_glow)
+        look.add(SettingsRow("人物背后的柔光", self.glow_switch,
+                             "默认关闭；打开后球后面会有一圈柔光。"))
+        self.badge_switch = Switch()
+        self.badge_switch.toggled.connect(self._on_badge_dots)
+        look.add(SettingsRow("右上角状态点", self.badge_switch,
+                             "有临期作业时显示红/橙点。"))
+
+        self.badge_mode = _combo([
+            (t("set.badge_count"), "count"),
+            (t("set.badge_due"), "due"),
+        ])
+        self.badge_mode.currentIndexChanged.connect(self._on_badge_mode)
+        look.add(SettingsRow("角标内容", self.badge_mode))
+        box.addWidget(look)
+
+        window = SettingsGroup("窗口与外观")
+        self.level = _combo([
+            (t("level.top"), "top"),
+            (t("level.normal"), "normal"),
+            (t("level.desktop"), "desktop"),
+        ])
+        self.level.currentIndexChanged.connect(self._on_level)
+        window.add(SettingsRow("悬浮球层级", self.level,
+                               "只控制悬浮球；主窗口始终是普通应用窗口。"))
+        self.ball_switch = Switch()
+        self.ball_switch.toggled.connect(self._on_show_ball)
+        window.add(SettingsRow("显示悬浮球", self.ball_switch,
+                               "关掉后主窗口和托盘继续工作，球不再出现。"))
+        self.language = _combo([
+            (t("set.lang_system"), "system"),
+            ("中文", "zh"),
+            ("English", "en"),
+        ])
+        self.language.currentIndexChanged.connect(self._on_language)
+        window.add(SettingsRow("语言", self.language,
+                               "部分页面文案需要重启后完全生效。"))
+        self.theme_box = _combo([
+            (t("theme.system"), "system"),
+            (t("theme.light"), "light"),
+            (t("theme.dark"), "dark"),
+        ])
+        self.theme_box.currentIndexChanged.connect(self._on_theme)
+        window.add(SettingsRow("主题", self.theme_box))
+        box.addWidget(window)
+        box.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------- 形象页
+    def _build_character(self) -> QWidget:
+        page, box = self._make_page()
+        group = SettingsGroup("形象")
+        self.skin = SkinPicker(getattr(self.settings, "pet_skin", "") or "")
+        self.skin.changed.connect(self._on_skin)
+        group.add_block(self.skin)
+        self.import_btn = _pill("导入形象…", self._import_skin)
+        group.add(SettingsRow("自定义形象", self.import_btn,
+                              "把 7 个状态的 PNG 放进一个文件夹后导入。"))
+        box.addWidget(group)
+        box.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------- 账号页
+    def _build_account(self) -> QWidget:
+        page, box = self._make_page()
+
+        group = SettingsGroup("账号")
+        self.account_row = QWidget()
+        row = QHBoxLayout(self.account_row)
+        row.setContentsMargins(16, 10, 16, 10)
+        row.setSpacing(16)
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        self.account_title = _label("未登录", 9.5, weight=QFont.Weight.DemiBold)
+        col.addWidget(self.account_title)
+        dots = QHBoxLayout()
+        dots.setSpacing(6)
+        self.canvas_dot = QLabel()
+        self.canvas_dot.setFixedSize(8, 8)
+        dots.addWidget(self.canvas_dot)
+        dots.addWidget(_muted("Canvas", 8))
+        self.ams_dot = QLabel()
+        self.ams_dot.setFixedSize(8, 8)
+        dots.addWidget(self.ams_dot)
+        dots.addWidget(_muted("AMS", 8))
+        dots.addStretch(1)
+        col.addLayout(dots)
+        row.addLayout(col, 1)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.login_btn = _pill("重新登录", self._login_any, "primary")
+        self.test_btn = _pill("测试", self._test_any)
+        self.logout_btn = _pill("登出", self._logout_any, "danger")
+        buttons.addWidget(self.login_btn)
+        buttons.addWidget(self.test_btn)
+        buttons.addWidget(self.logout_btn)
+        row.addLayout(buttons)
+        group.add(self.account_row)
+        box.addWidget(group)
+        self.account_msg = _muted("", 8)
+        self.account_msg.setWordWrap(True)
+        self.account_msg.setContentsMargins(6, 0, 6, 0)
+        self.account_msg.hide()
+        box.addWidget(self.account_msg)
+
+        login_group = SettingsGroup("登录方式")
+        self.embedded_switch = Switch()
+        self.embedded_switch.toggled.connect(self._on_embedded)
+        login_group.add(SettingsRow(
+            "用内置窗口登录", self.embedded_switch,
+            "推荐。密码只输在学校页面上，程序只保存会话 cookie。"))
+        self.token_row = SettingsRow(
+            "Canvas 访问令牌", self._token_edit(),
+            "只有关闭内置登录时才需要手工粘贴。")
+        login_group.add(self.token_row)
+        self.session_row = SettingsRow(
+            "AMS SESSION", self._session_edit(),
+            "从浏览器开发者工具复制；同样只在关闭内置登录时使用。")
+        login_group.add(self.session_row)
+        box.addWidget(login_group)
+        box.addStretch(1)
+        return page
+
+    def _token_edit(self) -> QLineEdit:
+        self.token_edit = QLineEdit(security.load_secret(paths.canvas_token_file()))
+        self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_edit.setPlaceholderText(t("set.token_hint"))
+        self.token_edit.setFixedHeight(30)
+        self.token_edit.setMinimumWidth(260)
+        self.token_edit.setStyleSheet(self._edit_qss())
+        self.token_edit.editingFinished.connect(self._save_token)
+        return self.token_edit
+
+    def _session_edit(self) -> QLineEdit:
+        self.session_edit = QLineEdit(
+            session_store.load_ams_cookies().get("SESSION", ""))
+        self.session_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.session_edit.setPlaceholderText(t("set.session_hint"))
+        self.session_edit.setFixedHeight(30)
+        self.session_edit.setMinimumWidth(260)
+        self.session_edit.setStyleSheet(self._edit_qss())
+        self.session_edit.editingFinished.connect(self._save_session)
+        return self.session_edit
+
+    @staticmethod
+    def _edit_qss() -> str:
+        return ("QLineEdit { background: __INK10__; border: 1px solid __INK18__;"
+                " border-radius: 8px; padding: 0 10px; color: __TEXT__; }")
+
+    # ------------------------------------------------------------- 作业页
+    def _build_assignments(self) -> QWidget:
+        page, box = self._make_page()
+
+        display = SettingsGroup("显示范围", "只影响作业列表，不改 Canvas 数据。")
+        self.show_older = Switch()
+        self.show_older.toggled.connect(self._on_display)
+        display.add(SettingsRow("逾期超过一周的作业", self.show_older))
+        self.show_far = Switch()
+        self.show_far.toggled.connect(self._on_display)
+        display.add(SettingsRow("14 天以后 / 无截止时间", self.show_far))
+        self.show_reminders = Switch()
+        self.show_reminders.toggled.connect(self._on_display)
+        display.add(SettingsRow("仅提醒、不用交的作业", self.show_reminders))
+        self.overdue_days = _spin(60, t("set.days"), 1)
+        self.overdue_days.valueChanged.connect(self._on_display)
+        display.add(SettingsRow("「更早」阈值", self.overdue_days))
+        self.ahead_days = _spin(90, t("set.days"), 1)
+        self.ahead_days.valueChanged.connect(self._on_display)
+        display.add(SettingsRow("「更晚」阈值", self.ahead_days))
+        box.addWidget(display)
+
+        remind = SettingsGroup("提醒")
+        care = QWidget()
+        care_row = QHBoxLayout(care)
+        care_row.setContentsMargins(0, 0, 0, 0)
+        care_row.setSpacing(8)
+        self.class_remind = Switch()
+        self.class_remind.toggled.connect(self._on_reminders)
+        self.class_minutes = _spin(60, t("set.min_before"), 1)
+        self.class_minutes.valueChanged.connect(self._on_reminders)
+        care_row.addWidget(self.class_remind)
+        care_row.addWidget(self.class_minutes)
+        remind.add(SettingsRow("上课提醒", care))
+        self.daily_brief = Switch()
+        self.daily_brief.toggled.connect(self._on_reminders)
+        remind.add(SettingsRow("每日早报", self.daily_brief,
+                               "每天第一条刷新报今天几节课、几个截止。"))
+        quiet = QWidget()
+        quiet_row = QHBoxLayout(quiet)
+        quiet_row.setContentsMargins(0, 0, 0, 0)
+        quiet_row.setSpacing(6)
+        self.quiet_start = _spin(23, t("set.oclock"))
+        self.quiet_end = _spin(23, t("set.oclock"))
+        quiet_row.addWidget(self.quiet_start)
+        quiet_row.addWidget(_muted("–", 8))
+        quiet_row.addWidget(self.quiet_end)
+        self.quiet_start.valueChanged.connect(self._on_reminders)
+        self.quiet_end.valueChanged.connect(self._on_reminders)
+        remind.add(SettingsRow("勿扰时段", quiet, "这段时间内不弹提醒。"))
+        box.addWidget(remind)
+        box.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------- 高级页
+    def _build_advanced(self) -> QWidget:
+        page, box = self._make_page()
+
+        sync = SettingsGroup("同步")
+        self.interval = _spin(60, t("set.minutes"), 1)
+        self.interval.valueChanged.connect(self._on_interval)
+        sync.add(SettingsRow("刷新间隔", self.interval,
+                             "后台拉取 Canvas / AMS 的频率。"))
+        self.autostart_switch = Switch()
+        self.autostart_switch.toggled.connect(self._on_autostart)
+        sync.add(SettingsRow("开机自动启动", self.autostart_switch,
+                             "登录 Windows 后在托盘里运行。"))
+        box.addWidget(sync)
+
+        data = SettingsGroup("数据", "本机设置、归档、提醒和日志都加密保存。")
+        export_btn = _pill("导出 .ics", lambda _checked=False: self.export_requested.emit())
+        data.add(SettingsRow("导出课表", export_btn,
+                             "把本周课表和作业导出到下载目录。"))
+        log_btn = _pill("导出诊断日志", self._export_log)
+        data.add(SettingsRow("诊断日志", log_btn,
+                             "日志默认是密文；只有导出时才解密。"))
+        box.addWidget(data)
+
+        about = SettingsGroup("关于")
+        ver = _muted(version_line(), 8.5)
+        about.add(SettingsRow("版本", ver))
+        self.update_btn = _pill("检查更新", self._check_update)
+        about.add(SettingsRow("更新", self.update_btn))
+        box.addWidget(about)
+        self.update_status = QWidget()
+        status_box = QVBoxLayout(self.update_status)
+        status_box.setContentsMargins(6, 0, 6, 0)
+        status_box.setSpacing(6)
+        self.update_msg = _muted("", 8)
+        self.update_msg.setWordWrap(True)
+        status_box.addWidget(self.update_msg)
+        self.update_open = _pill("打开下载页", self._open_releases)
+        self.update_open.hide()
+        status_box.addWidget(self.update_open, 0, Qt.AlignmentFlag.AlignLeft)
+        self.update_status.hide()
+        box.addWidget(self.update_status)
+        box.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------- 刷新
+    def refresh(self) -> None:
+        s = self.settings
+        self.skin.set_current(getattr(s, "pet_skin", "") or "")
+        self.size_slider.blockSignals(True)
+        self.size_slider.setValue(int(getattr(s, "pet_size", 92) or 92))
+        self.size_slider.blockSignals(False)
+        self.size_value.setText("%d px" % self.size_slider.value())
+        self._set_switch(self.glow_switch, bool(getattr(s, "pet_glow", False)))
+        self._set_switch(self.badge_switch, bool(getattr(s, "show_badge", False)))
+        self._set_combo(self.badge_mode, getattr(s, "badge_mode", "count"))
+        self._set_combo(self.level, getattr(s, "window_level", "top"))
+        self._set_switch(self.ball_switch, bool(getattr(s, "show_ball", True)))
+        self._set_combo(self.language, getattr(s, "language", "system"))
+        self._set_combo(self.theme_box, getattr(s, "theme_mode", "system"))
+        self._set_switch(self.autostart_switch, autostart_enabled())
+
+        has_canvas = session_store.has_any_canvas_auth()
+        has_ams = session_store.has_ams_session()
+        self.login_btn.setText(t("set.relogin") if (has_canvas and has_ams)
+                               else t("set.login"))
+        self.logout_btn.setEnabled(has_canvas or has_ams)
+        self.account_title.setText(t("set.signed_both") if (has_canvas and has_ams)
+                                   else t("set.signed_out")
+                                   if not (has_canvas or has_ams)
+                                   else t("set.signed_canvas_only")
+                                   if has_canvas else t("set.signed_ams_only"))
+        self._dot(self.canvas_dot, has_canvas)
+        self._dot(self.ams_dot, has_ams)
+        self._set_switch(self.embedded_switch, bool(getattr(s, "use_embedded_login", True)))
+        self.token_row.setVisible(not self.embedded_switch.isChecked())
+        self.session_row.setVisible(not self.embedded_switch.isChecked())
+
+        self._set_switch(self.show_older, bool(getattr(s, "show_older", True)))
+        self._set_switch(self.show_far, bool(getattr(s, "show_far", True)))
+        self._set_switch(self.show_reminders, bool(getattr(s, "show_reminders", False)))
+        self.overdue_days.blockSignals(True)
+        self.overdue_days.setValue(int(getattr(s, "overdue_days", 7)))
+        self.overdue_days.blockSignals(False)
+        self.ahead_days.blockSignals(True)
+        self.ahead_days.setValue(int(getattr(s, "ahead_days", 14)))
+        self.ahead_days.blockSignals(False)
+
+        self._set_switch(self.class_remind, bool(getattr(s, "class_reminders", True)))
+        self.class_minutes.blockSignals(True)
+        self.class_minutes.setValue(int(getattr(s, "class_remind_minutes", 10)))
+        self.class_minutes.blockSignals(False)
+        self._set_switch(self.daily_brief, bool(getattr(s, "daily_brief", True)))
+        self.quiet_start.blockSignals(True)
+        self.quiet_start.setValue(int(getattr(s, "quiet_start", 23)))
+        self.quiet_start.blockSignals(False)
+        self.quiet_end.blockSignals(True)
+        self.quiet_end.setValue(int(getattr(s, "quiet_end", 7)))
+        self.quiet_end.blockSignals(False)
+
+        self.interval.blockSignals(True)
+        self.interval.setValue(max(1, int(getattr(s, "poll_minutes", 5))))
+        self.interval.blockSignals(False)
+
+    @staticmethod
+    def _set_switch(switch: Switch, value: bool) -> None:
+        switch.blockSignals(True)
+        switch.setChecked(bool(value))
+        switch.blockSignals(False)
+
+    @staticmethod
+    def _set_combo(combo: QComboBox, value) -> None:
+        combo.blockSignals(True)
+        index = combo.findData(str(value))
+        combo.setCurrentIndex(max(0, index))
+        combo.blockSignals(False)
+
+    @staticmethod
+    def _dot(label: QLabel, on: bool) -> None:
+        color = theme.OK.name() if on else theme.TEXT_MUTED.name()
+        label.setStyleSheet("background: %s; border-radius: 4px;" % color)
+
+    # ------------------------------------------------------------- 保存
+    def _persist(self) -> None:
+        self._save_timer.start()
+        self.changed.emit()
+
+    def _save_now(self) -> None:
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+
+    def _on_skin(self, key: str) -> None:
+        self.settings.pet_skin = str(key or "")
+        self._persist()
+
+    def _on_size(self, value: int) -> None:
+        self.settings.pet_size = int(value)
+        self.size_value.setText("%d px" % int(value))
+        self._persist()
+
+    def _on_glow(self, on: bool) -> None:
+        self.settings.pet_glow = bool(on)
+        self._persist()
+
+    def _on_badge_dots(self, on: bool) -> None:
+        self.settings.show_badge = bool(on)
+        self._persist()
+
+    def _on_badge_mode(self, _index: int) -> None:
+        self.settings.badge_mode = str(self.badge_mode.currentData() or "count")
+        self._persist()
+
+    def _on_level(self, _index: int) -> None:
+        self.settings.window_level = str(self.level.currentData() or "top")
+        self._persist()
+
+    def _on_show_ball(self, on: bool) -> None:
+        self.settings.show_ball = bool(on)
+        self._persist()
+
+    def _on_language(self, _index: int) -> None:
+        code = str(self.language.currentData() or "system")
+        self.settings.language = code
+        set_language(code)
+        self.language_changed.emit(code)
+        self._persist()
+
+    def _on_theme(self, _index: int) -> None:
+        # 只改设置、发信号。真正切主题的是 Dock：它要在切换前记下旧模式，
+        # 才能判断「颜色变了 → 整窗重建」。这里先 apply_mode 的话，Dock 会
+        # 误以为模式没变，只做 update()，深色时写死的白字就留在浅色底上。
+        self.settings.theme_mode = str(self.theme_box.currentData() or "system")
+        self._persist()
+
+    def _on_autostart(self, on: bool) -> None:
+        self.settings.start_with_windows = bool(on)
+        try:
+            set_autostart(bool(on))
+        except OSError as exc:
+            self._set_account_msg("开机自启动设置失败：%s" % exc, False)
+        self._persist()
+
+    def _on_embedded(self, on: bool) -> None:
+        self.settings.use_embedded_login = bool(on)
+        self.token_row.setVisible(not on)
+        self.session_row.setVisible(not on)
+        self._persist()
+
+    def _on_display(self, *_args) -> None:
+        self.settings.show_older = self.show_older.isChecked()
+        self.settings.show_far = self.show_far.isChecked()
+        self.settings.show_reminders = self.show_reminders.isChecked()
+        self.settings.overdue_days = int(self.overdue_days.value())
+        self.settings.ahead_days = int(self.ahead_days.value())
+        self._persist()
+
+    def _on_reminders(self, *_args) -> None:
+        self.settings.class_reminders = self.class_remind.isChecked()
+        self.settings.class_remind_minutes = int(self.class_minutes.value())
+        self.settings.daily_brief = self.daily_brief.isChecked()
+        self.settings.quiet_start = int(self.quiet_start.value())
+        self.settings.quiet_end = int(self.quiet_end.value())
+        self._persist()
+
+    def _on_interval(self, value: int) -> None:
+        self.settings.poll_minutes = int(value)
+        self._persist()
+
+    # ------------------------------------------------------------- 登录/测试
+    def _login_any(self) -> None:
+        self._login("canvas")
+
+    def _login(self, mode: str) -> None:
+        if not WEB_LOGIN or LoginWindow is None:
+            self._set_account_msg("这个环境缺少 WebEngine，登录窗打不开。", False)
+            return
+        window = LoginWindow(mode, self, seed=False)
+        window.succeeded.connect(self._on_login_success)
+        window.exec()
+
+    def _on_login_success(self, mode: str, payload: dict) -> None:
+        cookies = (payload or {}).get("cookies") or {}
+        if cookies:
+            if mode == "ams":
+                session_store.save_ams_cookies(cookies)
+            else:
+                session_store.save_cookies(cookies)
+        self._set_account_msg(t("set.saved"), True)
+        self.refresh()
+        self.logged_in.emit(mode)
+
+    def _test_any(self) -> None:
+        if self._check_thread is not None and self._check_thread.isRunning():
+            return
+        self.test_btn.setEnabled(False)
+        self._set_account_msg("正在检查…", None)
+        thread = _ConnectionCheck(self.settings)
+        self._check_thread = thread
+        _RUNNING_CHECKS.add(thread)
+        thread.done.connect(self._on_check_done)
+        thread.finished.connect(self._on_check_finished)
+        thread.finished.connect(lambda t=thread: _RUNNING_CHECKS.discard(t))
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _on_check_done(self, ok_canvas: bool, ok_ams: bool,
+                       canvas_text: str, ams_text: str) -> None:
+        self._set_account_msg(" · ".join((canvas_text, ams_text)),
+                              ok_canvas and ok_ams)
+
+    def _on_check_finished(self) -> None:
+        self.test_btn.setEnabled(True)
+        if self.sender() is self._check_thread:
+            self._check_thread = None
+
+    def _logout_any(self) -> None:
+        session_store.clear_cookies()
+        session_store.clear_cookie_map()
+        security.save_secret(paths.canvas_token_file(), "")
+        session_store.clear_ams_cookies()
+        if callable(clear_web_sessions):
+            clear_web_sessions()            # 还活着的登录窗也要清 cookie / 缓存
+        self.token_edit.clear()
+        self.session_edit.clear()
+        self._set_account_msg("", None)
+        self.refresh()
+        self.logged_out.emit("canvas")
+
+    def _set_account_msg(self, text: str, ok: bool | None) -> None:
+        color = theme.TEXT_MUTED
+        if ok is True:
+            color = theme.OK
+        elif ok is False:
+            color = theme.DANGER
+        self.account_msg.setStyleSheet(
+            "background: transparent; color: %s;" % color.name())
+        self.account_msg.setText(text)
+        self.account_msg.setVisible(bool(text))
+
+    def _save_token(self) -> None:
+        security.save_secret(paths.canvas_token_file(), self.token_edit.text().strip())
+
+    def _save_session(self) -> None:
+        value = self.session_edit.text().strip()
+        if value:
+            session_store.save_ams_cookies({"SESSION": value})
+        else:
+            session_store.clear_ams_cookies()
+
+    # ------------------------------------------------------------- 数据/更新
+    def _export_log(self) -> None:
+        base = paths.log_file()
+        target, _ = QFileDialog.getSaveFileName(
+            self, t("set.export_log"),
+            str(Path.home() / "VesperBoard-diagnostic.log"), "*.log")
+        if not target:
+            return
+        parts = []
+        for i in (2, 1):
+            older = base.with_name("%s.%d" % (base.name, i))
+            if older.exists():
+                parts.append(vault.LogSink(older).read())
+        parts.append(vault.log_sink().read())
+        try:
+            # 导出是明文：Authorization / Cookie / 签名参数先抹掉再写。
+            Path(target).write_text(
+                redact_sensitive_data("".join(parts)), encoding="utf-8")
+            self._set_account_msg("日志已导出到 %s" % target, True)
+        except OSError as exc:
+            self._set_account_msg("导出失败：%s" % exc, False)
+
+    def _check_update(self) -> None:
+        if self._update_thread is not None and self._update_thread.isRunning():
+            return
+        self.update_btn.setEnabled(False)
+        self.update_btn.setText(t("set.checking"))
+        self.update_status.hide()
+        self.update_open.setVisible(False)
+        self._update_url = RELEASES_URL
+        thread = _UpdateCheck(self)
+        self._update_thread = thread
+        thread.done.connect(self._on_update_result)
+        thread.finished.connect(self._on_update_finished)
+        thread.start()
+
+    def _on_update_finished(self) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText(t("set.check_update"))
+        if self.sender() is self._update_thread:
+            self._update_thread = None
+
+    def _on_update_result(self, ok: bool, tag: str, url: str) -> None:
+        if ok and tag:
+            self._update_url = safe_release_url(url)
+            if _version_tuple(tag) > _version_tuple(VERSION):
+                self.update_msg.setText(t("set.update_available") % tag)
+                self.update_open.setVisible(True)
+            else:
+                self.update_msg.setText(t("set.up_to_date"))
+        else:
+            self.update_msg.setText(t("set.update_failed"))
+            self.update_open.setVisible(True)
+        self.update_status.show()
+
+    def _open_releases(self) -> None:
+        QDesktopServices.openUrl(QUrl(safe_release_url(self._update_url)))
+
+    def _import_skin(self) -> None:
+        import shutil
+        folder = QFileDialog.getExistingDirectory(self, t("set.import_skin"))
+        if not folder:
+            return
+        src = Path(folder)
+        if not (src / "idle.png").exists():
+            self._set_account_msg("这个文件夹里没有 idle.png，不能作为形象。", False)
+            return
+        name = re.sub(r"[^0-9A-Za-z_\-一-鿿]", "_", src.name) or "skin"
+        dst = paths.pet_user_dir() / name
+        n = 2
+        while dst.exists():
+            dst = paths.pet_user_dir() / ("%s_%d" % (name, n))
+            n += 1
+        try:
+            shutil.copytree(src, dst, symlinks=True)
+        except OSError as exc:
+            self._set_account_msg("导入失败：%s" % exc, False)
+            return
+        key = "user/" + dst.name
+        self.skin.reload()
+        self.skin.set_current(key)
+        self._on_skin(key)

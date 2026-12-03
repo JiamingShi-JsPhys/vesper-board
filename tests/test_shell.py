@@ -1,0 +1,197 @@
+"""主窗口骨架：侧栏计数、页面切换、搜索索引、卸载目录守卫。"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+from wsdock.models import Assignment, CourseGrade, Lesson, Notice, Snapshot
+
+
+@pytest.fixture(scope="module")
+def app():
+    from PySide6.QtWidgets import QApplication
+    instance = QApplication.instance() or QApplication([])
+    yield instance
+
+
+@pytest.fixture()
+def shell(app):
+    from wsdock.ui import theme
+    from wsdock.ui.shell import Shell
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+    window = Shell()
+    yield window
+    window.close()
+    window.deleteLater()
+
+
+def _snapshot() -> Snapshot:
+    now = datetime.now()
+    start = now.replace(hour=9, minute=0, second=0, microsecond=0)
+    lessons = [
+        Lesson(title="线性代数", start=start, end=start + timedelta(minutes=90),
+               location="E1-203", teacher="赵老师"),
+        Lesson(title="写作与沟通", start=start + timedelta(hours=4),
+               end=start + timedelta(hours=5, minutes=30), location="H2-110"),
+    ]
+    assignments = [
+        Assignment(id=1, course_id=1, course_name="线性代数", title="习题集 6",
+                   due_at=now + timedelta(days=1), html_url="https://canvas.example/1",
+                   submitted=False, graded=False, submission_types=["online_upload"]),
+        Assignment(id=2, course_id=2, course_name="写作与沟通", title="读书报告",
+                   due_at=now + timedelta(days=4), html_url="https://canvas.example/2",
+                   submitted=False, graded=False, submission_types=["online_text_entry"]),
+        Assignment(id=3, course_id=1, course_name="线性代数", title="习题集 5",
+                   due_at=now - timedelta(days=3), html_url="https://canvas.example/3",
+                   submitted=True, graded=True, submission_types=["online_upload"]),
+    ]
+    notices = [
+        Notice(uid="n1", title="关于调课的通知", posted_at=now, source="ams",
+               url="https://ams.example/1"),
+        Notice(uid="n2", title="实验报告已发布", posted_at=now, source="canvas",
+               course="线性代数", url=""),
+    ]
+    grades = [CourseGrade(course_id=1, name="线性代数", current=91.5)]
+    return Snapshot(assignments=assignments, lessons=lessons, lessons_week=lessons,
+                    grades=grades, notices=notices, user_name="李同学")
+
+
+def test_sidebar_badges_count_only_pending(shell):
+    shell.apply_snapshot(_snapshot())
+    # 3 条作业里只有 2 条需要交
+    assert shell.sidebar._items["assign"].badge.text() == "2"
+    # 消息角标是「未读数」（含成绩），不是通知总数
+    unread = shell.messages.unread_count("all")
+    assert unread > 0
+    assert shell.sidebar._items["messages"].badge.text() == str(unread)
+    assert shell.sidebar.user_label.text() == "李同学"
+
+
+def test_nav_switches_pages(shell):
+    shell.apply_snapshot(_snapshot())
+    shell.open_page("messages")
+    assert shell.stack.currentWidget() is shell.messages
+    shell.open_page("plugins")
+    assert shell.stack.currentWidget() is shell.plugins
+    shell.open_page("today")
+    assert shell.stack.currentWidget() is shell.today
+
+
+def test_search_filters_and_links(shell):
+    shell.apply_snapshot(_snapshot())
+    shell.today.search.setText("线性代数")
+    assert not shell.today.results.isHidden()
+    rows = shell.today.results_box.count()
+    assert rows >= 2
+
+    shell.today.search.setText("写作")
+    assert shell.today.results_box.count() >= 1
+
+    shell.today.search.setText("")
+    assert shell.today.results.isHidden()
+
+
+def test_search_can_jump_to_pages(shell):
+    shell.apply_snapshot(_snapshot())
+    shell.today.search.setText("插件中心")
+    assert shell.today.results_box.count() == 1
+
+
+def test_uninstall_only_touches_user_plugins(tmp_path, monkeypatch):
+    from wsdock.ui import shell as shell_mod
+    base = tmp_path / "plugins"
+    good = base / "library"
+    good.mkdir(parents=True)
+    builtin = tmp_path / "wsdock" / "hub" / "builtin" / "clock"
+    builtin.mkdir(parents=True)
+
+    monkeypatch.setattr(shell_mod, "user_plugin_dir", lambda: base)
+
+    assert shell_mod.uninstall_target(good, "library") == good.resolve()
+    assert shell_mod.uninstall_target(builtin, "clock") is None
+    assert shell_mod.uninstall_target(good, "other") is None
+    assert shell_mod.uninstall_target(good, "../escape") is None
+    assert shell_mod.uninstall_target(None, "library") is None
+    assert shell_mod.uninstall_target(Path("/"), "library") is None
+
+
+def test_login_button_appears_when_not_connected(shell):
+    snap = _snapshot()
+    snap.canvas_ok = False
+    snap.ams_ok = True
+    shell.apply_snapshot(snap)
+    assert not shell.today.login_btn.isHidden()
+    assert shell.today.login_btn.text() == "登录 Canvas"
+
+    modes = []
+    shell.login_requested.connect(modes.append)
+    shell.today.login_btn.click()
+    assert modes == ["canvas"]
+
+    snap.canvas_ok = True
+    snap.ams_ok = True
+    shell.apply_snapshot(snap)
+    assert shell.today.login_btn.isHidden()
+
+
+def test_settings_changes_are_forwarded_to_host(shell, monkeypatch):
+    """设置页改了值，Shell 要通知 Dock 去应用（球大小/柔光/角标等）。"""
+    monkeypatch.setattr(shell._settings, "save", lambda: None)
+    seen = []
+    shell.settings_changed.connect(lambda: seen.append(True))
+    shell.settings_page.changed.emit()
+    assert seen == [True]
+
+
+def test_today_assignment_row_opens_detail(shell, app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    shell.apply_snapshot(_snapshot())
+    card = shell.today.due_box.itemAt(0).widget()
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert shell.stack.currentWidget() is shell.assignments
+    assert shell.assignments.expanded_id is not None
+
+
+def test_today_next_card_navigates_to_courses(shell, app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    shell.apply_snapshot(_snapshot())
+    QTest.mouseClick(shell.today.next_card, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert shell.stack.currentWidget() is shell.courses
+
+
+def test_today_refresh_button_emits(shell, app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    seen = []
+    shell.today.refresh_requested.connect(lambda: seen.append(True))
+    button = next(b for b in shell.today.findChildren(QPushButton)
+                  if b.text() == "刷新")
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert seen == [True]
+
+
+def test_avatar_opens_account_settings(shell, app):
+    """点左下角头像 = 直接进设置页的「账号」段。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    QTest.mouseClick(shell.sidebar.user_box, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert shell.stack.currentWidget() is shell.settings_page
+    assert shell.settings_page.stack.currentIndex() == 2   # 常规/形象/账号
+    assert shell.settings_page._segments.button(2).isChecked()

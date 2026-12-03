@@ -1,0 +1,79 @@
+"""按插件隔离的加密存储。
+
+每个插件一个文件：`<数据目录>/hub/<plugin_id>.json`，里面是 AES-256-GCM 密文，
+AAD 绑定插件 id —— 把 A 插件的缓存改名成 B 插件读不出来。
+
+键值都带可选的 TTL，过期当不存在；读不出来就当空，永不因为缓存坏了让插件崩掉。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from .. import paths, vault
+
+
+def hub_dir() -> Path:
+    d = paths.data_dir() / "hub"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+class PluginStore:
+    """一个插件命名空间下的键值存储。"""
+
+    def __init__(self, plugin_id: str) -> None:
+        self.plugin_id = plugin_id
+        self.path = hub_dir() / (plugin_id + ".json")
+        self._cache: dict[str, Any] | None = None
+
+    # ---------------------------------------------------------------- 内部
+    def _load(self) -> dict[str, Any]:
+        if self._cache is None:
+            data = vault.read_json("hub:" + self.plugin_id, self.path, {})
+            self._cache = data if isinstance(data, dict) else {}
+        return self._cache
+
+    def _flush(self) -> None:
+        try:
+            vault.write_json("hub:" + self.plugin_id, self.path, self._load())
+        except (OSError, vault.VaultError):
+            # 只影响持久化，内存里的值仍然可用；下次写入会再试。
+            import logging
+            logging.getLogger("wsdock.hub").warning(
+                "插件缓存写入失败：%s", self.plugin_id)
+
+    # ---------------------------------------------------------------- 公开
+    def get(self, key: str, default: Any = None) -> Any:
+        item = self._load().get(key)
+        if not isinstance(item, dict) or "v" not in item:
+            return default
+        expire = item.get("e")
+        if expire is not None:
+            try:
+                expired = time.time() > float(expire)
+            except (TypeError, ValueError):
+                return default          # 损坏的 TTL 当作过期，别让插件崩
+            if expired:
+                return default
+        return item["v"]
+
+    def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+        self._load()[key] = {"v": value, "e": None if ttl is None else time.time() + ttl}
+        self._flush()
+
+    def delete(self, key: str) -> None:
+        self._load().pop(key, None)
+        self._flush()
+
+    def keys(self) -> list[str]:
+        return list(self._load().keys())
+
+    def clear(self) -> None:
+        self._cache = {}
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
