@@ -38,11 +38,11 @@ jobs:
   build:
     needs: test
     permissions:
-      contents: write          # 仅用于把 macOS 包附加到 Release
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -67,12 +67,6 @@ jobs:
       - name: App icon (.ico / .png)
         run: python packaging/make_icon.py
 
-      - name: App icon (.icns, macOS)
-        if: runner.os == 'macOS'
-        run: |
-          python packaging/make_iconset.py
-          iconutil -c icns build/icon.iconset -o build/icon.icns
-
       - name: Build
         run: python -m PyInstaller packaging/WestlakeDock.spec --noconfirm --clean --distpath dist --workpath build/pyinstaller
 
@@ -82,14 +76,3 @@ jobs:
           name: VesperBoard-${{ runner.os }}
           path: dist/**
           if-no-files-found: error
-
-      - name: Package macOS app
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent "dist/Vesper Board.app"             "VesperBoard-${GITHUB_REF_NAME}-macOS-arm64.zip"
-
-      - name: Attach macOS build to the release
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${GITHUB_REF_NAME}" "VesperBoard-${GITHUB_REF_NAME}-macOS-arm64.zip" --clobber

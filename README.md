@@ -12,8 +12,8 @@
 <p align="center">
   <img alt="Version 1.1.0 beta" src="https://img.shields.io/badge/version-1.1.0%20beta-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
-  <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
-  <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
+  <img alt="Linux x64 (planned)" src="https://img.shields.io/badge/Linux-x64%20(planned)-8b8b8f">
+  <img alt="macOS (planned)" src="https://img.shields.io/badge/macOS%20(planned)-8b8b8f">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-8b8b8f"></a>
 </p>
@@ -92,30 +92,24 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ## 安装
 
-需要 **Windows 10 / 11**，或者 64 位 Linux 桌面；macOS 提供 Apple 芯片的未签名包（CI 构建），Intel Mac 可从源码运行。
+目前提供 **Windows 10 / 11** 的安装包与免安装包。**Linux / macOS 版本计划中（planned）**，暂不提供预编译包；可自行从源码运行或构建。
 
 ### Windows
 
-- **安装包**：运行 `VesperBoard-1.1.0-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 `VesperBoard-1.1.0-beta.2-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 `VesperBoard-1.1.0-win-x64.zip`，运行里面的 `VesperBoard.exe`。
-- **静默安装**：`VesperBoard-1.1.0-setup.exe /S`，默认保留已有数据。
+- **免安装**：解压 `VesperBoard-1.1.0-beta.2-win64.zip`，运行里面的 `VesperBoard.exe`。
+- **静默安装**：`VesperBoard-1.1.0-beta.2-setup.exe /S`，默认保留已有数据。
 
-### Linux
+### Linux（planned）
 
-- 解压 `VesperBoard-1.1.0-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
-  zip 里保留了符号链接，请用会保留链接的 `unzip`、`bsdtar` 或文件管理器解压；
-  用 Python 的 `zipfile` 解压会把链接写成文本文件，程序起不来。
-- 或者安装 `.deb`（由 `packaging/build_deb.sh` 生成）。
+状态：计划中，暂不提供预编译包。可从源码运行（`python main.py`），
+或用 `packaging/build_linux.sh` / `scripts/wsl_build_linux.sh` 自行构建。
 
-### macOS
+### macOS（planned）
 
-从 Release 下载 `VesperBoard-v1.1.0-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
-
-- 这是**未签名、未公证**的 `.app`：解压后首次打开会被 Gatekeeper 拦下，
-  右键 →「打开」→「打开」，或执行 `xattr -dr com.apple.quarantine "Vesper Board.app"`。
-- Intel Mac 目前没有预编译包，可从源码运行（`python main.py`），或自己用仓库的
-  `.github/workflows/build-desktop.yml` 在 Intel runner 上构建。
+状态：计划中，暂不提供预编译包。可从源码运行（`python main.py`），
+或按 `packaging/README.md` 自行构建 `.app`。
 
 ### 从源码运行
 

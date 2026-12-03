@@ -12,8 +12,8 @@
 <p align="center">
   <img alt="Version 1.1.0 beta" src="https://img.shields.io/badge/version-1.1.0%20beta-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
-  <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
-  <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
+  <img alt="Linux x64 (planned)" src="https://img.shields.io/badge/Linux-x64%20(planned)-8b8b8f">
+  <img alt="macOS (planned)" src="https://img.shields.io/badge/macOS%20(planned)-8b8b8f">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-8b8b8f"></a>
 </p>
@@ -71,30 +71,24 @@ It is not a plugin for WeCom or iWestlake — those clients do not expose a thir
 
 ## Install
 
-You need **Windows 10 / 11** or a 64-bit Linux desktop. macOS has an unsigned Apple-silicon build produced in CI; Intel Macs can run it from source.
+Windows 10 / 11 builds are available now. **Linux and macOS are planned** and do not have prebuilt packages yet; run or build from source.
 
 ### Windows
 
-- **Installer**: run `VesperBoard-1.0.2-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
+- **Installer**: run `VesperBoard-1.1.0-beta.2-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
   The installer is not code-signed, so SmartScreen may warn; choose "More info" → "Run anyway".
-- **Portable**: unzip `VesperBoard-1.0.2-win-x64.zip` and run `VesperBoard.exe`.
-- **Silent**: `VesperBoard-1.0.2-setup.exe /S` keeps existing data.
+- **Portable**: unzip `VesperBoard-1.1.0-beta.2-win64.zip` and run `VesperBoard.exe`.
+- **Silent**: `VesperBoard-1.1.0-beta.2-setup.exe /S` keeps existing data.
 
-### Linux
+### Linux (planned)
 
-- Unzip `VesperBoard-1.0.2-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
-  The archive keeps symlinks: extract with `unzip`, `bsdtar` or a file manager that
-  preserves them. Python's `zipfile` writes the links as text files and the app will not start.
-- Or install the `.deb` produced by `packaging/build_deb.sh`.
+Status: planned. No prebuilt package yet. Run from source (`python main.py`) or build with
+`packaging/build_linux.sh` / `scripts/wsl_build_linux.sh`.
 
-### macOS
+### macOS (planned)
 
-Download `VesperBoard-v1.0.2-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
-
-- The `.app` is **unsigned and not notarised**: on first launch Gatekeeper blocks it —
-  right-click → Open → Open, or run `xattr -dr com.apple.quarantine "Vesper Board.app"`.
-- There is no prebuilt Intel build yet; run from source (`python main.py`) or build it with
-  `.github/workflows/build-desktop.yml` on an Intel runner.
+Status: planned. No prebuilt package yet. Run from source (`python main.py`) or build a
+`.app` following `packaging/README.md`.
 
 ### From source
 
