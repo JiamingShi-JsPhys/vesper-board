@@ -1,8 +1,8 @@
 ; Inno Setup 脚本：把 dist\VesperBoard 打成一个安装包
-; 编译： "C:\Program Files\Inno Setup 7\ISCC.exe" packaging\windows_installer.iss
+; 编译： "$LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" packaging\windows_installer.iss
 
 #define MyAppName "晚星看板"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.0-beta.2"
 #define MyAppExeName "VesperBoard.exe"
 
 [Setup]
