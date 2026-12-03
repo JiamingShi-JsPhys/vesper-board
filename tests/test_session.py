@@ -105,7 +105,9 @@ def test_auth_age_seconds_uses_cookie_map_mtime(tmp_path, monkeypatch):
     session.save_cookie_map({"iam.westlake.edu.cn": [_record("usk", "iam")]},
                             merge=False)
     old = time.time() - 7200
-    os.utime(target, (old, old))
+    stored = security.stored_secret_path(target)
+    assert stored is not None          # Linux CI 没有可用 keychain 时是 *.plain
+    os.utime(stored, (old, old))
 
     age = session.auth_age_seconds()
     assert age is not None and 7100 < age < 7300
