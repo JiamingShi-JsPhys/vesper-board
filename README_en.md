@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.0.2" src="https://img.shields.io/badge/version-1.0.2-1f6feb">
+  <img alt="Version 1.1.0 beta" src="https://img.shields.io/badge/version-1.1.0%20beta-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -39,7 +39,9 @@ It is not a plugin for WeCom or iWestlake — those clients do not expose a thir
 > carries your account's full API permissions — keep it on your own machine.
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="Vesper Board panel: assignment list and timetable" width="760">
+  <img src="assets/screenshot-en.png" alt="Today: next class, pending homework and unread messages" width="760"><br>
+  <img src="assets/screenshot-courses-en.png" alt="Timetable: a full week aligned on a shared time axis" width="374">
+  <img src="assets/screenshot-homework-en.png" alt="Homework: list on the left, details and downloads on the right" width="374">
 </p>
 
 ## Features

@@ -27,3 +27,10 @@ def test_failed_replace_keeps_old_file(tmp_path, monkeypatch):
 
     assert security.load_secret(target) == "first"       # 旧内容没被截断
     assert not (tmp_path / "cookies.bin.tmp").exists()   # 临时文件清掉了
+
+
+def test_stored_secret_path_falls_back_to_plain(tmp_path):
+    target = tmp_path / "cookies.bin"
+    plain = target.with_suffix(target.suffix + ".plain")
+    plain.write_text("x", encoding="utf-8")
+    assert security.stored_secret_path(target) == plain

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.0.2" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
+  <img alt="Version 1.1.0 beta" src="https://img.shields.io/badge/version-1.1.0%20beta-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -38,7 +38,9 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 > Canvas 的使用规定；Canvas 的访问令牌等同你账号的完整 API 权限，只应留在本机。
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="Vesper Board 面板：作业列表与课表" width="760">
+  <img src="assets/screenshot.png" alt="今天：下一节课、待交作业与未读消息" width="760"><br>
+  <img src="assets/screenshot-courses.png" alt="课程：按时间对齐的完整周课表" width="374">
+  <img src="assets/screenshot-homework.png" alt="作业：左侧列表、右侧详情，附件可直接下载" width="374">
 </p>
 
 ## 功能

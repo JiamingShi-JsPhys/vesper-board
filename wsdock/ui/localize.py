@@ -247,14 +247,22 @@ def _page_count(match: re.Match) -> str:
     return "%s page" % n if n == "1" else "%s pages" % n
 
 
+def _notice_counts(match: re.Match) -> str:
+    a, n = match.group(1), match.group(2)
+    return "%s announcement%s · %s notice%s" % (
+        a, "" if a == "1" else "s", n, "" if n == "1" else "s")
+
+
 _PATTERNS = (
     (re.compile(r"^(\d+) 月 (\d+) 日 · 周(.)$"), _weekday),
     (re.compile(r"^(.+) (\d+)月(\d+)日$"), _fmt("%s %s/%s")),
     (re.compile(r"^(\d+)月(\d+)日$"), _fmt("%s/%s")),
     (re.compile(r"^还有 (\d+) 个文件 · 展开$"), _fmt("%s more files · expand")),
     (re.compile(r"^还有 (\d+) 分钟$"), _fmt("%s min left")),
+    (re.compile(r"^(.+) · 还有 (\d+) 分钟$"), _fmt("%s · %s min left")),
+    (re.compile(r"^(.+) · 正在进行$"), _fmt("%s · in progress")),
     (re.compile(r"^未读 (\d+) 条$"), _fmt("%s unread")),
-    (re.compile(r"^公告 (\d+) · 通知 (\d+)$"), _fmt("%s announcements · %s notices")),
+    (re.compile(r"^公告 (\d+) · 通知 (\d+)$"), _notice_counts),
     (re.compile(r"^第 (\d+) 节$"), _fmt("Period %s")),
     (re.compile(r"^第 (\d+) 节 · (.+)$"), _fmt("Period %s · %s")),
     (re.compile(r"^待交 (\d+) 项 · 暂无截止$"), _fmt("%s to submit · no due date")),

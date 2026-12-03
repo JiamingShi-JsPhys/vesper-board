@@ -134,6 +134,14 @@ def _plain_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".plain")
 
 
+def stored_secret_path(path: Path) -> Path | None:
+    """返回实际存着密文/明文的路径（keychain 不可用时是 *.plain）。"""
+    if path.exists():
+        return path
+    plain = _plain_path(path)
+    return plain if plain.exists() else None
+
+
 def _write_atomic(path: Path, data: bytes) -> None:
     """先写临时文件再 replace：崩在半路也不会留下半个 cookie 文件。"""
     tmp = path.with_name(path.name + ".tmp")

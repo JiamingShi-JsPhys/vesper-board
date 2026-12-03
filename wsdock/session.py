@@ -166,8 +166,11 @@ def load_cookie_map() -> dict[str, dict[str, str]]:
 
 def auth_age_seconds() -> float | None:
     """快照最后一次更新的时间；没有快照时返回 None。"""
+    stored = security.stored_secret_path(paths.cookie_map_file())
+    if stored is None:
+        return None
     try:
-        return max(0.0, time.time() - paths.cookie_map_file().stat().st_mtime)
+        return max(0.0, time.time() - stored.stat().st_mtime)
     except OSError:
         return None
 
