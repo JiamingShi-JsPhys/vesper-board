@@ -66,9 +66,24 @@ def read_view(view_id: str) -> dict:  # 每个 view 都要能读
     return {
         "title": "图书馆",
         "kind": "list",
+        "search": "搜索课程、笔记或作者…",
+        "facets": [
+            {"id": "kind", "label": "类型",
+             "options": [{"value": "notes", "label": "笔记"}]},
+        ],
         "items": [
-            {"title": "在借 2 本", "subtitle": "最近应还 12-03",
-             "badge": "借阅", "url": "https://catalog.lib.westlake.edu.cn/"}
+            {"title": "量子力学", "subtitle": "物理 · 量子力学 · 薛杰特",
+             "note": "笔记 · ★ 3", "badge": "笔记",
+             "url": "https://westlake-drawer.github.io/notes/physics/",
+             "facets": {"kind": "notes", "subject": "physics"},
+             "search": "Physics Quantum Mechanics JieteXue",
+             "detail": {
+                 "description": "个人学习笔记。",
+                 "fields": [["作者", "薛杰特"], ["仓库", "JieteXue/notes"]],
+                 "links": [{"label": "在 GitHub 打开",
+                            "url": "https://github.com/JieteXue/notes"}],
+                 "compile": {"repo": "JieteXue/notes", "name": "量子力学"},
+             }},
         ],
         "empty": "没有借阅记录",
         "updated": 1700000000,
@@ -77,6 +92,20 @@ def read_view(view_id: str) -> dict:  # 每个 view 都要能读
 def run_command(command_id: str):     # 可选
     ...
 ```
+
+视图可以带 `search` 与 `facets`：宿主渲染搜索框和下拉筛选，按 `items[].facets`
+做 AND 过滤。点卡片时宿主不再打开外链，而是在右栏显示 `detail`：
+
+* `detail.description`、`detail.fields`（`[标签, 值]` 列表）和
+  `detail.links`（`{"label", "url"}`，只放 https 且域名在清单里）；
+* `detail.compile = {"repo": "owner/name"}` 时显示「编译 PDF」：下载该
+  GitHub 仓库默认分支的源码，用本机 `xelatex` 编译带 `\documentclass` 的
+  `.tex`，把成品存到用户选的目录。需要 TeX Live / MacTeX；仓库必须公开，
+  私有仓库会返回 404。宿主只接受 `owner/name` 并自行拼接下载地址，插件给不了
+  任意 URL；编译以 `-no-shell-escape` 运行，并限制读写范围。TeX 不是沙箱，
+  只编译可信仓库。
+* `note` 是列表右侧的短标签（类型、Star 等）；`stars` 是数字，宿主会把它与
+  `badge` 组合成 `笔记 · ★ 3`。
 
 ### HostAPI（全部能力）
 

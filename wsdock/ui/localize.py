@@ -90,6 +90,52 @@ _EN = {
     "没有可安装的插件": "Nothing left to install",
     "启用": "Enable", "停用": "Disable",
     "卸载": "Uninstall", "process 暂不支持": "process mode not supported",
+    "process 暂不支持": "process mode not supported",
+    "编译 PDF": "Compile PDF",
+    "下载仓库里的 LaTeX 源码并在本机编译；需要 TeX Live（xelatex）":
+        "Download the repository's LaTeX sources and compile them locally; "
+        "requires TeX Live (xelatex)",
+    "正在编译上一个 PDF，请稍等":
+        "Still compiling the previous PDF; please wait",
+    "本机没有 xelatex，无法编译。请先安装 TeX Live 或 MacTeX。":
+        "xelatex is not installed, so the PDF cannot be compiled. "
+        "Install TeX Live or MacTeX first.",
+    "选择保存 PDF 的文件夹": "Choose a folder for the PDF",
+    "正在准备…": "Preparing…",
+    "编译可能要几分钟，期间可以继续用其它页面。":
+        "Compiling may take a few minutes; you can keep using other pages.",
+    "编译 PDF · %s": "Compile PDF · %s",
+    "已保存 %d 个 PDF 到 %s": "Saved %d PDF(s) to %s",
+    "编译失败：%s": "Compilation failed: %s",
+    "全部 %s": "All %s", "共 %d 项": "%d items",
+    "搜索课程、笔记或作者…": "Search courses, notes or authors…",
+    "从左边选一条资料": "Pick an item on the left",
+    "点开后显示仓库、作者、Star 和下载入口":
+        "Details show the repository, author, stars and download entry.",
+    "重新读取列表；作者/Star 会在后台抓取完成后出现":
+        "Reload the list; authors/stars appear after the background fetch finishes.",
+    "概览": "Overview",
+    "作者、README 等仍在后台读取；稍后点「刷新」查看。":
+        "Authors and README are still loading; click Refresh in a moment.",
+    "这个仓库不是公开仓库，README / Contributing / License 无法读取。":
+        "This repository is not public, so README / Contributing / License cannot be read.",
+    "没有匹配的资料": "No matching items",
+    "换个关键词或分类试试": "Try another keyword or category.",
+    "在 GitHub 打开": "Open on GitHub", "在 Drawer 打开": "Open in Drawer",
+    "作者": "Author", "Star": "Stars", "仓库": "Repository",
+    "学科": "Subject", "学期": "Term", "路径": "Path", "类型": "Type",
+    "关键词": "Keywords", "资料": "Resource",
+    "笔记": "Notes", "工具": "Tools", "学习路径": "Learning path",
+    "论文": "Paper", "讲义": "Slides", "书": "Book",
+    "数学": "Mathematics", "物理": "Physics", "化学": "Chemistry",
+    "生物": "Biology", "计算机科学": "Computer Science",
+    "临床医学": "Clinical Medicine", "材料科学": "Materials Science",
+    "电子信息": "Electronic Information", "通识": "General Education",
+    "语言": "Languages", "人工智能": "Artificial Intelligence",
+    "西湖 Drawer 知识库": "Westlake Drawer Knowledge",
+    "Westlake Drawer 的课程、笔记与学习路径：搜索、分类、作者/Star，可本地编译 PDF。":
+        "Courses, notes and learning paths from Westlake Drawer: search, categories, "
+        "authors/stars and local PDF compilation.",
     "保存附件": "Save attachment", "下载": "Download", "开始下载…": "Downloading…",
     "打开": "Open", "查看": "View", "完成": "Done", "动作": "Action",
     "全部": "All", "通知": "Notices", "公告": "Announcements", "成绩": "Grades",

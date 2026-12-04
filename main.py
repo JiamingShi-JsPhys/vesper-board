@@ -1480,6 +1480,13 @@ def main() -> int:
         logging.getLogger("wsdock.privacy").info("已清理改名前的数据目录：%s", gone_legacy.name)
     if "--hub-check" in sys.argv:
         # 命令行自检：列出已加载的插件与视图，顺带读一次第一个视图。
+        # Windows 控制台默认 cp1252，插件名可能是中文；先切到 UTF-8，避免
+        # 自检本身因为打印崩掉。
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
         from wsdock.hub import ActionGate, AuthBroker, CookieAuth, HubRegistry, catalog
 
         broker = AuthBroker(cookie=CookieAuth((

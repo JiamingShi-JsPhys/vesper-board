@@ -111,19 +111,27 @@ def load_module(manifest: PluginManifest) -> ModuleType:
         # 只有随包插件可以 import 已安装模块；用户插件一律走文件路径，
         # 防止清单里写 `os` / `subprocess` 之类直接 import 宿主模块。
         return importlib.import_module(entry)
-    # 用户插件：entry 是插件目录里的模块名（默认 plugin.py）
+    # 用户插件：entry 是插件目录里的模块名（默认 plugin.py），也可以指向
+    # 一个带 __init__.py 的子包。子包方式让多文件插件用相对 import，
+    # 不必把全部代码塞进一个 plugin.py。
     folder = manifest.path or Path()
     module_name = entry or "plugin"
-    file = folder / (module_name.replace(".", "/") + ".py")
-    if not file.is_file():
-        raise ManifestError("找不到入口文件 %s" % file)
-    spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
-    # 清掉旧的 __pycache__，并在 exec 期间禁止写字节码：Python 会优先加载
-    # 一个 UNCHECKED_HASH 的 .pyc，那样一致性校验就只校验了一份没被执行的源码。
-    integrity.purge_bytecode(manifest)
-    spec = importlib.util.spec_from_file_location(spec_name, file)
+    base = folder / module_name.replace(".", "/")
+    file = base.with_suffix(".py") if base.suffix != ".py" else base
+    package = base / "__init__.py"
+    if package.is_file():
+        spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
+        integrity.purge_bytecode(manifest)
+        spec = importlib.util.spec_from_file_location(
+            spec_name, package, submodule_search_locations=[str(base)])
+    elif file.is_file():
+        spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
+        integrity.purge_bytecode(manifest)
+        spec = importlib.util.spec_from_file_location(spec_name, file)
+    else:
+        raise ManifestError("找不到入口文件 %s（或 %s）" % (file, package))
     if spec is None or spec.loader is None:
-        raise ManifestError("入口文件无法加载：%s" % file)
+        raise ManifestError("入口文件无法加载：%s" % base)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec_name] = module
     with _no_bytecode():

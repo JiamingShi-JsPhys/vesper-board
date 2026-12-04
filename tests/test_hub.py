@@ -879,7 +879,8 @@ def test_integrity_rejects_symlinked_pycache(data):
     except (OSError, NotImplementedError, AttributeError):
         pytest.skip("这个平台不允许创建目录符号链接")
 
-    manifest = _manifest(id="demo.p", entry="plugin")
+    from dataclasses import replace
+    manifest = replace(_manifest(id="demo.p", entry="plugin"), path=folder)
     assert integrity.has_bytecode(manifest) is True
     assert integrity.verify(manifest) is False
 

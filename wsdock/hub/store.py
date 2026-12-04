@@ -8,6 +8,7 @@ AAD 绑定插件 id —— 把 A 插件的缓存改名成 B 插件读不出来�
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -28,6 +29,7 @@ class PluginStore:
         self.plugin_id = plugin_id
         self.path = paths.hub_dir() / (plugin_id + ".json")
         self._cache: dict[str, Any] | None = None
+        self._lock = threading.Lock()
 
     # ---------------------------------------------------------------- 内部
     def _load(self) -> dict[str, Any]:
@@ -61,19 +63,23 @@ class PluginStore:
         return item["v"]
 
     def set(self, key: str, value: Any, ttl: float | None = None) -> None:
-        self._load()[key] = {"v": value, "e": None if ttl is None else time.time() + ttl}
-        self._flush()
+        with self._lock:
+            self._load()[key] = {"v": value,
+                                 "e": None if ttl is None else time.time() + ttl}
+            self._flush()
 
     def delete(self, key: str) -> None:
-        self._load().pop(key, None)
-        self._flush()
+        with self._lock:
+            self._load().pop(key, None)
+            self._flush()
 
     def keys(self) -> list[str]:
         return list(self._load().keys())
 
     def clear(self) -> None:
-        self._cache = {}
-        try:
-            self.path.unlink()
-        except OSError:
-            pass
+        with self._lock:
+            self._cache = {}
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
