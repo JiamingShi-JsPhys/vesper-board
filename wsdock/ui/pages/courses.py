@@ -1,4 +1,4 @@
-"""课程页：共享时间轴的周视图。
+"""日程页：共享时间轴的周视图。
 
 不是「每列各自堆卡片」，而是：
 
@@ -7,17 +7,24 @@
 * 同一时间开始的课，无论周几都落在同一条水平线上；
 * 重叠课程按泳道拆分宽度，不会互相盖住。
 
-这样课程块高度只由时长决定，不再被标题换行、教室行或空槽撑歪。
+课程来自 AMS，日程是用户自建的本地数据（虚线边框、右键可删），
+两者共用同一套时间轴。
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+import logging
+from datetime import date, datetime, time, timedelta
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QDate, QRectF, Qt, QTime, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDateEdit, QDialog, QDialogButtonBox, QFrame, QHBoxLayout,
+    QLineEdit, QMenu, QMessageBox, QSizePolicy, QTimeEdit, QVBoxLayout, QWidget,
+)
 
+from ... import events as events_store
+from ... import vault
 from ...models import Lesson, Snapshot
 from ...timefmt import to_local
 from .. import theme
@@ -52,15 +59,19 @@ class _CourseBlock(QFrame):
         self.start = start
         self.end = end
         self.day_index = day_index
+        # 自建日程用 lesson.raw["event_id"] 标记：虚线和右键删除都靠它。
+        self.event_id = str((lesson.raw or {}).get("event_id") or "")
+        self.on_delete = None
         self.setObjectName("course")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         tone = theme.course_color(lesson.title)
         # 浅色模式下 30% 的底色几乎看不见，边框也要更实一点才分得清块。
         bg_alpha, edge_alpha = (44, 140) if theme.is_light() else (30, 105)
+        border = "1px dashed %s" if self.event_id else "1px solid %s"
         self.setStyleSheet(
-            "QFrame#course { background: %s; border: 1px solid %s;"
+            "QFrame#course { background: %s; border: %s;"
             " border-radius: 8px; }"
-            % (_css(tone, bg_alpha), _css(tone, edge_alpha)))
+            % (_css(tone, bg_alpha), border % _css(tone, edge_alpha)))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(7, 4, 7, 4)
@@ -84,7 +95,19 @@ class _CourseBlock(QFrame):
             tooltip += "\n" + lesson.location
         if lesson.teacher:
             tooltip += "\n" + lesson.teacher
+        if self.event_id:
+            tooltip += "\n自建日程（右键可删）"
         self.setToolTip(tooltip)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        if not self.event_id or self.on_delete is None:
+            super().contextMenuEvent(event)
+            return
+        menu = QMenu(self)
+        action = menu.addAction("删除日程")
+        chosen = menu.exec(event.globalPos())
+        if chosen is action:
+            self.on_delete(self.event_id)
 
     def fit_height(self, height: int) -> None:
         self.time_label.setVisible(height >= 34)
@@ -98,6 +121,8 @@ def _css(color: QColor, alpha: int) -> str:
 
 class WeekView(QWidget):
     """七列共用一条时间轴的周视图。"""
+
+    delete_requested = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -147,6 +172,8 @@ class WeekView(QWidget):
             items = buckets.get(index, [])
             for start, end, lesson in items:
                 block = _CourseBlock(lesson, start, end, index, self)
+                if block.event_id:
+                    block.on_delete = self.delete_requested.emit
                 self.blocks.append(block)
                 block.show()
         self._relayout()
@@ -350,15 +377,100 @@ class _NowCard(QFrame):
         self.where.setText("")
 
 
-class CoursesPage(Page):
-    """课程页：共享时间轴的周视图。"""
+class _EventDialog(QDialog):
+    """新建日程：标题 / 日期 / 起止时间 / 地点。"""
+
+    def __init__(self, parent=None, day: date | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("新建日程")
+        self.setModal(True)
+        self.setMinimumWidth(380)
+        self.setStyleSheet("QDialog { background: __CARD__; }")
+        box = QVBoxLayout(self)
+        box.setContentsMargins(20, 18, 20, 16)
+        box.setSpacing(10)
+
+        field_qss = (
+            "QLineEdit, QDateEdit, QTimeEdit { background: __INK8__;"
+            " border: 1px solid __INK16__; border-radius: 8px; padding: 0 10px;"
+            " color: __TEXT__; min-height: 30px; }")
+
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText("标题")
+        self.title_edit.setFont(theme.font(9))
+        self.title_edit.setStyleSheet(field_qss)
+        box.addWidget(self.title_edit)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.day_edit = QDateEdit()
+        base = day or datetime.now().date()
+        self.day_edit.setDate(QDate(base.year, base.month, base.day))
+        self.day_edit.setCalendarPopup(True)
+        self.day_edit.setDisplayFormat("yyyy-MM-dd")
+        start_hour = min(21, max(8, datetime.now().hour + 1))
+        self.start_edit = QTimeEdit()
+        self.start_edit.setDisplayFormat("HH:mm")
+        self.start_edit.setTime(QTime(start_hour, 0))
+        self.end_edit = QTimeEdit()
+        self.end_edit.setDisplayFormat("HH:mm")
+        self.end_edit.setTime(QTime(min(23, start_hour + 1), 0))
+        for widget in (self.day_edit, self.start_edit, self.end_edit):
+            widget.setFont(theme.font(8.5))
+            widget.setStyleSheet(field_qss)
+        row.addWidget(self.day_edit, 2)
+        row.addWidget(self.start_edit, 1)
+        row.addWidget(self.end_edit, 1)
+        box.addLayout(row)
+
+        self.where_edit = QLineEdit()
+        self.where_edit.setPlaceholderText("地点")
+        self.where_edit.setFont(theme.font(9))
+        self.where_edit.setStyleSheet(field_qss)
+        box.addWidget(self.where_edit)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Cancel
+            | QDialogButtonBox.StandardButton.Ok)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("保存")
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)
+
+    def _on_accept(self) -> None:
+        if not self.title_edit.text().strip():
+            QMessageBox.warning(self, "还不能保存", "标题不能为空。")
+            return
+        if self.start_edit.time() >= self.end_edit.time():
+            QMessageBox.warning(self, "还不能保存", "结束时间要晚于开始时间。")
+            return
+        self.accept()
+
+    def values(self) -> tuple:
+        day = self.day_edit.date().toPython()
+        start = self.start_edit.time().toPython()
+        end = self.end_edit.time().toPython()
+        return (self.title_edit.text(), day, start, end,
+                self.where_edit.text())
+
+
+class AgendaPage(Page):
+    """日程页：AMS 课程 + 本地自建日程，共用一条时间轴。"""
 
     def __init__(self, parent=None) -> None:
-        super().__init__("课程", "本周课表", parent)
+        super().__init__("日程", "", parent)
         self.view: WeekView | None = None
         self.monday: date | None = None
+        self._snapshot: Snapshot | None = None
+        self.add_action("＋ 新建日程", self._new_event)
 
     def apply_snapshot(self, snap: Snapshot) -> None:
+        self._snapshot = snap
+        self._render()
+
+    def _render(self) -> None:
+        snap = self._snapshot or Snapshot()
         self.clear()
         self.view = None
         lessons = [l for l in (snap.lessons_week or snap.lessons)
@@ -380,17 +492,34 @@ class CoursesPage(Page):
                 end = start + timedelta(minutes=90)
             buckets[offset].append((start, end, lesson))
 
+        for event in self._events():
+            start, end = event.start_at(), event.end_at()
+            offset = (start.date() - monday).days
+            if not (0 <= offset < 7):
+                continue
+            lesson = Lesson(title=event.title, start=start, end=end,
+                            location=event.location,
+                            raw={"event_id": event.id})
+            buckets[offset].append((start, end, lesson))
+
         total = sum(len(items) for items in buckets.values())
         today_count = len(buckets[today.weekday()])
-        self.subtitle.setText("本周 %d 节 · 今天 %d 节" % (total, today_count))
+        self.subtitle.setText("本周 %d 项 · 今天 %d 项" % (total, today_count))
+        problem = events_store.read_error()
+        if problem:
+            # 「读不出来」和「没有日程」必须长得不一样，否则用户会以为日程丢了
+            # 然后重建一遍，把磁盘上还能救的数据覆盖掉。
+            note = _label("自建日程%s" % problem, 8, theme.WARN)
+            note.setWordWrap(True)
+            self.body.addWidget(note)
         if total == 0:
-            self.body.addWidget(EmptyState(
-                "本周没有课", "连上 AMS 后，这里会按周显示。"))
+            self.body.addWidget(EmptyState("本周没有安排", ""))
             self.body.addStretch(1)
             return
 
         view = WeekView()
         view.set_week(monday, today, buckets)
+        view.delete_requested.connect(self._delete_event)
         self.view = view
         now_card = _NowCard()
         now_card.set_lessons(sorted(buckets[today.weekday()], key=lambda item: item[0]))
@@ -402,6 +531,39 @@ class CoursesPage(Page):
         row.addWidget(now_card, 0, Qt.AlignmentFlag.AlignTop)
         self.body.addLayout(row, 1)
         QTimer.singleShot(0, self._fit_view)
+
+    @staticmethod
+    def _events() -> list:
+        try:
+            return events_store.load_events()
+        except Exception as exc:      # noqa: BLE001 - 读不出来不该让整页空掉
+            logging.getLogger("wsdock.courses").warning(
+                "读取日程失败：%s", exc, exc_info=True)
+            return []
+
+    def _new_event(self) -> None:
+        today = datetime.now().date()
+        dialog = _EventDialog(self, today)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            events_store.add_event(*dialog.values())
+        except (ValueError, OSError, vault.VaultError) as exc:
+            QMessageBox.warning(self, "没能保存", str(exc))
+            return
+        self._render()
+
+    def _delete_event(self, event_id: str) -> None:
+        try:
+            removed = events_store.remove_event(event_id)
+        except (OSError, ValueError, vault.VaultError) as exc:
+            QMessageBox.warning(self, "没能删除", str(exc))
+            return
+        if not removed:
+            # 已经不存在了（另一个窗口删过、或者读不出来）：说一声，
+            # 别让用户对着一张没变化的页面以为右键没生效。
+            QMessageBox.information(self, "没有删除", "这条日程已经不在了。")
+        self._render()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

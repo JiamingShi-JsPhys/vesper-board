@@ -5,15 +5,20 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
 
-from . import paths, vault
+from . import campus, paths, vault
 
-DEFAULT_CANVAS = "https://canvas.westlake.edu.cn"
-DEFAULT_AMS = "https://ams.westlake.edu.cn"
+DEFAULT_CANVAS = "https://" + campus.CANVAS_HOST
+DEFAULT_AMS = "https://" + campus.AMS_HOST
 
 # settings.json 放在用户目录下，同一用户跑的其它程序都能改它。里面的 base URL
-# 会被拿去发请求、带着会话 cookie，所以只认学校的 https 域名——否则 cookie 就
-# 可能被送到别处（DeepSec 的 sast_ssrf 报的就是这一条）。
-_ALLOWED_HOSTS = ("westlake.edu.cn",)
+# 会被拿去发请求、带着会话 cookie，所以只认**精确的**校内主机；早先接受
+# `*.westlake.edu.cn` 和任意端口，等于把信任范围扩大到整片域名（审计 P2）。
+_ALLOWED_HOSTS = campus.SERVICES
+_ALLOWED_PORTS = (None, 443)
+
+# 字号挡位。界面层（ui/theme.py）有同名映射表，两边必须一致；
+# 这里只负责把磁盘上的值收敛到这三个，别的一律按「小」处理。
+FONT_SIZES = ("small", "medium", "large")
 
 
 def safe_base_url(value: str, default: str) -> str:
@@ -24,14 +29,48 @@ def safe_base_url(value: str, default: str) -> str:
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not host:
         return default
-    if not any(host == h or host.endswith("." + h) for h in _ALLOWED_HOSTS):
+    if host not in _ALLOWED_HOSTS:
         return default
     try:
         port = parsed.port
     except ValueError:
         return default
+    if port not in _ALLOWED_PORTS:
+        # Cookie 不按端口隔离：8443 可以是完全不同的服务，域名校验证明不了什么。
+        return default
     # 用 hostname 重建，丢掉 user:pass@ ——否则 basic 凭据会跟着请求发出去
-    return "%s://%s" % (parsed.scheme, host if port is None else "%s:%d" % (host, port))
+    return "%s://%s" % (parsed.scheme, host)
+
+
+def _coerce(value, default):
+    """把磁盘上的值收敛到该字段的默认类型；不合法就用默认值。
+
+    settings.json 是同账户下任何程序都能改的普通文件。以前 `cls(**raw)` 直接
+    信任类型，一个 `"poll_minutes": "abc"` 就能让定时器在 UI 线程崩掉。
+    `bool` 是 `int` 的子类，必须单独判断，否则 `show_badge = 1` 也能混进来。
+    """
+    if default is None:
+        # 只有 int|None 这类可空字段走这里
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else default
+    if isinstance(default, int):
+        if isinstance(value, bool) or not isinstance(value, int):
+            return default
+        return value
+    if isinstance(default, float):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        return float(value)
+    if isinstance(default, str):
+        return value if isinstance(value, str) else default
+    if isinstance(default, dict):
+        return value if isinstance(value, dict) else {}
+    if isinstance(default, list):
+        return value if isinstance(value, list) else []
+    return default
 
 
 @dataclass
@@ -63,6 +102,7 @@ class Settings:
     read_notices: list = field(default_factory=list)
     language: str = "system"   # system | zh | en
     theme_mode: str = "system"  # system | light | dark
+    font_size: str = "small"   # small | medium | large；「小」= 原设计尺寸
     pet_skin: str = "icon"     # icon = APP 图标球；其余是 assets/pet/<name>/
     pet_size: int = 92         # 立绘显示边长（px），有图时生效
     badge_mode: str = "count"  # count = 待交数量，due = 离最近截止还有多久
@@ -73,16 +113,24 @@ class Settings:
     quiet_end: int = 7
     last_brief_day: str = ""   # YYYY-MM-DD，早报每天只发一次
     use_embedded_login: bool = True
+    filee_path: str = ""          # 用户手动指定的 filee-cli.exe；空 = 自动找
+    convert_dir: str = ""         # 上次选的文件转换输出目录
+    convert_target: str = "pdf"   # 上次选的目标格式
 
     @classmethod
     def load(cls) -> "Settings":
         raw = vault.read_json("settings", paths.settings_file(), {})
-        if not raw:
+        if not isinstance(raw, dict) or not raw:
             return cls()
-        known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
-        obj = cls(**known)
+        defaults = cls()
+        clean = {name: _coerce(value, getattr(defaults, name))
+                 for name, value in raw.items()
+                 if name in cls.__dataclass_fields__}
+        obj = cls(**clean)
         obj.canvas_url = safe_base_url(obj.canvas_url, DEFAULT_CANVAS)
         obj.ams_url = safe_base_url(obj.ams_url, DEFAULT_AMS)
+        if obj.font_size not in FONT_SIZES:
+            obj.font_size = "small"
         return obj
 
     def save(self) -> None:

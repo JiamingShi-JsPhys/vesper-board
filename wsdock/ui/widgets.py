@@ -602,6 +602,9 @@ class EmptyState(QWidget):
         layout.addWidget(mark, 0, Qt.AlignmentFlag.AlignHCenter)
 
         title = QLabel(headline)
+        # 提示文本常常来自插件（加载错误、清单里的名字），是未受信内容。
+        # AutoText 会把它当 HTML 渲染，一个 `<img src=…>` 就能探本地文件。
+        title.setTextFormat(Qt.TextFormat.PlainText)
         title.setFont(theme.font(10))
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -610,6 +613,7 @@ class EmptyState(QWidget):
 
         if hint:
             body = QLabel(hint)
+            body.setTextFormat(Qt.TextFormat.PlainText)
             body.setFont(theme.font(8))
             body.setWordWrap(True)
             body.setAlignment(Qt.AlignmentFlag.AlignCenter)

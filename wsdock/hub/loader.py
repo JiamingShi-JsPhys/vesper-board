@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import logging
@@ -19,11 +20,23 @@ from pathlib import Path
 from types import ModuleType
 
 from .. import paths
+from . import integrity
 from .manifest import ManifestError, PluginManifest, find_manifest, load_file
 
 log = logging.getLogger("wsdock.hub.loader")
 
 BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
+
+
+@contextlib.contextmanager
+def _no_bytecode():
+    """加载用户插件期间禁止写 .pyc：否则源码哈希管不到实际执行的字节码。"""
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        yield
+    finally:
+        sys.dont_write_bytecode = previous
 
 
 def user_plugin_dir() -> Path:
@@ -47,6 +60,10 @@ def _scan(folder: Path) -> list[PluginManifest]:
     for child in sorted(folder.iterdir()):
         if not child.is_dir():
             continue
+        # `.installing` 是装到一半的暂存目录，点开头的目录也不该被当成插件；
+        # 老版本把暂存放进 plugins/ 里，这里顺手把残留挡掉。
+        if child.name.startswith(".") or child.name.endswith(".installing"):
+            continue
         manifest_path = find_manifest(child)
         if manifest_path is None:
             continue
@@ -65,11 +82,21 @@ def discover() -> list[PluginManifest]:
     return list(seen.values())
 
 
+def _is_builtin_path(path) -> bool:
+    """清单里的目录是否就在随包目录下（解析符号链接后再比）。
+
+    `is_builtin()` 与 `load_module()` 原本各写了一遍这个判断——一处判断
+    「默认是否启用」，一处决定「能不能 import 已安装模块」。两处必须同步；
+    只改一处就会出现「默认启用的插件被当成用户插件按文件加载」。
+    """
+    return (path is not None
+            and Path(path).resolve().parent == BUILTIN_DIR.resolve())
+
+
 def is_builtin(manifest: PluginManifest) -> bool:
     """随包分发的插件才默认启用；用户装进来的必须先明确开启。"""
     try:
-        return (manifest.path is not None
-                and Path(manifest.path).resolve().parent == BUILTIN_DIR.resolve())
+        return _is_builtin_path(manifest.path)
     except OSError:
         return False
 
@@ -79,8 +106,7 @@ def load_module(manifest: PluginManifest) -> ModuleType:
     if manifest.kind != "inproc":
         raise ManifestError("process 插件由进程宿主加载，不走这条路")
     entry = manifest.entry
-    builtin = (manifest.path is not None
-               and Path(manifest.path).resolve().parent == BUILTIN_DIR.resolve())
+    builtin = _is_builtin_path(manifest.path)
     if entry and "." in entry and builtin:
         # 只有随包插件可以 import 已安装模块；用户插件一律走文件路径，
         # 防止清单里写 `os` / `subprocess` 之类直接 import 宿主模块。
@@ -92,10 +118,14 @@ def load_module(manifest: PluginManifest) -> ModuleType:
     if not file.is_file():
         raise ManifestError("找不到入口文件 %s" % file)
     spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
+    # 清掉旧的 __pycache__，并在 exec 期间禁止写字节码：Python 会优先加载
+    # 一个 UNCHECKED_HASH 的 .pyc，那样一致性校验就只校验了一份没被执行的源码。
+    integrity.purge_bytecode(manifest)
     spec = importlib.util.spec_from_file_location(spec_name, file)
     if spec is None or spec.loader is None:
         raise ManifestError("入口文件无法加载：%s" % file)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec_name] = module
-    spec.loader.exec_module(module)
+    with _no_bytecode():
+        spec.loader.exec_module(module)
     return module

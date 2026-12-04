@@ -35,6 +35,9 @@ tools/
 # 任何日志都不进仓库
 *.log
 
+# 本地安全审查缓存（wrasse 等工具的输出）
+.wrasse/
+
 # 运行时用户数据：设置、DPAPI 加密令牌、内嵌浏览器配置
 # 见 AGENTS.md「用户数据」与 CONTRIBUTING.md，绝不提交、不进安装包
 settings.json

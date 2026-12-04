@@ -38,6 +38,36 @@ def page(app, data_root):
     widget.deleteLater()
 
 
+def test_version_ordering_handles_prereleases():
+    """预发布列车要能逐级提示，也要能提示正式版。"""
+    from wsdock.ui.pages.settings import _version_tuple
+
+    assert _version_tuple("v1.1.0-beta.3") < _version_tuple("v1.1.0-beta.4")
+    assert _version_tuple("v1.1.0-beta.4") < _version_tuple("v1.1.0")
+    assert _version_tuple("v1.1.0") < _version_tuple("v1.1.1")
+    assert _version_tuple("v1.1.0-beta.3") < _version_tuple("v1.1.0")
+
+
+def test_prerelease_numbers_compare_numerically_not_lexically():
+    from wsdock.ui.pages.settings import _version_tuple
+
+    assert _version_tuple("1.1.0-beta.9") < _version_tuple("1.1.0-beta.10")
+
+
+def test_current_version_is_semver_shaped_and_matches_version_json():
+    """版本号只有两个落点：代码常量与 version.json，不能漂移。"""
+    import json
+    import re
+    from pathlib import Path
+
+    from wsdock.version import VERSION
+
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", VERSION), VERSION
+    raw = json.loads((Path(__file__).resolve().parents[1] / "version.json")
+                     .read_text(encoding="utf-8"))
+    assert raw["version"] == VERSION
+
+
 def test_sections_and_no_nested_sidebar(page):
     from wsdock.ui.pages.settings import SECTIONS
 

@@ -15,12 +15,78 @@
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 import threading
 from urllib.parse import urlsplit
 
 import requests
 
 _DEDUPE_LOCK = threading.RLock()
+
+
+# --------------------------------------------------------------- 地址安全
+class UnsafeAddress(ValueError):
+    """主机解析到的地址不允许访问：解析失败、没有记录，或落在私网/保留段。
+
+    ``reason`` 与 ``host`` 分开存，是为了让各调用方拼自己那套文案
+    （Canvas 说「下载地址…」，插件 API 说「拒绝访问…」），而不是在底层把
+    一句话写死，套到哪儿都不合适。
+    """
+
+    def __init__(self, host: str, reason: str) -> None:
+        super().__init__("%s：%s" % (reason, host))
+        self.host = host
+        self.reason = reason
+
+
+def public_ip(value: str) -> bool:
+    """地址是否属于公网单播（拒绝回环/私网/链路本地/保留/组播/未指定）。"""
+    try:
+        # 带 zone id 的链路本地地址（fe80::1%eth0）先剥掉后缀再判断。
+        ip = ipaddress.ip_address(str(value).split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped       # ::ffff:127.0.0.1 也要按 IPv4 判断
+    return not (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
+def resolve_public(host: str, port: int = 443) -> tuple[str, ...]:
+    """解析主机并要求**所有** A/AAAA 记录都是公网地址。
+
+    这挡的是「把一个域名指到内网」的客户端 SSRF：只校验白名单里的域名是不够
+    的——攻击者可以把自己的域名解析到 192.168.1.1 或 ::1，让宿主替它探内网。
+
+    返回已校验的地址元组。仍然存在 DNS rebinding 的时间窗（校验与连接各解析
+    一次）；要彻底消除，得把连接固定到已校验的 IP 上并自己做 TLS SNI——那属于
+    独立进程下载器的范围。这里先挡住所有静态指向。
+    """
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise UnsafeAddress(host, "无法解析") from exc
+    if not infos:
+        raise UnsafeAddress(host, "没有可用 IP")
+    addresses = []
+    for info in infos:
+        address = str(info[4][0])
+        if not public_ip(address):
+            raise UnsafeAddress(host, "指向非公网地址，已拒绝")
+        addresses.append(address)
+    return tuple(addresses)
+
+
+def require_public_host(host: str, port: int = 443) -> None:
+    """``host`` 是域名就先解析、是 IP 字面量就直接判；不安全则抛 UnsafeAddress。"""
+    try:
+        ipaddress.ip_address((host or "").split("%", 1)[0])
+    except ValueError:
+        resolve_public(host, port)
+        return
+    if not public_ip(host):
+        raise UnsafeAddress(host, "指向非公网地址，已拒绝")
 
 
 def origin(url: str) -> tuple[str, str, int | None]:

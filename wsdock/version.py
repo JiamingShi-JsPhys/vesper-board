@@ -4,7 +4,7 @@ from __future__ import annotations
 
 APP_NAME = "Vesper Board"
 ZH_NAME = "晚星看板"
-VERSION = "1.1.0-beta.2"
+VERSION = "1.1.0-beta.6"
 APP_VERSION = VERSION   # 兼容别名：模块内部用哪个都指同一个
 
 

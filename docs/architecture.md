@@ -136,7 +136,10 @@
 
 ### 4.3 数据流
 
-**读**：`视图请求 → registry.read_view → 插件 → api.get/session_for → 加密缓存(SWR) → 渲染`
+**读**：`视图请求 → registry.read_view → 插件 → api.get/session_for → 渲染`
+
+> 目前**没有**宿主级的视图缓存：`read_view()` 直接调插件；缓存（如果有）由插件
+> 自己在实例上做，例如 Canvas 的课程/作业缓存。SWR 仍是设计目标，不是现状。
 
 **写**：`插件 api.propose → 动作卡片 → 用户确认 → ActionGate.confirm → 执行 → 审计(加密)`
 
@@ -160,7 +163,12 @@
 
 清单（`manifest.toml`）声明：`id/name/version/api/kind/entry/activation/permissions/views/commands`。
 
-生命周期：`发现 → 校验 → 默认关闭（内置插件启用）→ activate(api) → 按需 read_view/run_command → 出错三次自动禁用`。
+生命周期：`发现 → 校验 → 默认关闭（内置插件启用）→ activate(api) → 按需 read_view/run_command`。
+
+> 插件抛出的异常目前**直接冒到调用方**（`read_view` / `run_command` 不做 catch），
+> 也没有「连续失败自动禁用」。宿主外壳负责把异常显示成一次错误提示；是否自动
+> 禁用留给后续版本决定（自动禁用会让「一次临时网络错误」变成插件永久停用，
+> 需要先有可靠的失败分类）。
 
 ### 5.2 宿主 API（刻意最小）
 
@@ -195,9 +203,12 @@
 
 ### 5.6 崩溃隔离与限流
 
-- inproc 异常捕获并记录，连续 3 次失败自动禁用；
-- 每插件每分钟请求上限（默认 60），超限退避；
-- 视图渲染有超时（默认 10 s），超时展示缓存或错误态。
+- inproc 异常不做捕获，直接冒给调用方（同进程，没有隔离可言）；`process` 宿主
+  尚未实现，真正的崩溃隔离要等它；
+- **未实现**：每插件每分钟请求上限（默认 60）与视图渲染超时。当前只有单次响应
+  2 MB 的读取上限与下载配额（`MAX_BODY_BYTES` / `MAX_DOWNLOAD_BYTES`）。
+
+> 这三条写在这里是为了留档设计意图；把它们当成现状会误判插件失控时的行为。
 
 ---
 
@@ -254,7 +265,11 @@ BETA-SDC IAM 契约要点：issuer `https://iam.example.org/auth/realms/main`；
 
 ### 7.2 缓存与离线
 
-- 每视图独立缓存，SWR：先回缓存，再后台刷新；
+> **状态：设计目标，尚未实现。** 宿主没有视图级缓存层，`read_view()` 每次都调插件。
+> 现有缓存只有 Canvas 客户端内的课程 / 作业 / 公告三份内存缓存（按实例隔离，
+> 换账号即失效）。
+
+- 目标形态：每视图独立缓存，SWR（先回缓存，再后台刷新）；
 - 低频数据（校历、班车）保留离线快照；
 - 缓存 key = `plugin_id/view_id/params`，TTL 由插件声明。
 

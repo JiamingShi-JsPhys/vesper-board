@@ -35,8 +35,8 @@ entry = "plugin"         # inproc 且含 "." 时按模块名导入
 activation = ["onStartup", "onView:library"]
 
 [permissions]
-network = ["catalog.lib.westlake.edu.cn"]   # 只能 GET 这些域
-auth    = ["westlake.edu.cn", "oidc:iam.example.org"]
+network = ["catalog.lib.westlake.edu.cn"]   # 只能 GET 这些域（只走 443）
+auth    = ["=canvas.westlake.edu.cn", "oidc:iam.example.org"]
 write   = ["library.renew"]                  # 白名单写动作码
 files   = "none"                             # none | read
 
@@ -45,7 +45,7 @@ id = "library"
 title = "图书馆"
 icon = "book"
 order = 30
-kind = "list"            # list | table | cards | timeline
+kind = "list"            # list | table | cards | timeline | convert
 
 [[commands]]
 id = "search"
@@ -82,31 +82,44 @@ def run_command(command_id: str):     # 可选
 
 | 方法 | 说明 |
 |---|---|
-| `api.get(url, params=None, headers=None)` | 受控 GET，只允许 https + 声明过的域；重定向逐跳校验、只允许同主机 |
+| `api.get(url, params=None, headers=None)` | 受控 GET，只允许 https + 443 + 声明过的域；重定向逐跳校验、只允许同源 |
 | `api.session_for(url)` | 返回**受限客户端**（只有 `get`），不暴露 cookie 与原始 `requests.Session` |
-| `api.oidc_request(name, path, method="GET")` | 宿主代为请求 OIDC 后端；插件拿不到 Access Token 或 `OidcAuth` 对象 |
+| `api.oidc_request(name, path, method="GET")` | 宿主代为请求 OIDC 后端；**只开放 GET**；插件拿不到 Access Token 或 `OidcAuth` 对象 |
 | `api.store_get/set/delete` | 按插件隔离的加密 KV，可带 TTL |
 | `api.propose(code, title, detail, run)` | **唯一的写入口**；`code` 必须在 `permissions.write` 里 |
 | `api.toast(text)` / `api.log(msg)` | 提示与日志（日志自动加密落盘） |
 
-插件拿不到：vault 主密钥、原始令牌、原始会话、任意文件系统、任意 UI 控件。
+通过公开接口拿不到：`AuthBroker`、`ActionGate`、vault 主密钥、原始令牌、
+原始会话、任意文件系统、任意 UI 控件。`api.broker` / `api.gate` 已经删除——
+以前这两个公开属性可以直接绕过权限清单和用户确认。
+
+注意分寸：inproc 插件与宿主**同进程**，Python 的反射、`gc`、`__closure__`
+仍然能挖到宿主对象。这里做的是接口边界（挡住照文档调用的越界、挡住顺手改
+字段的扩权），**不是代码沙箱**。要跑不可信代码，必须等独立进程宿主。
+
+**域名写法**：`example.com` 匹配自己和子域；`=canvas.example.com` 只匹配
+精确主机。公共后缀（`cn`、`edu.cn`、`co.uk`）不允许作为授权值，IP 字面量也
+不允许。所有请求只走 443，重定向必须保持同源（scheme + host + port）。
 
 第三方插件默认**不启用**：安装后需要在插件卡片上点「启用」并再次确认——inproc
-插件与宿主同进程，权限 API 不是安全沙箱。
+插件与宿主同进程，权限 API 不是安全沙箱；只装你信任的插件。
 
 ## 写操作门
 
-1. 插件 `propose()` → 生成一张卡片（`ActionTicket`）；
-2. UI 展示，用户确认；
-3. `ActionGate.confirm(ticket_id)` 才执行回调；
-4. 审计写入 `hub/audit.json`（AES-256-GCM），只记插件、动作码、结果，不记载荷。
+1. 插件 `propose()` → 生成一张不可变的展示票（`ActionTicket`，默认 120 秒有效），
+   真正的执行回调留在宿主内部的 `ActionGate` 里；
+2. 宿主 UI 弹窗展示，用户确认；
+3. 只有宿主调用 `ActionGate.confirm(ticket_id)` 才执行回调；插件拿不到 gate；
+4. 确认前先写审计；审计不可写就拒绝执行（失败关闭）。审计写入 `hub/audit.json`
+   （AES-256-GCM），只记插件、动作码、结果，不记载荷。
 
 ## 认证后端
 
 ### 校内 Cookie（现状）
 
-`CookieAuth(("westlake.edu.cn",))` 复用 `session_store` 里已加密的会话，
-按域分发给插件。插件看不到 cookie 原文，只能拿到会话对象。
+宿主用精确的服务域名登记（`canvas.` / `ams.` / `iam.westlake.edu.cn`），
+`CookieAuth` 只对**完全相同**的主机分发会话；旧版没有 domain 的 Canvas / AMS
+快照在读取时按各自来源绑定，不再产生能发给任意主机的 cookie。
 
 ### OIDC / Keycloak（BETA-SDC IAM 等）
 
@@ -119,14 +132,86 @@ OidcAuth(OidcConfig(
 ))
 ```
 
-- 授权码 + PKCE(S256)，令牌以 AES-256-GCM 存进宿主命名空间，过期自动刷新；
+- 授权码 + PKCE(S256)，令牌以 AES-256-GCM 存进宿主命名空间（key 按 provider
+  名分开，多个后端共用一份存储也不会互相覆盖），过期自动刷新；
 - `/api/v1/me/profile`、`/api/v1/me/memberships` 直接用用户令牌；
 - `/api/v1/authorization/check` 走 client_credentials，**凭据只从环境变量读**：
   `IAM_SERVICE_CLIENT_ID` / `IAM_SERVICE_CLIENT_SECRET`。
 
+> **状态：已实现，尚未接入发行版。** 当前 `main.py` 构造 `AuthBroker` 时没有
+> 传 `oidc=`，所以插件调 `api.oidc_request(...)` 会得到「没有这个认证后端」。
+> 接入方式是在宿主启动时注册：`AuthBroker(oidc={"iam": OidcAuth(...)})`。
+> 在那之前，插件不要依赖这条通道。
+
 ## 启用状态
 
-`hub/state.json`（加密）：没装过的新插件默认启用；用户手动关掉的记 `enabled=false`。
+`hub/state.json`（加密）：**新插件默认关闭**，需要用户主动启用。只有随包分发、
+已在宿主里登记的内置插件默认开启（`is_enabled(..., default=is_builtin(manifest))`）。
+用户手动关掉的记 `enabled=false`；写盘失败时状态回滚，界面会提示「这次改动没有生效」。
+
+## 随包可选插件（`hub/catalog/`）
+
+`hub/builtin/` 是装好即用的插件；`hub/catalog/` 放的是**可选插件**：随安装包
+分发但不加载、不在侧栏出现。插件中心的「未安装插件」列的就是它，用户点卡片
+右侧的「＋」才复制进用户插件目录并登记完整性记录（`catalog.install()`），
+所以离线也能装，装完立刻启用。
+
+- `catalog.available()`：目录里有、用户目录里没有的插件；
+- `catalog.install(manifest)`：`.installing` 暂存 → 改名 → `integrity.record`，
+  任何一步失败都回滚，不留半装状态；
+- 插件 id 会拼进目标路径，`install()` 自己也会按 `_ID_RE` 再拦一道 `..`。
+
+## 插件依赖的外部程序（`[[requires]]`）
+
+有些插件的活不在 Python 里，而在另一个程序里（转换页就是这样：宿主管队列和
+进度，`filee-cli` 负责转）。这类依赖写进清单，**由宿主统一准备**——插件自己
+不下载、不解压、不碰路径，用户也不会遇到「装完了还得自己去官网找 exe」。
+
+```toml
+[[requires]]
+id = "filee"                      # 装到 <data>/runtime/filee/，全局唯一
+name = "Filee"
+provider = "github"               # github | url
+repo = "KnifeLemon/Filee"         # 取 releases/latest
+asset = "Filee-*-win-Portable.zip"
+checksums = "Filee-*-SHA256SUMS.txt"
+exe = "filee-cli.exe"             # 压缩包内的相对路径，可带 * 或 **/
+probe = ["version"]               # 跑通并输出这段才算装好（默认就是 version）
+platforms = ["win"]
+exclude = ["*arm64*"]             # 可选：从 asset 的命中里剔掉
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 运行时目录名，全局共享。小写，不能以点或空格结尾（Windows 会把它吃掉） |
+| `provider` | `github` 走 Releases API，失败自动退回发布页（匿名 API 只有 60 次/小时） |
+| `asset` / `checksums` | 资源名的 glob；`checksums` 指向发布者给的 SHA256 清单 |
+| `sha256` | 想钉死版本时直接写摘要，优先级高于 `checksums`（上游换包会立刻失败） |
+| `url` | `provider = "url"` 时用；只接受 https，且主机必须解析到公网 |
+| `exe` | 压缩包内的相对路径；`**/filee-cli.exe` 能抗住上游改目录结构 |
+| `probe` | 装完必须跑通并有输出，否则整目录回滚——「文件在」不等于「能用」 |
+| `exclude` | 名字更短的 arm64 包会赢过 x64，用它可以明确排除 |
+
+宿主的几条硬规矩：
+
+- **只走 https，逐跳校验**。下载的重定向由宿主自己跟：每一跳都要是 https 且
+  主机属于 GitHub（`github.com` / `githubusercontent.com`）；`provider = "url"`
+  走另一套，要求解析结果是公网地址（挡「把域名指到内网」的 SSRF）。
+- **没有摘要就不装**。`checksums` 和 `sha256` 都没有时直接失败，不降级成
+  「裸奔下载」。
+- **解压是攻击面**。拒绝绝对路径、`..`、盘符、ADS 冒号、Windows 保留名
+  （含 `CON.txt`、`COM¹`）与符号链接；条目数 20k、解压 3 GB、下载 600 MB 上限。
+- **装好要能证明**。找不到 `exe` 或 `probe` 没输出，整目录回滚。
+- **一个 id 一个主人**。运行时目录按 id 全局共享，`installed.json` 记着是谁装
+  的；别的插件想覆盖会被拒绝，除非原目录已经失效。
+
+什么时候准备：用户点插件卡片的「＋」之后，安装完立刻做（`shell._prepare_requires`）。
+下载失败**不回滚插件**——插件本身是好的，缺的是运行时；用到它的页面会给出
+「重新准备」的入口，不必卸载重装。
+
+页面怎么找它：`runtime.executable(id)` 拿绝对路径（已校验没有跑出安装目录），
+`runtime.version_of(id)` 拿探测到的版本。转换页把这批 id 交给
+`convert.find(explicit, runtime_ids)`，id 从清单读，不在代码里写死。
 
 ## 自检
 
@@ -134,11 +219,13 @@ OidcAuth(OidcConfig(
 python main.py --hub-check
 ```
 
-打印已加载插件、注册的视图，并真的读一次 `vesper.clock/today`。
+打印已加载插件、注册的视图、读一次第一个视图，并列出还没安装的随包插件。
 
 ## 待办
 
 - `process` 插件宿主（stdio JSON-RPC）：接 `westlake_survival` 这类外部实现
-- 主窗口 + 侧栏 + `Ctrl+K`：把 `registry.views()` 渲染出来
-- 安装页：展示 `manifest.permission_lines()`
-- 把现有 Canvas / 课表改写为内置插件
+- 把现有 Canvas / 课表改写为插件
+
+---
+
+想找「下一个插件写什么」，见 [plugin-roadmap.md](plugin-roadmap.md)：那份文档按「实用 / 能学到东西」筛选了候选，并标出哪些需要先给宿主补能力。

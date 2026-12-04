@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from . import paths, security, session as session_store
+from . import paths, security, session as session_store, sso
 from .ams import AmsClient, AmsError
 from .canvas import CanvasClient, CanvasError
 from .models import Assignment, Snapshot
@@ -158,9 +158,12 @@ class Worker(QThread):
                        "notices": [], "client": None}
                 self.log.emit(f"AMS: {exc}")
 
-        if canvas.get("client") is not None:
+        # 只在这次真的拉成功时写回：失败时服务端常常已经把 SESSION 清掉，
+        # 把那个残缺的 jar 存回去，会覆盖掉登录窗刚换到的新会话（「刚登录
+        # 又断了」）。成功的请求才会轮换 cookie，够用。
+        if canvas.get("client") is not None and canvas.get("ok"):
             self._persist_canvas(canvas["client"])
-        if ams.get("client") is not None:
+        if ams.get("client") is not None and ams.get("ok"):
             self._persist_ams(ams["client"])
 
         snap.assignments = canvas["assignments"]
@@ -222,9 +225,18 @@ class Worker(QThread):
     def _collect_ams(self, settings: Settings) -> dict:
         result = {"week": None, "ok": False, "error": "", "notices": [], "client": None}
         ams_cookies = session_store.load_ams_cookies()
+        renewed = False
         if not ams_cookies:
-            result["error"] = "尚未登录 AMS"
-            return result
+            # 盘上没有 AMS 会话，但 IAM 通常还在：先走一次纯 HTTP 的静默续期
+            # （AMS /sso/login 的 CAS 换票），成功就不必打扰用户。
+            fresh = sso.renew_ams()
+            if not fresh:
+                result["error"] = "尚未登录 AMS"
+                return result
+            session_store.save_ams_cookies(fresh)
+            ams_cookies = fresh
+            renewed = True
+            self.log.emit("AMS: 会话已自动续期")
 
         week = None
         err = ""
@@ -233,10 +245,22 @@ class Worker(QThread):
             try:
                 ams = AmsClient(settings.ams_url, cookies=ams_cookies)
                 week = ams.week()
+                err = ""                 # 重试成功：别把上一轮的错留在结果里
                 break
             except AmsError as exc:
                 err = str(exc)
                 if "登录已失效" in err:
+                    # 先别急着喊「请重新登录」：AMS 的 SESSION 是会话级 cookie，
+                    # 闲置一会儿就会被服务端回收，而 IAM 的 usk 通常还在。用
+                    # /sso/login 换一张票就能拿到新会话，用户完全无感。
+                    if not renewed:
+                        renewed = True
+                        fresh = sso.renew_ams()
+                        if fresh:
+                            session_store.save_ams_cookies(fresh)
+                            ams_cookies = fresh
+                            self.log.emit("AMS: 登录已过期，已自动续期")
+                            continue
                     self.auth_expired.emit("ams")
                     break
                 if attempt == 1:
@@ -259,7 +283,9 @@ class Worker(QThread):
         result["error"] = err
         if not err:
             self.log.emit("AMS: 课表已更新")
-        if ams is not None:
+        if ams is not None and not err:
+            # 会话已经失效时不要再拿它拉通知：多一次必然失败的请求，
+            # 还会把「登录已失效」的日志刷两遍。
             result["client"] = ams
             try:
                 result["notices"] = ams.notices()

@@ -4,14 +4,15 @@ Windows: DPAPI (`CryptProtectData`) — only the same Windows user on the same
 machine can decrypt it, so a copied file is useless elsewhere.
 macOS:   login keychain through `security`; a tiny marker file records that the
          secret lives there.
-Linux:   Secret Service through `secret-tool` when installed; otherwise a
-1006 file in the app data dir (documented, not hidden).
+Linux:   Secret Service through `secret-tool` when installed; otherwise a 0600
+         file in the app data dir (documented, not hidden).
 """
 
 from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wintypes
+import logging
 import os
 import shutil
 import subprocess
@@ -96,7 +97,10 @@ def _kc_set(name: str, value: str) -> bool:
                 input=value.encode("utf-8"), check=True, capture_output=True, timeout=15,
             )
         return True
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        # 一定要留下原因：锁着 / 用户拒绝 / 超时，决定上层是降级还是报错。
+        logging.getLogger("wsdock.security").warning(
+            "钥匙串写入失败：%s（%s: %s）", name, type(exc).__name__, exc)
         return False
 
 
@@ -142,48 +146,84 @@ def stored_secret_path(path: Path) -> Path | None:
     return plain if plain.exists() else None
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
-    """先写临时文件再 replace：崩在半路也不会留下半个 cookie 文件。"""
-    tmp = path.with_name(path.name + ".tmp")
+def write_private_file(path: Path, data: bytes) -> None:
+    """原子写一个只有本用户能读的文件。
+
+    临时文件用 ``os.open(..., 0o600)`` **创建时就带权限**。以前是
+    「先 open 再 chmod」：写完之后、chmod 之前有一小段窗口，同机其他用户
+    正好能读到主密钥和会话 cookie。
+
+    临时文件名带 pid：两个进程同时写同一个文件时不会互相踩掉对方的临时文件。
+    """
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
+    _unlink_quiet(tmp)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     try:
-        tmp.write_bytes(data)
+        fd = os.open(tmp, flags, 0o600)
+    except OSError:
+        raise
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        _unlink_quiet(tmp)
+        raise
+    try:
         os.replace(tmp, path)
     except OSError:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        _unlink_quiet(tmp)
         raise
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """兼容旧名字；实现统一在 `write_private_file()`。"""
+    write_private_file(path, data)
+
+
+def _unlink_quiet(path: Path) -> None:
+    """删不掉就删不掉：调用方不该因为一次清理失败而整个操作失败。"""
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _chmod_600(path: Path) -> None:
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def save_secret(path: Path, value: str) -> None:
     if not value:
         for p in (path, _plain_path(path)):
-            try:
-                p.unlink()
-            except OSError:
-                pass
+            _unlink_quiet(p)
         _kc_delete(path.name)
         return
 
     if sys.platform.startswith("win"):
         _write_atomic(path, _protect(value.encode("utf-8")))
-    elif _kc_available() and _kc_set(path.name, value):
+    elif _kc_available():
+        # 钥匙串在，只是这次写不进去（锁着 / 被拒绝 / 超时）：宁可让调用方
+        # 报错，也不要把会话摊成明文再删掉原来那份密文。
+        if not _kc_set(path.name, value):
+            raise OSError("系统凭据服务写入失败：%s" % path.name)
         _write_atomic(path, _MARKER)
     else:
+        # 这台机器确实没有系统凭据服务：会话 cookie / 令牌只能明文落盘（0600）。
+        # 这不是「和 DPAPI 等价」，同一账户下的其它程序可以直接读。
+        logging.getLogger("wsdock.security").warning(
+            "本机没有系统凭据服务：%s 以明文保存（0600）", path.name)
         plain = _plain_path(path)
         _write_atomic(plain, value.encode("utf-8"))
-        try:
-            os.chmod(plain, 0o600)
-        except OSError:
-            pass
-        path.unlink(missing_ok=True)
+        _chmod_600(plain)
+        _unlink_quiet(path)
         return
 
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    _chmod_600(path)
 
 
 def load_secret(path: Path) -> str:

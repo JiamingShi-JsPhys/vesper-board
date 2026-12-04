@@ -152,6 +152,8 @@ def render_qss(qss: str) -> str:
         qss = qss.replace("__SOFT__", TEXT_SOFT.name())
     if "__ACCENT__" in qss:
         qss = qss.replace("__ACCENT__", ACCENT.name())
+    if "__WARN__" in qss:
+        qss = qss.replace("__WARN__", WARN.name())
     if "__INK" in qss:
         qss = _INK_TOKEN.sub(lambda m: ink(int(m.group(1))), qss)
     return qss
@@ -225,6 +227,19 @@ def course_color(seed: int | str) -> QColor:
     return COURSE_COLORS[value % len(COURSE_COLORS)]
 
 
+# 全局字号挡位：界面里所有文字都从 font() 取字体，改这一个系数就能整体缩放。
+# 「小」就是原来的设计尺寸，升级后观感不变；中/大按比例放大。
+FONT_SCALES = {"small": 1.0, "medium": 1.15, "large": 1.3}
+FONT_SCALE = 1.0
+
+
+def set_font_scale(name: str) -> float:
+    """设置挡位并返回实际系数。未知值按「小」处理。"""
+    global FONT_SCALE
+    FONT_SCALE = FONT_SCALES.get(str(name or "small"), 1.0)
+    return FONT_SCALE
+
+
 def font(size: float = 9, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
     f = QFont()
     # Apple 式拉丁字形优先，中文交给雅黑/系统字体兜底。
@@ -233,8 +248,9 @@ def font(size: float = 9, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
                        "Microsoft YaHei UI", "Noto Sans SC", "Noto Sans"])
     except Exception:
         f.setFamily("Microsoft YaHei UI")
+    size = float(size) * FONT_SCALE
     try:
-        f.setPointSizeF(float(size))
+        f.setPointSizeF(size)
     except Exception:
         f.setPointSize(int(round(size)))
     f.setWeight(weight)

@@ -1,7 +1,7 @@
 """为发行包生成 SHA256SUMS、build-manifest 与最小 CycloneDX SBOM。
 
 用法：
-    python packaging/release_manifest.py VesperBoard-1.1.0-win64.zip
+    python packaging/release_manifest.py VesperBoard-1.1.0-beta.3-win-x64.zip
 
 输出写在压缩包旁边：
     <zip>.sha256          校验值（sha256sum 兼容格式）

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from ... import paths, vault
 from ...models import CourseGrade, Snapshot
 from .. import theme
-from ..kit import CardRow, LinkRow, Page, _drop_layout, _hline, _label, _muted
+from ..kit import CardRow, Page, _drop_layout, _hline, _label, _muted
 from ..widgets import EmptyState
 
 READ_FILE = "msg_read.json"
@@ -160,7 +160,7 @@ class MessagesPage(Page):
     unread_changed = Signal(int)
 
     def __init__(self, parent=None) -> None:
-        super().__init__("消息", "邮件、通知、公告与成绩，按时间排在一起", parent)
+        super().__init__("消息", "", parent)
         self._snapshot: Snapshot | None = None
         self._items: list[_Item] = []
         self._visible: list[_Item] = []
@@ -375,14 +375,14 @@ class MessagesPage(Page):
             return
 
         if self._snapshot is None:
-            self.feed.addWidget(EmptyState("还没同步", "连上之后这里才有消息。"))
+            self.feed.addWidget(EmptyState("还没同步", ""))
             return
 
         shown = [i for i in self._items
                  if self._tab == "all" or i.kind == self._tab]
         self._visible = shown
         if not shown:
-            self.feed.addWidget(EmptyState("这一类还没有内容", "换个标签看看。"))
+            self.feed.addWidget(EmptyState("这一类还没有内容", ""))
             return
 
         for item in shown:
@@ -404,10 +404,7 @@ class MessagesPage(Page):
             self._tabs[key].setText("%s %d" % (text, counts.get(key, 0)))
 
     def _render_mail(self) -> None:
-        self.feed.addWidget(EmptyState(
-            "邮箱在网页版打开",
-            "邮件不进应用：未读与摘要等学校接口开放后再进来，"
-            "回复和附件下载留在浏览器里，凭据不经过这个程序。"))
+        self.feed.addWidget(EmptyState("邮箱在网页版打开", ""))
         button = QPushButton("打开网页版邮箱")
         button.setFont(theme.font(8))
         button.setFixedHeight(26)

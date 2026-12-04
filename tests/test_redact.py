@@ -35,6 +35,16 @@ def test_token_shapes_are_redacted():
     assert "ghp_abc" not in out
 
 
+def test_cas_tickets_are_redacted():
+    """CAS 票根（?ticket=ST-… 与裸 ST-…）是登录凭据，导出日志前必须抹掉。"""
+    text = ("302 -> https://ams.westlake.edu.cn/sso/login?ticket=ST-200001-fakeTicketForTests0001 "
+            "| Location: https://evil.example/x?ticket=ST-1-abcdefXYZ123")
+    out = redact_sensitive_data(text)
+    assert "ST-200001-fakeTicketForTests0001" not in out
+    assert "ST-1-abcdefXYZ123" not in out
+    assert "evil.example/x" in out          # 诊断需要的主机/路径要留着
+
+
 def test_normal_text_is_untouched():
     text = "2026-12-03 13:30 数据刷新 1539 ms · AMS: 课表已更新"
     assert redact_sensitive_data(text) == text

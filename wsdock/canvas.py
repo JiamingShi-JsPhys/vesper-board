@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import mimetypes
 import math
-import re as _re
+import os
+import re
 import threading
 from contextlib import contextmanager
 from html.parser import HTMLParser
-import re
 import time
 from urllib.parse import unquote, urljoin, urlsplit
 from concurrent.futures import ThreadPoolExecutor
@@ -19,8 +21,8 @@ from typing import Any
 import requests
 
 from .net import (
-    GuardedSession, TransferSession, cookie_value, in_domain, same_origin,
-    set_cookies,
+    GuardedSession, TransferSession, UnsafeAddress, cookie_value, in_domain,
+    public_ip, resolve_public, same_origin, set_cookies,
 )
 from .models import (
     Assignment, AssignmentDetail, Attachment, CourseGrade, GradeItem, Notice,
@@ -29,6 +31,60 @@ from .timefmt import to_local
 
 USER_AGENT = "VesperBoard/1.0 (+desktop widget)"
 _MAX_REDIRECTS = 5
+
+log = logging.getLogger("wsdock.canvas")
+
+# 只有这些方法可以自动重试。POST/PUT/PATCH/DELETE 一旦在服务器侧执行成功、
+# 而客户端没收到响应，重发就会造成重复提交（审计 P2）。
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# 对象存储下载的硬上限；附件元数据给了更小的大小时以元数据为准。
+MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+_ALLOWED_PORTS = (None, 443)
+
+
+def _public_ip(value: str) -> bool:
+    """地址是否属于公网单播。实现在 `net.public_ip()`，与插件 API 共用。"""
+    return public_ip(value)
+
+
+def _resolve_public(host: str, port: int = 443) -> None:
+    """解析主机并要求所有 A/AAAA 记录都是公网地址。
+
+    这挡的是「附件服务器把桌面应用引向内网 HTTPS 服务」的客户端 SSRF。
+    仍然存在 DNS rebinding 的时间窗（校验与连接各解析一次）；要彻底消除，
+    需要把连接固定到已校验的 IP 并自己做 TLS SNI——那属于后续独立进程
+    下载器的范围。这里先把绝大多数静态指向挡住。
+    """
+    try:
+        resolve_public(host, port)
+    except UnsafeAddress as exc:
+        raise CanvasError("下载地址%s：%s" % (exc.reason, exc.host)) from exc
+
+
+def _require_public_https(url: str) -> None:
+    """下载/上传目标必须是 https、443、无 userinfo、解析到公网地址。"""
+    parsed = urlsplit(url)
+    if (parsed.scheme or "").lower() != "https":
+        raise CanvasError("下载被重定向到非 https 地址，已拒绝")
+    if parsed.username is not None or parsed.password is not None:
+        raise CanvasError("下载地址不允许携带用户名/密码")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise CanvasError("下载地址端口不合法") from exc
+    if port not in _ALLOWED_PORTS:
+        raise CanvasError("下载地址只允许标准 https 端口")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise CanvasError("下载地址缺少主机名")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        _resolve_public(host, 443)
+    else:
+        if not _public_ip(host):
+            raise CanvasError("下载地址指向非公网地址，已拒绝：%s" % host)
 
 
 def _error_text(resp: requests.Response) -> str:
@@ -48,9 +104,9 @@ def _error_text(resp: requests.Response) -> str:
             return str(data["message"])
     return "HTTP %d" % resp.status_code
 
-_FILE_LINK = _re.compile(r"/(?:courses/\d+/)?files/(\d+)")
+_FILE_LINK = re.compile(r"/(?:courses/\d+/)?files/(\d+)")
 
-_BAD_FILENAME = _re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_BAD_FILENAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
     "%s%d" % (prefix, i) for prefix in ("COM", "LPT") for i in range(1, 10)}
 
@@ -109,29 +165,30 @@ def html_to_text(html: str) -> str:
     parser = _TextExtractor()
     parser.feed(html)
     text = "".join(parser.parts)
-    text = _re.sub(r"[ \t\u00a0]+", " ", text)
-    text = _re.sub(r"\n[ \t]*(\n[ \t]*)+", "\n\n", text)
+    text = re.sub(r"[ \t\u00a0]+", " ", text)
+    text = re.sub(r"\n[ \t]*(\n[ \t]*)+", "\n\n", text)
     return text.strip()
 
 
 def extract_file_ids(html: str) -> list[int]:
-    seen: list[int] = []
+    """按出现顺序去重。
+
+    原先用 list 做 `fid not in seen`，`in` 是 O(n)，几万个链接的作业描述
+    会退化成平方级、把 UI 线程卡住。dict 的键即集合，同时保留插入顺序。
+    """
+    seen: dict[int, None] = {}
     for match in _FILE_LINK.finditer(html or ""):
-        fid = int(match.group(1))
-        if fid not in seen:
-            seen.append(fid)
-    return seen
+        seen[int(match.group(1))] = None
+    return list(seen)
 
 
 class CanvasError(RuntimeError):
     pass
 
 
-# course files change rarely; one copy per course is enough for a session
-_COURSE_FILES_CACHE: dict[int, tuple[float, list]] = {}
-# graded items change only when a teacher grades something
-_GRADE_ITEMS_CACHE: dict[int, tuple[float, list]] = {}
-_ANNOUNCE_CACHE: dict[str, tuple[float, list]] = {}
+# course files / graded items / announcements 都缓存在实例上：以前放在模块级，
+# 键只有 course_id，换账号登录后会把上一个账号的数据当成自己的返回。
+_SUBMITTED_STATES = frozenset({"submitted", "pending_review", "graded"})
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -158,6 +215,12 @@ class CanvasClient:
         self._raw_cache: dict[int, list] = {}
         # 一轮刷新里 assignments / grades / 公告都要课程列表，缓存起来只拉一次。
         self._courses_cache: tuple[float, list[dict]] | None = None
+        # 这些缓存必须挂在实例上：模块级 dict 不区分账号，换人登录会串数据。
+        self._course_files_cache: dict[int, tuple[float, list]] = {}
+        self._grade_items_cache: dict[int, tuple[float, list]] = {}
+        self._announce_cache: dict[str, tuple[float, list]] = {}
+        # 这一轮里哪些课程/附件没拉到。为空不代表没问题，但非空一定要让用户看到。
+        self.last_errors: list[str] = []
         # ThreadPoolExecutor 里的每个线程拿一份自己的 Session：requests 的
         # cookie jar / 连接池不是线程安全的，共享会偶发丢 cookie 或串会话。
         self._pool_session = threading.local()
@@ -229,12 +292,14 @@ class CanvasClient:
         timeout = kwargs.pop("timeout", self.timeout)
         attempt = 0
         redirects = 0
+        retryable = method.upper() in _SAFE_METHODS
         while True:
             try:
                 resp = self._active_session().request(
                     method, url, timeout=timeout, allow_redirects=False, **kwargs)
             except requests.RequestException as exc:
-                if attempt >= 2:
+                # 写请求不自动重试：服务器可能已经执行成功，只是响应没回来。
+                if not retryable or attempt >= 2:
                     raise CanvasError(f"网络不通：{exc}") from exc
                 attempt += 1
                 time.sleep(1.5 * attempt)
@@ -267,6 +332,9 @@ class CanvasClient:
                 continue
 
             if resp.status_code == 429:
+                if not retryable:
+                    # 写请求交给调用方处理；自动重发可能重复执行。
+                    return resp
                 try:
                     wait = float(resp.headers.get("Retry-After", 3))
                 except (TypeError, ValueError):
@@ -276,10 +344,19 @@ class CanvasClient:
                 if attempt >= 2:
                     return resp
                 attempt += 1
+                # stream=True 的响应不读也不关会一直占着连接池里的 socket。
+                try:
+                    resp.close()
+                except Exception:       # noqa: BLE001 - 关闭失败没有补救动作
+                    pass
                 time.sleep(max(0.0, min(wait, 30)))
                 continue
-            if resp.status_code in (500, 502, 503, 504) and attempt < 2:
+            if resp.status_code in (500, 502, 503, 504) and retryable and attempt < 2:
                 attempt += 1
+                try:
+                    resp.close()        # 同上：重试前先放掉旧响应
+                except Exception:       # noqa: BLE001
+                    pass
                 time.sleep(1.5 * attempt)
                 continue
             return resp
@@ -375,6 +452,7 @@ class CanvasClient:
         earliest = now - timedelta(days=look_back_days)
         latest = now + timedelta(days=look_ahead_days)
         results: list[Assignment] = []
+        failures: list[str] = []          # 逐个课程收集，pool.map 之后统一处理
 
         def one(course: dict) -> list[Assignment]:
             with self._pool_scope():
@@ -382,7 +460,12 @@ class CanvasClient:
                 name = course.get("name") or course.get("course_code") or f"课程 {cid}"
                 try:
                     raw = self._assignments_raw(cid)
-                except CanvasError:
+                except CanvasError as exc:
+                    # 以前这里静默 return []：界面显示「没有待交的作业」，
+                    # 用户反而因为界面干净而放心，然后错过 ddl。
+                    log.warning("课程 %s(%s) 的作业拉取失败，本次为空：%s",
+                                cid, name, exc)
+                    failures.append("%s: %s" % (name, exc))
                     return []
                 items: list[Assignment] = []
                 for a in raw:
@@ -414,6 +497,10 @@ class CanvasClient:
             for batch in pool.map(one, courses):
                 results.extend(batch)
 
+        self.last_errors = list(failures)
+        if courses and len(failures) == len(courses):
+            raise CanvasError("所有课程的作业都没拉到：%s" % failures[0])
+
         results.sort(key=lambda x: (x.due_at is None, x.due_at or now))
         return results
 
@@ -431,12 +518,13 @@ class CanvasClient:
 
     def _graded_items(self, course_id: int, ttl: float = 600) -> list:
         now = time.time()
-        hit = _GRADE_ITEMS_CACHE.get(course_id)
+        hit = self._grade_items_cache.get(course_id)
         if hit and now - hit[0] < ttl:
             return hit[1]
         try:
             raw = self._assignments_raw(course_id)
-        except CanvasError:
+        except CanvasError as exc:
+            log.warning("课程 %s 的成绩拉取失败，本次为空：%s", course_id, exc)
             return []
         items: list[GradeItem] = []
         for assignment in raw:
@@ -454,7 +542,7 @@ class CanvasClient:
                 graded_at=graded_at,
             ))
         items.sort(key=lambda i: i.graded_at or datetime.min, reverse=True)
-        _GRADE_ITEMS_CACHE[course_id] = (now, items)
+        self._grade_items_cache[course_id] = (now, items)
         return items
 
     def grades(self) -> list["CourseGrade"]:
@@ -505,12 +593,14 @@ class CanvasClient:
         return sorted(merged.values(), key=lambda g: g.name)
 
     def announcements(self, limit: int = 30, ttl: float = 300) -> list["Notice"]:
-        cached = _ANNOUNCE_CACHE.get("all")
-        if cached and time.time() - cached[0] < ttl:
+        cached = self._announce_cache.get("all")
+        # 缓存的是「按当次 limit 取到的」结果：先要 10 条再要 50 条时必须重取，
+        # 否则只会拿到 10 条。
+        if cached and time.time() - cached[0] < ttl and len(cached[1]) >= limit:
             return cached[1][:limit]
         result = self._announcements_uncached(limit)
-        _ANNOUNCE_CACHE["all"] = (time.time(), result)
-        return result
+        self._announce_cache["all"] = (time.time(), result)
+        return result[:limit]
 
     def _announcements_uncached(self, limit: int = 30) -> list["Notice"]:
         courses = self.courses()
@@ -561,7 +651,7 @@ class CanvasClient:
     def course_files(self, course_id: int, limit: int = 12, ttl: float = 600) -> list[Attachment]:
         """Recent files of the course — where lab handouts and templates live."""
         now = time.time()
-        hit = _COURSE_FILES_CACHE.get(course_id)
+        hit = self._course_files_cache.get(course_id)
         if hit and now - hit[0] < ttl:
             return hit[1][:limit]
         try:
@@ -569,7 +659,8 @@ class CanvasClient:
                 "/api/v1/courses/%d/files" % course_id,
                 {"per_page": 50, "sort": "created_at", "order": "desc"},
             )
-        except CanvasError:
+        except CanvasError as exc:
+            log.warning("课程 %s 的文件列表拉取失败，本次为空：%s", course_id, exc)
             return []
         files = [
             Attachment(
@@ -582,13 +673,15 @@ class CanvasClient:
             for item in data
             if item.get("id")
         ]
-        _COURSE_FILES_CACHE[course_id] = (now, files)
+        self._course_files_cache[course_id] = (now, files)
         return files[:limit]
 
     def file_info(self, file_id: int) -> Attachment | None:
         try:
             data = self._get_json(f"/api/v1/files/{file_id}")
-        except CanvasError:
+        except CanvasError as exc:
+            # 返回 None 会让作业详情里的附件列表静默变短，至少留下痕迹。
+            log.warning("附件 %s 的元数据拉取失败：%s", file_id, exc)
             return None
         if not isinstance(data, dict) or not data.get("id"):
             return None
@@ -601,11 +694,14 @@ class CanvasClient:
         )
 
     def _transfer_get(self, session, url: str):
-        """对象存储下载：手动跟重定向，每一跳都必须是 https。"""
+        """对象存储下载：手动跟重定向，每一跳都校验 https / 端口 / 公网地址。
+
+        以前只要求 "https://" 开头，附件服务器（或它返回的重定向）可以把
+        桌面应用引向用户内网的 HTTPS 服务（客户端 SSRF）。这里逐跳校验。
+        """
         current = url
         for _ in range(4):
-            if not current.lower().startswith("https://"):
-                raise CanvasError("下载被重定向到非 https 地址，已拒绝")
+            _require_public_https(current)
             resp = session.get(current, stream=True, timeout=self.timeout,
                                allow_redirects=False)
             if resp.status_code in (301, 302, 303, 307, 308):
@@ -635,22 +731,56 @@ class CanvasClient:
             # 签名在 query 里，走明文等于把附件白送给链路上的人
             raise CanvasError("附件地址不是 https，已拒绝")
 
+        # 附件元数据里的 size 是硬上限；没给就按全局上限。下载量必须受限，
+        # 否则一个不可信地址可以用超大响应把磁盘/内存占满。
+        limit = MAX_DOWNLOAD_BYTES
+        if 0 < int(getattr(attachment, "size", 0) or 0) <= MAX_DOWNLOAD_BYTES:
+            limit = int(attachment.size)
+
         transfer = None
-        if self._trusted(url):
-            resp = self._request("GET", url, stream=True)
-        else:
-            # 文件可能放在对象存储上：那里靠 URL 里的签名，不需要也不该拿到登录态。
-            transfer = TransferSession(USER_AGENT)
-            resp = self._transfer_get(transfer, url)
+        resp = None
         try:
+            if self._trusted(url):
+                resp = self._request("GET", url, stream=True)
+            else:
+                # 文件可能放在对象存储上：那里靠 URL 里的签名，不需要也不该拿到登录态。
+                # 创建会话必须在 try 里面：_transfer_get 的私网/端口/DNS 校验会
+                # 抛 CanvasError，放在 try 外面就永远不会 close。
+                transfer = TransferSession(USER_AGENT)
+                resp = self._transfer_get(transfer, url)
             if resp.status_code >= 400:
                 raise CanvasError(f"下载失败：HTTP {resp.status_code}")
-            with target.open("wb") as fh:
-                for chunk in resp.iter_content(chunk_size=65536):
-                    if chunk:
+            headers = getattr(resp, "headers", {}) or {}
+            declared = headers.get("Content-Length")
+            if declared is not None:
+                try:
+                    if int(declared) > limit:
+                        raise CanvasError("附件大小超过允许的上限，已拒绝下载")
+                except (TypeError, ValueError):
+                    pass
+            written = 0
+            # 先写 .part 再原子替换：失败不会毁掉用户已有的同名文件，
+            # 也不会留下半截下载。
+            tmp = target.with_name(target.name + ".part")
+            try:
+                with tmp.open("wb") as fh:
+                    for chunk in resp.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        written += len(chunk)
+                        if written > limit:
+                            raise CanvasError("附件超过允许的大小，已中止下载")
                         fh.write(chunk)
+                os.replace(tmp, target)
+            except Exception:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
         finally:
-            resp.close()
+            if resp is not None:
+                resp.close()
             if transfer is not None:
                 transfer.close()
         return target
@@ -679,6 +809,8 @@ class CanvasClient:
             raise CanvasError("Canvas 未返回上传地址")
         if not str(upload_url).lower().startswith("https://"):
             raise CanvasError("Canvas 返回的上传地址不是 https，已拒绝")
+        # Canvas 的响应也是输入：上传地址不能把应用引向内网/本机。
+        _require_public_https(str(upload_url))
 
         # 上传地址可能在对象存储上。用干净的 Session：不带 Authorization，
         # 也不带 Canvas 的会话 cookie——Instructure 的文档同样要求第二步不要带令牌。
@@ -728,22 +860,85 @@ class CanvasClient:
             raise CanvasError(f"文件上传失败：HTTP {up.status_code}")
         return int(file_id)
 
+    def _submission_now(self, assignment: Assignment) -> dict | None:
+        """重新查询 Canvas 上的提交状态；拉不到时返回 None。"""
+        try:
+            data = self._get_json(
+                f"/api/v1/courses/{assignment.course_id}/assignments/"
+                f"{assignment.id}/submissions/self")
+        except (CanvasError, requests.RequestException) as exc:
+            log.warning("回查课程 %s 作业 %s 的提交状态失败：%s",
+                        assignment.course_id, assignment.id, exc)
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _submitted_since(self, assignment: Assignment, started: float,
+                         expected: set[int]) -> dict | None:
+        """只认这次请求（``started`` 之后）产生的提交。
+
+        以前只要查到「有提交」就当成功。但作业以前交过的话 `submitted_at`
+        必然非空、状态也必然是 submitted/graded —— 于是一次失败的重新提交
+        会被报成「已提交（N 个文件）」，而文件其实只进了文件库、没挂到这次
+        submission 上。用户要等成绩出来才发现交错了。
+        """
+        existing = self._submission_now(assignment)
+        if not existing or not existing.get("submitted_at"):
+            return None
+        state = str(existing.get("workflow_state") or "")
+        if state not in _SUBMITTED_STATES:
+            return None
+        when = _parse_time(existing.get("submitted_at"))
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            if when.timestamp() < started - 5:      # 留 5 秒时钟偏差
+                log.warning("回查到的是更早的提交（%s），不当作本次成功",
+                            existing.get("submitted_at"))
+                return None
+        attached = {
+            int(item["id"])
+            for item in (existing.get("attachments") or [])
+            if isinstance(item, dict) and item.get("id") is not None
+        }
+        if attached and expected and not expected <= attached:
+            log.warning("回查到的提交没有包含本次上传的文件（缺 %s），不当作成功",
+                        sorted(expected - attached))
+            return None
+        return existing
+
     def submit_files(self, assignment: Assignment, paths) -> dict:
         """Upload every file, then hand them to Canvas in one submission."""
         files = [Path(p) for p in paths]
         if not files:
             raise CanvasError("没有选择文件")
         file_ids = [self._upload_one(assignment, path) for path in files]
+        expected = {int(fid) for fid in file_ids}
 
         payload = [("submission[submission_type]", "online_upload")]
         for file_id in file_ids:
             payload.append(("submission[file_ids][]", str(file_id)))
-        resp = self._request(
-            "POST",
-            f"/api/v1/courses/{assignment.course_id}/assignments/{assignment.id}/submissions",
-            data=payload,
-        )
+        started = time.time()
+        try:
+            resp = self._request(
+                "POST",
+                f"/api/v1/courses/{assignment.course_id}/assignments/{assignment.id}/submissions",
+                data=payload,
+            )
+        except CanvasError as exc:
+            # 写请求不自动重试之后，这里补一步「先查状态再决定」：
+            # 服务器可能已经收下了提交，只是响应没回来。但只认本次的提交。
+            existing = self._submitted_since(assignment, started, expected)
+            if existing is not None:
+                log.warning("提交请求异常但服务端已生效，按成功处理：%s", exc)
+                return existing
+            raise
         if resp.status_code >= 400:
+            # 5xx 有可能是「服务器已经收下提交，但响应没回来」；先回查状态，
+            # 避免用户重试造成重复提交。4xx 是明确拒绝，不回查。
+            if resp.status_code >= 500:
+                existing = self._submitted_since(assignment, started, expected)
+                if existing is not None:
+                    return existing
             raise CanvasError(f"提交失败：{_error_text(resp)}")
         return resp.json()
 

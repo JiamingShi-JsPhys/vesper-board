@@ -9,24 +9,24 @@ AAD 绑定插件 id —— 把 A 插件的缓存改名成 B 插件读不出来�
 from __future__ import annotations
 
 import time
-from pathlib import Path
 from typing import Any
 
 from .. import paths, vault
 
 
-def hub_dir() -> Path:
-    d = paths.data_dir() / "hub"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+# 宿主自己的文件名（audit.json / state.json / integrity.json）。
+# 插件数据也落在 hub/ 下，用这些 id 会直接覆盖审计、启用状态和完整性记录。
+RESERVED_IDS = frozenset({"audit", "state", "integrity", "plugins"})
 
 
 class PluginStore:
     """一个插件命名空间下的键值存储。"""
 
     def __init__(self, plugin_id: str) -> None:
+        if plugin_id in RESERVED_IDS:
+            raise ValueError("插件 id %r 与宿主数据文件冲突，请换一个" % plugin_id)
         self.plugin_id = plugin_id
-        self.path = hub_dir() / (plugin_id + ".json")
+        self.path = paths.hub_dir() / (plugin_id + ".json")
         self._cache: dict[str, Any] | None = None
 
     # ---------------------------------------------------------------- 内部

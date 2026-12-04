@@ -36,9 +36,120 @@ from wsdock.worker import Worker
 
 log = logging.getLogger("wsdock")
 
+# 静默续期：页面/校验停住这么久就认为「需要人工输密码」；整条 SSO 链
+# （Canvas → IAM → Canvas → AMS）实测能到 40 秒，硬上限留足两分钟。
+SILENT_IDLE = 30.0
+SILENT_MAX = 120.0
+RELIGIN_FAIL_COOLDOWN = 15 * 60          # 失败后 15 分钟内不再反复开隐藏窗
+
+
+# --------------------------------------------------------------- window level
+# SetWindowPos 的 hWndInsertAfter：置顶层 / 普通层顶端 / 普通层底端
+_LEVEL_INSERT = {"top": -1, "normal": -2, "desktop": 1}
+_SETPOS_FLAGS = 0x0001 | 0x0002 | 0x0010          # NOSIZE | NOMOVE | NOACTIVATE
+
+
+def set_native_level(widget, level: str) -> None:
+    """把窗口放进指定层级。
+
+    Windows 上 Qt 的 ``WindowStaysOnTopHint`` 只在创建窗口那一刻生效；悬浮球
+    运行中切到「普通窗口层 / 贴桌面」之后，旁边这些附属小窗还带着置顶样式，
+    气泡就会压在所有窗口上面——层级看起来「和球不一样」。这些窗口每次显示
+    前都要按球当前所在的层重新摆一次。
+    """
+    level = level if level in _LEVEL_INSERT else "top"
+    if not sys.platform.startswith("win"):
+        try:
+            widget.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, level == "top")
+            if widget.isVisible():
+                widget.show()
+        except Exception:
+            pass
+        return
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        # 64 位下 HWND 是 8 字节：不声明 argtypes 会被 ctypes 截成 int32，
+        # SetWindowPos 静默失败。这段和 Dock._set_native_level 原本是同一份。
+        u32.SetWindowPos.argtypes = (
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+        )
+        u32.SetWindowPos.restype = ctypes.c_bool
+        hwnd = ctypes.c_void_p(int(widget.winId()) & 0xFFFFFFFFFFFFFFFF)
+        target = ctypes.c_void_p(_LEVEL_INSERT[level] & 0xFFFFFFFFFFFFFFFF)
+        u32.SetWindowPos(hwnd, target, 0, 0, 0, 0, _SETPOS_FLAGS)
+    except Exception:
+        pass
+
+
+def place_above(widget, anchor) -> None:
+    """把 ``widget`` 插到 ``anchor`` 的上一层（同一个 Z 序带内）。
+
+    「普通窗口层」下不能直接 raise_()：那会把气泡抬到当前正在用的窗口上面，
+    即使球本身被那个窗口挡住了。插到球的正上方才和球的层级一致。
+    """
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            u32.SetWindowPos.argtypes = (
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+            )
+            u32.SetWindowPos.restype = ctypes.c_bool
+            hwnd = ctypes.c_void_p(int(widget.winId()) & 0xFFFFFFFFFFFFFFFF)
+            after = ctypes.c_void_p(int(anchor.winId()) & 0xFFFFFFFFFFFFFFFF)
+            u32.SetWindowPos(hwnd, after, 0, 0, 0, 0, _SETPOS_FLAGS)
+            return
+        except Exception:
+            pass
+    widget.raise_()
+
+
+class BallPopup(QWidget):
+    """贴在悬浮球旁边的小窗口：层级跟着球走。
+
+    三个子类（toast / 悬停条 / 对话气泡）以前都是「永远置顶」，球切到普通
+    或桌面层后它们仍然压在别的窗口上面。现在统一走 :meth:`present`。
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._ball_level = "top"
+        self._anchor = None
+
+    def set_anchor(self, widget) -> None:
+        self._anchor = widget
+
+    def set_ball_level(self, level: str) -> None:
+        self._ball_level = level if level in _LEVEL_INSERT else "top"
+        if self._ball_level == "desktop":
+            # 贴桌面层的气泡只会藏在所有窗口后面；直接不显示，免得闪一下。
+            self.hide()
+        elif self.isVisible():
+            set_native_level(self, self._ball_level)
+            self._place()
+
+    def _place(self) -> None:
+        if self._ball_level == "normal" and self._anchor is not None:
+            place_above(self, self._anchor)
+        else:
+            self.raise_()
+
+    def present(self) -> None:
+        if self._ball_level == "desktop":
+            self.hide()
+            return
+        set_native_level(self, self._ball_level)
+        self.show()
+        # show() 可能让窗口回到创建时的层级；显示后再摆一次，最后才抬到球上面。
+        set_native_level(self, self._ball_level)
+        self._place()
+
 
 # --------------------------------------------------------------------- toast
-class Toast(QWidget):
+class Toast(BallPopup):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowFlags(
@@ -68,8 +179,7 @@ class Toast(QWidget):
             if y < screen.top():
                 y = near.bottom() + 10
         self.move(x, y)
-        self.show()
-        self.raise_()
+        self.present()
         self._timer.start(msec)
 
     def paintEvent(self, event):  # noqa: N802
@@ -82,7 +192,7 @@ class Toast(QWidget):
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
 
 
-class HoverTip(QWidget):
+class HoverTip(BallPopup):
     """The strip that slides out of the ball on hover (beacon-style)."""
 
     def __init__(self, parent=None):
@@ -119,8 +229,7 @@ class HoverTip(QWidget):
             x = max(screen.left() + 6, min(x, screen.right() - self.width() - 6))
             y = max(screen.top() + 6, min(y, screen.bottom() - self.height() - 6))
         self.move(x, y)
-        self.show()
-        self.raise_()
+        self.present()
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
@@ -155,7 +264,7 @@ class HoverTip(QWidget):
 
 
 
-class SpeechBubble(QWidget):
+class SpeechBubble(BallPopup):
     """人物旁边的小对话气泡：刷新时说「让我看看…」，更新完说结果。
 
     自动消失（默认 4.5 秒），点一下也会收起；不抢焦点、不挡鼠标。
@@ -206,8 +315,7 @@ class SpeechBubble(QWidget):
             y = max(screen.top() + 4, min(y, screen.bottom() - self.height() - 4))
         self.move(x, y)
         self.update()
-        self.show()
-        self.raise_()
+        self.present()
         self._timer.start(int(seconds * 1000))
 
     def mousePressEvent(self, event):  # noqa: N802
@@ -301,6 +409,9 @@ class Dock(QWidget):
         self.toast = Toast()
         self.tip = HoverTip()
         self.bubble = SpeechBubble()
+        # 三个附属小窗都插到球的上一层；球切层级时它们跟着走。
+        for _popup in (self.toast, self.tip, self.bubble):
+            _popup.set_anchor(self.ball)
         self._speech_key = ""
         self._speech_at = 0.0
         self._first_snap = True
@@ -318,6 +429,15 @@ class Dock(QWidget):
         self._in_class = False
         self._relogin_window = None
         self._last_relogin = 0.0
+        # 静默续期失败后先冷一会儿：IAM 那边已经要求输密码时，每 5 分钟
+        # 重新开一个隐藏窗既没用又会反复弹提示。
+        self._relogin_block_until = 0.0
+        self._relogin_reason = ""
+        # 进度看门狗：页面/校验一直有变化就继续等；停住不动才收窗口。
+        self._silent_deadline = 0.0
+        self._silent_timer = QTimer(self)
+        self._silent_timer.setSingleShot(True)
+        self._silent_timer.timeout.connect(self._silent_stalled)
         self._focus_timer = QTimer(self)
         self._focus_timer.setInterval(1000)
         self._focus_timer.timeout.connect(self._tick_focus)
@@ -410,8 +530,10 @@ class Dock(QWidget):
                 u32.BringWindowToTop(hwnd)
             except Exception:
                 pass
-        # 球是置顶窗口，别被刚弹出的窗口压下去
-        self.ball.raise_()
+        # 置顶层才需要把球重新提到最前；普通 / 贴桌面模式下球应当留在
+        # 主窗口后面，否则打开看板时球又会跳出来挡住内容。
+        if (self.settings.window_level or "top") == "top":
+            self.ball.raise_()
 
     def _place_ball(self) -> None:
         screen = QApplication.primaryScreen().availableGeometry()
@@ -492,13 +614,10 @@ class Dock(QWidget):
                 except OSError:
                     pass
                 QTimer.singleShot(900, self._on_login_requested)
-        elif (session_store.load_cookie_records()
-              and (not session_store.has_ams_session()
-                   or (session_store.auth_age_seconds() or 0) > 6 * 3600)):
-            # 关掉一段时间后 Canvas/AMS 的会话可能先过期，而统一身份认证那层
-            # （IAM 的 usk）还在。启动时先在后台走一遍隐藏的 SSO：能免密就
-            # 把两个会话一起续上，续不上也只是静默失败，不弹窗。
-            QTimer.singleShot(1200, lambda: self._silent_relogin("canvas"))
+        # AMS 会话缺失或过期都不必在这里开窗：worker 每次采集都会先试
+        # `wsdock.sso.renew_ams()`——AMS 的 /sso/login 是纯 HTTP 的 CAS 换票，
+        # 只要 IAM 的 usk 还在，0.3 秒就能拿回新 SESSION（实测 2026-12-04）。
+        # 只有连 IAM 会话也没了，才会发 auth_expired 走到 _on_auth_expired。
         self.worker.start()
 
     # ---------------------------------------------------------------- actions
@@ -728,29 +847,93 @@ class Dock(QWidget):
     # ---------------------------------------------------------------- focus
     # ---------------------------------------------------- silent re-login
     def _on_auth_expired(self, which: str) -> None:
-        """Session died — renew it behind the scenes."""
-        if time.time() - self._last_relogin < 300:
-            return
-        self._last_relogin = time.time()
-        self._silent_relogin("ams" if which == "ams" else "canvas")
+        """会话彻底失效——worker 的 HTTP 续期已经试过并且失败了。
 
-    def _silent_relogin(self, mode: str = "canvas") -> None:
+        worker 每次采集都会先走 ``wsdock.sso.renew_ams()``（AMS 的 /sso/login
+        是纯 HTTP 的 CAS 换票，只要 IAM 的 usk 还在就必然成功）。信号能走到
+        这里，说明 IAM 会话本身也过期了——隐藏窗再怎么跑也变不出密码，直接
+        开一个可见的登录窗让用户输一次，别再让他对着「没反应」猜。
+        """
+        now = time.time()
+        if now < self._relogin_block_until:
+            return
+        if now - self._last_relogin < 300:
+            return
+        self._last_relogin = now
+        self._silent_relogin("canvas", which, visible=True)
+
+    def _silent_relogin(self, mode: str = "canvas", reason: str = "",
+                        visible: bool = False) -> None:
         if self._relogin_window is not None:
+            return
+        if time.time() < self._relogin_block_until:
             return
         try:
             from wsdock.ui.login import LoginWindow
         except Exception as exc:
             logging.getLogger("wsdock.perf").warning(
-                "静默续期窗口不可用：%s", exc, exc_info=True)
+                "续期窗口不可用：%s", exc, exc_info=True)
             return
         window = LoginWindow(mode)
-        window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        if not visible:
+            # 后台续期：能跑就静默跑完，不抢焦点。
+            # 连 IAM 都过期时改开可见窗口，用户得自己输密码。
+            window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         window.succeeded.connect(self._on_silent_login)
-        window.show()          # WA_DontShowOnScreen：不可见、不抢焦点
+        # 页面每到一步就重新计时；整条链只要还在动，就不要在半路掐掉。
+        window.progress.connect(self._touch_silent_login)
+        window.incomplete.connect(self._on_silent_incomplete)
+        window.finished.connect(lambda _result, w=window: self._end_silent_login(w))
         self._relogin_window = window
+        self._relogin_reason = reason or mode
+        self._silent_deadline = time.monotonic() + SILENT_MAX
+        window.show()          # visible=False 时 WA_DontShowOnScreen：不可见、不抢焦点
         self._set_login_refreshing(True)
-        logging.getLogger("wsdock.perf").info("静默续期（%s）…", mode)
-        QTimer.singleShot(15000, lambda: self._end_silent_login(window))
+        logging.getLogger("wsdock.perf").info(
+            "%s续期（Canvas 入口，因 %s 过期）…",
+            "可见" if visible else "静默", self._relogin_reason)
+        self._silent_timer.start(int(SILENT_IDLE * 1000))
+
+    def _touch_silent_login(self) -> None:
+        """登录链有进展：把「卡住」的计时往后推。"""
+        if self._relogin_window is None:
+            return
+        if time.monotonic() >= self._silent_deadline:
+            self._silent_stalled()
+            return
+        self._silent_timer.start(int(SILENT_IDLE * 1000))
+
+    def _silent_stalled(self) -> None:
+        """隐藏窗停在 IAM 登录页：这一步没有密码过不去，交给用户。"""
+        window = self._relogin_window
+        if window is None:
+            return
+        logging.getLogger("wsdock.perf").info(
+            "静默续期停住（%s），需要用户重新登录", self._relogin_reason)
+        self._relogin_block_until = time.time() + RELIGIN_FAIL_COOLDOWN
+        self._notify_relogin_needed()
+        self._end_silent_login(window)
+
+    def _on_silent_incomplete(self) -> None:
+        """Canvas 续上了，但 AMS 那段没等到——同样得让用户知道。"""
+        if time.time() < self._relogin_block_until:
+            return
+        self._relogin_block_until = time.time() + RELIGIN_FAIL_COOLDOWN
+        self._notify_relogin_needed()
+
+    def _notify_relogin_needed(self) -> None:
+        text = t("toast.relogin_needed")
+        try:
+            self.toast.show_text(text, self.ball.frameGeometry(), 7000)
+        except Exception:                       # 窗口正在销毁时忽略
+            pass
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            try:
+                tray.showMessage(t("tray.relogin"), text,
+                                 QSystemTrayIcon.MessageIcon.Information, 8000)
+            except Exception:
+                pass
 
     def _on_silent_login(self, mode: str, payload: dict) -> None:
         self._on_login_payload(mode, payload)
@@ -767,6 +950,9 @@ class Dock(QWidget):
                 session_store.save_ams_cookies(cookies)
             else:
                 session_store.save_cookies(cookies)
+        # 续上了就把失败冷却清掉，下次再掉线还能立刻重试。
+        self._relogin_block_until = 0.0
+        self._last_relogin = time.time()
         self._set_login_refreshing(False)
         self.worker.kick()
 
@@ -776,13 +962,15 @@ class Dock(QWidget):
             shell.set_login_refreshing(refreshing)
 
     def _end_silent_login(self, window) -> None:
-        try:
-            window.close()
-        except RuntimeError:
-            pass
+        # 先摘掉引用再 close()：close 会触发 finished，避免在收尾里绕回来。
         if self._relogin_window is window:
             self._relogin_window = None
-        self._set_login_refreshing(False)
+            self._silent_timer.stop()
+            self._set_login_refreshing(False)
+        try:
+            window.close()
+        except RuntimeError:                    # 已经被 Qt 回收
+            pass
 
     def _on_busy(self, busy: bool) -> None:
         self._busy = bool(busy)
@@ -944,12 +1132,7 @@ class Dock(QWidget):
         window = self._relogin_window
         if window is None:
             return
-        try:
-            window.close()
-        except RuntimeError:
-            pass
-        self._relogin_window = None
-        self._set_login_refreshing(False)
+        self._end_silent_login(window)
 
     def _on_settings_changed(self) -> None:
         # 落盘和 worker 重载合并到 400ms 后执行；拖动过程中只做便宜的即时预览。
@@ -960,15 +1143,17 @@ class Dock(QWidget):
         self.ball.set_badge(bool(getattr(self.settings, "show_badge", False)))
         self._apply_ball_visibility()
         before = theme.MODE
+        before_scale = theme.FONT_SCALE
         theme.apply_mode(getattr(self.settings, "theme_mode", "system"))
+        theme.set_font_scale(getattr(self.settings, "font_size", "small"))
         theme.apply_palette(QApplication.instance())
         if getattr(self, "_tray_menu", None) is not None:
             # 托盘菜单是常驻对象，换主题后要重新套一遍配色；语言同理。
             self._tray_menu.setStyleSheet(theme.menu_qss())
             localize_widget(self._tray_menu)
         if self.shell is not None:
-            if theme.MODE != before:
-                # 颜色在控件创建时就写进了 QSS，换主题只能整窗重建。
+            if theme.MODE != before or theme.FONT_SCALE != before_scale:
+                # 颜色和字号都在控件创建时写进了 QSS / QFont，只能整窗重建。
                 QTimer.singleShot(0, self._rebuild_shell)
             else:
                 self.shell.update()
@@ -1046,8 +1231,10 @@ class Dock(QWidget):
             except OSError:
                 pass
         self._set_native_level(self.ball, level)
-        if level != "top":
-            self.tip.hide()
+        # 气泡 / 悬停条 / toast 不跟着切层的话，球在「普通窗口层」时它们
+        # 仍然是 HWND_TOPMOST，会压住用户正在用的窗口。
+        for popup in (self.tip, self.toast, self.bubble):
+            popup.set_ball_level(level)
 
     def _on_toggle_ball(self, checked: bool) -> None:
         self.settings.show_ball = bool(checked)
@@ -1059,44 +1246,22 @@ class Dock(QWidget):
 
     def _apply_ball_visibility(self) -> None:
         show = bool(getattr(self.settings, "show_ball", True))
+        level = self.settings.window_level or "top"
         if show:
             self.ball.show()
-            self._set_native_level(self.ball, self.settings.window_level or "top")
+            self._set_native_level(self.ball, level)
+            for popup in (self.tip, self.toast, self.bubble):
+                popup.set_ball_level(level)
         else:
             self.ball.hide()
-            self.tip.hide()
-            self.bubble.hide()
+            for popup in (self.tip, self.toast, self.bubble):
+                popup.hide()
         if hasattr(self, "act_ball"):
             self.act_ball.setChecked(show)
 
     @staticmethod
     def _set_native_level(widget, level: str) -> None:
-        if not sys.platform.startswith("win"):
-            # macOS / Linux 没有 SetWindowPos；用 Qt 的置顶标志，改完要重新 show。
-            try:
-                widget.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, level == "top")
-                if widget.isVisible():
-                    widget.show()
-            except Exception:
-                pass
-            return
-        try:
-            import ctypes
-            u32 = ctypes.windll.user32
-            # 64 位下 HWND 是 8 字节：不声明 argtypes 会被 ctypes 截成 int32，
-            # SetWindowPos 就返回 ERROR_INVALID_WINDOW_HANDLE（置顶静默失效）。
-            u32.SetWindowPos.argtypes = (
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
-                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
-            )
-            u32.SetWindowPos.restype = ctypes.c_bool
-            hwnd = ctypes.c_void_p(int(widget.winId()) & 0xFFFFFFFFFFFFFFFF)
-            target = ctypes.c_void_p(
-                {"top": -1, "normal": -2, "desktop": 1}[level] & 0xFFFFFFFFFFFFFFFF)
-            flags = 0x0001 | 0x0002 | 0x0010          # NOSIZE | NOMOVE | NOACTIVATE
-            u32.SetWindowPos(hwnd, target, 0, 0, 0, 0, flags)
-        except Exception:
-            pass
+        set_native_level(widget, level)
 
     # -------------------------------------------------------------- hover
     def _show_hover(self) -> None:
@@ -1284,24 +1449,58 @@ def main() -> int:
     if vault.migrate_log(paths.log_file()):
         logging.getLogger("wsdock.privacy").info("已把旧明文日志重新封装")
 
+    # 密钥保护强度不能含糊：Linux 没有 Secret Service 时只能退到 0600 明文，
+    # 它挡不住同一用户下的其它程序。明确写进日志，避免用户以为各平台等价。
+    try:
+        protection = vault.key_protection()
+        if protection == "plaintext":
+            logging.getLogger("wsdock.privacy").warning(
+                "主密钥以明文保存在 key.plain（0600）：只能防其他系统用户，"
+                "不能防同一账户下的恶意程序；建议安装并启用系统凭据服务")
+        elif protection == "unreadable":
+            # 「读不出来」既可能是磁盘错误，也可能是钥匙串临时不可用。
+            # 这时**不会**重建密钥（重建等于把已有数据永久锁死），但用户
+            # 需要知道「设置/会话暂时读不到」是这件事造成的，而不是数据丢了。
+            logging.getLogger("wsdock.privacy").error(
+                "主密钥文件存在但读不出来（磁盘错误或系统凭据服务不可用）。"
+                "本次不会重建密钥，已保存的设置与会话暂时无法解密；"
+                "请检查磁盘与凭据服务后重启")
+        elif protection == "none":
+            import shutil as _shutil
+            if not sys.platform.startswith("win") and _shutil.which("secret-tool") is None:
+                logging.getLogger("wsdock.privacy").warning(
+                    "未检测到系统凭据服务（secret-tool）；首次保存数据时将退到"
+                    "0600 明文主密钥")
+    except Exception as exc:                      # noqa: BLE001 - 诊断失败不该拦住启动
+        logging.getLogger("wsdock.privacy").warning(
+            "检查主密钥保护方式失败：%s", exc, exc_info=True)
+
     gone_legacy = paths.purge_legacy_dir()
     if gone_legacy is not None:
         logging.getLogger("wsdock.privacy").info("已清理改名前的数据目录：%s", gone_legacy.name)
     if "--hub-check" in sys.argv:
-        # 命令行自检：列出已加载的插件与视图，并真的读一次内置视图
-        from wsdock.hub import ActionGate, AuthBroker, CookieAuth, HubRegistry
+        # 命令行自检：列出已加载的插件与视图，顺带读一次第一个视图。
+        from wsdock.hub import ActionGate, AuthBroker, CookieAuth, HubRegistry, catalog
 
-        broker = AuthBroker(cookie=CookieAuth(("westlake.edu.cn",)))
+        broker = AuthBroker(cookie=CookieAuth((
+            "canvas.westlake.edu.cn", "ams.westlake.edu.cn", "iam.westlake.edu.cn")))
         registry = HubRegistry(broker, ActionGate())
         for manifest in registry.manifests():
             print("plugin %-18s %s" % (manifest.id, manifest.name))
-        for view in registry.views():
+        views = registry.views()
+        for view in views:
             print("view   %-18s %-10s %s" % (view["plugin"], view["id"], view["title"]))
-        try:
-            payload = registry.read_view("vesper.clock", "today")
-            print("clock  %s" % payload["items"][0]["title"])
-        except Exception as exc:
-            print("read_view failed:", exc)
+        if views:
+            try:
+                payload = registry.read_view(views[0]["plugin"], views[0]["id"])
+                print("read   %-18s %d 项" % (views[0]["id"], len(payload.get("items") or [])))
+            except Exception as exc:
+                print("read_view failed:", exc)
+        else:
+            print("view   （没有已加载的插件；下面的随包插件待在插件中心安装）")
+        installed = {m.id for m in registry.manifests()}
+        for manifest in catalog.available(installed):
+            print("avail  %-18s %s" % (manifest.id, manifest.name))
         return 0
 
     _t0 = time.perf_counter()
@@ -1323,6 +1522,7 @@ def main() -> int:
     settings = Settings.load()
     set_language(getattr(settings, "language", "zh"))
     theme.apply_mode(getattr(settings, "theme_mode", "system"))
+    theme.set_font_scale(getattr(settings, "font_size", "small"))
     theme.apply_palette(app)
 
     if "--login-check" in sys.argv:

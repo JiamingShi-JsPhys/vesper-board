@@ -44,6 +44,7 @@ _KC_MARKER = b"KC\n"
 log = logging.getLogger("wsdock.vault")
 
 _KEY: bytes | None = None
+_KEY_LOCK = threading.Lock()
 
 
 class VaultError(RuntimeError):
@@ -59,76 +60,138 @@ def _plain_key_path() -> Path:
     return paths.data_dir() / KEY_PLAIN
 
 
+def _unlink_quiet(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
 def _store_key(key: bytes) -> None:
+    """把主密钥交给系统凭据服务；**绝不**因为 I/O 失败就降级成明文。
+
+    以前这里把所有 `OSError` 都吞掉再写 `key.plain`：磁盘满、目录只读、
+    甚至「删掉遗留 key.plain 失败」都会让已经用 DPAPI 保护好的密钥被改写成
+    明文，并删掉密文。清理动作和加密动作必须分开。
+    """
     path = _key_path()
     plain = _plain_key_path()
-    try:
-        if sys.platform.startswith("win"):
-            blob = security.protect_bytes(key)
-            _write_bytes_atomic(path, blob)
-            plain.unlink(missing_ok=True)
-            return
-        if security.keychain_available() and security.keychain_put(
-                KEY_NAME, base64.b64encode(key).decode("ascii")):
-            _write_bytes_atomic(path, _KC_MARKER)
-            plain.unlink(missing_ok=True)
-            return
-    except (OSError, VaultError):
-        pass
-    # 最后兜底：0600 的明文密钥。比不加密强，但要在文档里说清楚。
+    _unlink_quiet(plain)          # 清理失败不该影响「用哪种保护」的判断
+
+    if sys.platform.startswith("win"):
+        blob = security.protect_bytes(key)      # 失败 → OSError，直接上抛
+        _write_bytes_atomic(path, blob)         # 磁盘失败 → 直接上抛
+        return
+
+    if security.keychain_available():
+        encoded = base64.b64encode(key).decode("ascii")
+        if not security.keychain_put(KEY_NAME, encoded):
+            raise VaultError("钥匙串写入失败，拒绝把主密钥降级为明文")
+        _write_bytes_atomic(path, _KC_MARKER)
+        return
+
+    # 这台机器确实没有系统凭据服务：0600 的明文密钥。比不加密强，但它挡不住
+    # 同一用户下的恶意程序，必须在日志/发行说明里明确说明。
+    log.warning("本机没有系统凭据服务：主密钥将以明文保存在 %s（权限 0600）",
+                plain.name)
     _write_bytes_atomic(plain, base64.b64encode(key))
-    path.unlink(missing_ok=True)
+
+
+def key_protection() -> str:
+    """当前主密钥的保护方式：dpapi / keychain / plaintext / none / unreadable。"""
+    path = _key_path()
+    if path.exists():
+        try:
+            if path.read_bytes() == _KC_MARKER:
+                return "keychain"
+        except OSError:
+            # 「读不出来」不是「没有保护」，启动告警要能区分这两件事。
+            return "unreadable"
+        if sys.platform.startswith("win"):
+            return "dpapi"
+    if _plain_key_path().exists():
+        return "plaintext"
+    return "none"
 
 
 def _read_key() -> bytes | None:
+    """读主密钥；返回 None 只表示「确实没有密钥」。
+
+    文件存在但读不出来 / 解不开时**抛 VaultError**。以前这两种情况都返回
+    None，`master_key()` 会以为首次运行、生成新密钥并覆盖 key.bin ——
+    一次瞬时的 DPAPI 失败就能让设置、Cookie、审计全部永久解不开。
+    """
     path = _key_path()
     if path.exists():
         try:
             data = path.read_bytes()
-        except OSError:
-            return None
+        except OSError as exc:
+            raise VaultError(
+                "主密钥文件读不出来（%s），本次不重建密钥" % exc) from exc
         if data == _KC_MARKER:
             raw = security.keychain_get(KEY_NAME)
+            if not raw:
+                raise VaultError("钥匙串里没有主密钥，本次不重建密钥")
             try:
                 key = base64.b64decode(raw)
-            except (ValueError, TypeError):
-                return None
-            return key if len(key) == KEY_BYTES else None
+            except (ValueError, TypeError) as exc:
+                raise VaultError("钥匙串里的主密钥格式不对") from exc
+            if len(key) != KEY_BYTES:
+                raise VaultError("钥匙串里的主密钥长度不对")
+            return key
         if sys.platform.startswith("win"):
             try:
                 key = security.unprotect_bytes(data)
-            except Exception:
-                return None
-            return key if len(key) == KEY_BYTES else None
-        return None
+            except Exception as exc:          # noqa: BLE001 - DPAPI 抛什么都有可能
+                raise VaultError(
+                    "主密钥解不开（%s），本次不重建密钥" % exc) from exc
+            if len(key) != KEY_BYTES:
+                raise VaultError("主密钥长度不对")
+            return key
+        raise VaultError("主密钥格式与本平台不符，本次不重建密钥")
+
     plain = _plain_key_path()
     if plain.exists():
         try:
-            key = base64.b64decode(plain.read_bytes())
-        except (OSError, ValueError):
-            return None
-        return key if len(key) == KEY_BYTES else None
+            raw = plain.read_bytes()
+        except OSError as exc:
+            raise VaultError(
+                "明文主密钥读不出来（%s），本次不重建密钥" % exc) from exc
+        try:
+            key = base64.b64decode(raw)
+        except (ValueError, TypeError) as exc:
+            raise VaultError("明文主密钥格式不对") from exc
+        if len(key) != KEY_BYTES:
+            raise VaultError("明文主密钥长度不对")
+        return key
     return None
 
 
 def master_key() -> bytes:
-    """取主密钥；没有就生成一把并存进系统凭据。"""
+    """取主密钥；没有就生成一把并存进系统凭据。
+
+    加锁：日志 handler 在启动阶段就会调这里，与 worker 线程有真实重叠窗口；
+    两个线程同时生成会写出两把密钥，后写的那把覆盖文件，先写的那把留在内存，
+    结果本次运行加密的数据下次启动全部解不开。
+    """
     global _KEY
-    if _KEY is None:
-        key = _read_key()
-        if key is None:
-            key = os.urandom(KEY_BYTES)
-            _store_key(key)
-            log.info("已生成新的数据加密主密钥")
-        _KEY = key
-    return _KEY
+    with _KEY_LOCK:
+        if _KEY is None:
+            key = _read_key()          # 读不出来会抛 VaultError，不会走到生成分支
+            if key is None:
+                key = os.urandom(KEY_BYTES)
+                _store_key(key)        # 先落盘，再把密钥发布到 _KEY
+                log.info("首次运行：已生成新的数据加密主密钥")
+            _KEY = key
+        return _KEY
 
 
 def reset_cache() -> None:
     """测试用：忘掉内存里的密钥，也忘掉写保护。"""
     global _KEY
-    _KEY = None
-    _BLOCKED.clear()
+    with _KEY_LOCK:
+        _KEY = None
+        _BLOCKED.clear()
 
 
 # ------------------------------------------------------------------ 加解密
@@ -164,18 +227,12 @@ def unseal(name: str, blob: bytes) -> bytes:
 
 # ------------------------------------------------------------------ 文件读写
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
-    with open(tmp, "xb") as fh:
-        fh.write(data)
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, path)
+    """落盘一份只有本用户可读的文件；实现见 `security.write_private_file()`。
+
+    以前这里和 `security._write_atomic()` 是两份各写各的实现：一份先建文件
+    再 chmod（有权限窗口），一份连 chmod 都没有。合成一份之后不会再漂。
+    """
+    security.write_private_file(path, data)
 
 
 def _scrub(path: Path) -> None:

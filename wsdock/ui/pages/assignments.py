@@ -69,7 +69,7 @@ class AssignmentsPage(Page):
     restore_requested = Signal(object)             # 从「已归档」里恢复
 
     def __init__(self, parent=None) -> None:
-        super().__init__("作业", "按截止时间排", parent)
+        super().__init__("作业", "", parent)
         # 页面本身不再整体滚动：左右两栏各管各的滚动。
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -131,8 +131,7 @@ class AssignmentsPage(Page):
     def _show_placeholder(self) -> None:
         _drop_layout(self.detail_body)
         self.detail_panel = None
-        self.detail_body.addWidget(EmptyState(
-            "从左边选一条作业", "说明、附件、课程文件和提交都会显示在这里。"))
+        self.detail_body.addWidget(EmptyState("从左边选一条作业", ""))
 
     # ------------------------------------------------------------- 列表
     def set_archived(self, items: list[Assignment]) -> None:
@@ -152,8 +151,7 @@ class AssignmentsPage(Page):
 
         if not self.groups:
             self.subtitle.setText("待交 0 项")
-            self.list_body.addWidget(EmptyState(
-                "没有待交作业", "Canvas 里要求提交的作业会出现在这里。"))
+            self.list_body.addWidget(EmptyState("没有待交作业", ""))
             self._render_archived()
             self.list_body.addStretch(1)
         else:

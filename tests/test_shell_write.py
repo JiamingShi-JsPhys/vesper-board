@@ -112,12 +112,27 @@ def test_archive_hides_and_restore_brings_back(app, tmp_data):
     assert 1 in visible
 
 
-def test_plugin_page_renders_declared_view(app, tmp_data):
+def test_convert_plugin_opens_convert_page(app, tmp_data):
+    from wsdock.hub import catalog
+
     shell = _shell()
-    shell.open_page("plugin:vesper.clock")
-    assert shell.stack.currentWidget() is shell.plugin_page
-    # 内置示例插件声明了两条 items：日期与倒计时
-    assert len(shell.plugin_page.rows) >= 1
-    labels = [w.text() for w in shell.plugin_page.content.findChildren(
-        __import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel)]
-    assert any("今天是" in text for text in labels)
+    # 随包目录里的插件要先装再启用，页面才有东西可渲染
+    manifest = next(m for m in catalog.available() if m.id == "vesper.convert")
+    catalog.install(manifest)
+    shell.registry.set_enabled("vesper.convert", True)
+    shell.registry.refresh()
+
+    shell.open_page("plugin:vesper.convert")
+    assert shell.stack.currentWidget() is shell.convert
+    assert shell.convert._target.count() >= 5
+    assert shell.convert._target.currentData()
+
+
+def test_convert_page_falls_back_when_plugin_is_gone(app, tmp_data):
+    """插件没了/坏了，下拉框要退回内置格式表，而不是空着。"""
+    from wsdock.ui.pages.convert import FALLBACK_TARGETS
+
+    shell = _shell()
+    shell.convert.set_plugin("no.such.plugin")
+    assert shell.convert._target.count() == len(FALLBACK_TARGETS)
+    assert shell.convert._target.currentData() == "pdf"

@@ -1,5 +1,9 @@
 # 固定版本：这是直接处理账号凭据的桌面程序，构建结果需要可复现。
-PySide6==6.12.0
+# 完整传递依赖与哈希见 requirements.lock；CI 用
+#   pip install --require-hashes -r requirements.lock
+# 安装运行时依赖。改了这里要重新生成锁文件：
+#   python -m piptools compile --generate-hashes -o requirements.lock requirements.txt
+PySide6==6.12.1
 requests==2.34.2
 # 数据落盘加密（AES-256-GCM）；密钥由 DPAPI / 钥匙串封装
-cryptography==50.0.1
+cryptography==51.0.0

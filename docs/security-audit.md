@@ -82,9 +82,11 @@ urllib3、shiboken6、PySide6 及其子包），没有多余项。
 > `settings.json` 里 `canvas_url` / `ams_url` 任何同用户进程都能改，
 > 改了之后程序会把带会话 cookie 的请求发到那个地址。
 
-修复：`Settings.load()` 里加 `safe_base_url()` 白名单——只接受 `https` 且主机名等于或
-以 `.westlake.edu.cn` 结尾，否则回落默认。实测拒绝：`http://` 降级、`evil.example.com`、
-`canvas.westlake.edu.cn.evil.com`、`https://user:pw@evil.com`、`file://`。
+修复：`Settings.load()` 里加 `safe_base_url()` 白名单——1.1.0-beta.3 起只接受 `https`、
+**精确等于** `canvas.` / `ams.` / `iam.westlake.edu.cn`、且端口为 443（或省略）的地址，
+否则回落默认。实测拒绝：`http://` 降级、`evil.example.com`、
+`canvas.westlake.edu.cn.evil.com`、`https://user:pw@evil.com`、`file://`、
+`https://canvas.westlake.edu.cn:8443`、其他 `*.westlake.edu.cn` 子域。
 
 ## 六、本轮修掉的三个问题
 
@@ -480,3 +482,129 @@ P2 处理：
 - **杂项**：用户插件 dotted entry 不再 `import` 任意模块；URL 只打开 https 且受插件域名
   白名单约束；`icacls` 用进程 SID 并只在成功时记为已加固；下载默认目录走
   `QStandardPaths`；插件状态扫描加 `_scanned`；Toast 改单例定时器。
+
+### 2026-12-03 外部审计整改（1.1.0-beta.3）
+
+针对独立审计提出的插件权限隔离与网络边界问题，本版做了以下实质修改。
+回归测试见 `tests/test_hub.py`、`tests/test_canvas.py`；**注意**：本节初稿写了
+「每一条都有对应回归测试」，事后用变异测试核对，其中 6 处防护删掉后测试仍然全绿
+（详见下一节），那句话不成立，已随下一节的补测一起修正。
+
+- **删除 `HostAPI.broker` / `HostAPI.gate`**：插件不再能直接拿认证管理器或写操作门；
+  `PluginSession` 的原始会话改放闭包，不再有 `_PluginSession__raw` 属性。
+- **`ActionTicket` 不可变、不含回调**：票面与内部执行单分离，默认 120 秒过期；
+  确认前先写审计，审计不可写则拒绝执行。宿主 UI 增加确认框（`ui/shell.py`）。
+- **公共后缀与 IP 不能作为授权域**：`auth = ["cn"]` 这类清单直接拒绝；新增 `=host`
+  精确匹配；运行期 `host_allowed()` 对公共后缀再兜一层。
+- **旧版 Cookie 按来源绑定**：Canvas / AMS 的旧快照分别绑定各自主机，不再产生
+  无 domain cookie。
+- **OIDC 插件请求只开放 GET**：POST 需宿主逐路径登记（`allowed_posts`），插件侧拒绝。
+- **端口与重定向**：插件网络、基础 URL、认证请求只允许 443；重定向必须同源。
+- **下载 SSRF 与配额**：逐跳校验 https / 443 / 公网 IP，拒绝回环、私网、链路本地、
+  云元数据地址；按元数据或 512 MiB 上限截断，失败删除半截文件；上传地址同样校验。
+- **写请求不自动重试**：仅 GET/HEAD/OPTIONS 重试；作业提交异常时先回查提交状态。
+- **字节码缓存**：加载前清理 `.pyc`，加载期间禁止写入；残留 `.pyc` 时完整性校验失败。
+- **响应体流式上限**：插件 HTTP 响应最多读 2 MB。
+- **登录窗**：子框架同样限制在校内域，拒绝 `data:` / `blob:` 导航。
+- **明文密钥告警**：Linux 无 Secret Service 时启动日志明确提示降级强度。
+
+仍未完成、需要发行工程配合的项：独立进程插件宿主、完整传递依赖哈希锁定、
+SBOM、Windows Authenticode 签名。这些不是代码层能单独解决的，已在
+`CHANGELOG.md` 的 1.1.0-beta.3 说明中标注为后续版本工作。
+
+### 2026-12-03 第二轮审查整改（ecc 五角色 + 变异测试）
+
+用 ecc 套件的五个角色（security-reviewer / python-reviewer / silent-failure-hunter /
+code-reviewer / pr-test-analyzer）对上一版修复重做一遍审查。结论按「审计方自己
+能不能绕过」组织，不按代码行数组织。
+
+**权限边界还能绕的三条（都已修）**
+
+- `_HostAPI__broker` / `_HostAPI__gate` 出现在 `dir()` 里，`api._HostAPI__gate.confirm(t)`
+  可以跳过用户确认。改为注入三个窄能力闭包，`dir()` 里不再有任何宿主对象。
+- `api.manifest` 是普通槽 → 一行 `api.manifest = parse({...})` 就能给自己扩权。
+  改为只读 property，权限在 `__init__` 快照成不可变元组，构造后 `__setattr__`
+  直接拒绝。
+- `PluginSession._allowed` 可写 → 拿 canvas 的客户端去读 ams。授权范围移进闭包，
+  且 `session_for()` 把会话钉死在请求时那个主机（`"=" + host`）。
+
+**静默失败里最要命的四条（都已修）**
+
+- 主密钥读失败 → 生成新密钥并覆盖 → 已加密的设置/Cookie/审计**永久**解不开。
+  现在只有 `FileNotFoundError` 才算「没有密钥」，读不出/解不开一律抛 `VaultError`
+  并且不重建。
+- 钥匙串写失败被当成「不可用」→ 会话 cookie 静默降级明文，还顺手删掉原密文。
+  现在写入失败直接上抛，不写明文、不删旧密文；只有「本机确实没有凭据服务」
+  才允许 0600 明文。
+- 单门课拉取失败 `return []` 且无日志 → 首页少报作业，最可能害人错过 ddl。
+  现在收集到 `last_errors` 并记 warning，全部失败才抛错。
+- 提交失败后的回查把**上一次**的提交当成本次成功。现在只认 `started - 5` 秒之后、
+  且 attachments 覆盖本次上传 file_id 的提交。
+
+**测试有效性（这是最重要的一条）**
+
+`pr-test-analyzer` 做了约 28 个变异实验，结论：18 条安全用例里真正在验证防护的
+约 8 条。**6 处安全闸门在删掉后测试仍然全绿**：`_require_public_https` 里的
+`_resolve_public` 调用、hub `_parse_https` 的 userinfo、`OidcAuth._endpoint` 同源、
+`OidcAuth.allowed_posts`、PKCE 的数学关系、`CookieAuth.cookie_map` 的域绑定。
+另有若干恒真断言（半截文件叫 `.part`，却断言 `big.bin` 不存在）。
+
+本轮补的用例都做过变异验证（删掉被测防护 → 用例必须变红），包括：
+
+- `HostAPI.get()` / `PluginSession.get()` 的目标地址校验（域名指到内网也拒绝）；
+- OIDC 的 POST 白名单、issuer 端口与 userinfo、endpoint 同源、PKCE 三元组关系；
+- 两个 provider 共用一份 store 时令牌互不覆盖；两条 401 路径都清盘上令牌；
+- 文件落盘 0600 是「创建即生效」而非「写完再 chmod」，失败不留 `.tmp`；
+- `CookieAuth.session()` 只分发已登记域的 cookie，且旧版 jar 在未登记域上连读都不读；
+- 「带端口就拒」与「只拒非标准端口」能区分开（补了 `https://host:443/` 的正向对照）；
+- `Settings.load()` 对磁盘上的怪类型逐字段回退默认值，合法值不被连带打回。
+
+**新增的边界**
+
+- `HostAPI.get()` / `PluginSession.get()` 每一跳都做地址校验（`net.require_public_host`）：
+  白名单只约束域名，不约束它解析到哪儿，否则插件把域名指到 `192.168.1.1` 就成了
+  内网探测器。Canvas 与插件 API 现在共用同一份实现（`wsdock/net.py`），不再各写一遍。
+- 公共后缀判定从「黑名单」补成「黑名单 + 形状规则」：两段式、首段是共享前缀
+  （`com`/`ac`/`co`…）、次段是两字母国别码，即判为注册局。`com.pl` / `ac.jp` /
+  `co.il` 这些此前全部漏过，`firma.pl` 这类真实机构域名不受影响。
+- 认证通道改用 `trust_env=False` 的独立会话：企业代理与 `~/.netrc` 都拿不到
+  `client_secret` 与 refresh token。
+- OIDC 令牌与 discovery 缓存按 provider 名分开存：多个后端共用一个 store 时，
+  后登录的不会覆盖前一个的 refresh token。
+
+**仍然是边界、不是沙箱**
+
+inproc 插件与宿主同进程，`gc` / `__closure__` / `inspect` 都能挖到上面的封装。
+这一版做的是**接口边界**（挡住照文档调用的越界、挡住顺手改字段的扩权）。
+真正的隔离需要设计文档 §12 的独立进程宿主 + 受限 IPC；在那之前，
+「只装可信插件」是唯一成立的策略。
+
+### 2026-12-04 数据安全复核（wrasse，1.1.0-beta.6）
+
+新增 AMS 静默续期（`wsdock/sso.py`）之后，对整份源码与本机落盘数据做了一轮复核。
+
+**静态扫描**
+
+- `wrasse audit . --mode standard --focus all --include-tests`：140 个文件，0 findings，
+  `skipped: []`；`--focus privacy` 单独再跑一遍，105 个文件，critical / high / medium / low 全 0
+- 扫描器有效性反测：用一份语法合法、含伪造 `AKIA…` 与 `log.info(... password=%s)` 的样本，
+  正确命中 `secret/provider-key`（critical）与 `log/sensitive-field`（medium），
+  确认 0 findings 不是规则引擎静默失效
+
+**运行时取证**（扫描器声明不覆盖的部分）
+
+- 数据目录根下所有文件都是 DPAPI 块头或 `VBX1` 密文帧，没有明文文件
+- 解密日志 521 行：JWT、`Authorization`、`Cookie`、`token=`/`ticket=`/`session=`/`usk=`、
+  `Bearer`、32+ 位十六进制、姓名、学号、邮箱、`ST-` 票根，十类特征全 0
+- 登录窗 `History` 0 条、无 `Cookies` 与 `Login Data`，profile 使用 `NoPersistentCookies`
+- 发行包不含 `.bin` / `.log` / `.key` / `.env`；唯一的 `.pem` 是 certifi 的公共 CA
+
+**本轮修掉的两处（都由续期链引入）**
+
+- `sso._follow()` 拒绝跨域跳转时把 `Location` 前 100 个字符写进日志，而 CAS 的
+  `Location` 可能带 `?ticket=ST-…`。日志本身加密，但「导出诊断日志」会落成明文；
+  改为只记 `scheme://host/path`
+- `redact.py` 覆盖了 `token=` / `signature=`，但漏了 `ticket=`，也没有裸票根规则。
+  补 `ticket` 参数名与 `\bST-[A-Za-z0-9-]{10,}\b`
+
+两处各补一条回归测试（`tests/test_sso.py`、`tests/test_redact.py`），全量 406 passed / 1 skipped。

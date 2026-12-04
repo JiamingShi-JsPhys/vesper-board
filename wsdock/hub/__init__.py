@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from . import catalog
 from .actions import ActionGate, ActionRequest, ActionTicket, audit_log
 from .api import HostAPI, PermissionDenied
 from .auth import AuthBroker, AuthError, CookieAuth, OidcAuth, OidcConfig
@@ -18,5 +19,5 @@ __all__ = [
     "API_VERSION", "ActionGate", "ActionRequest", "ActionTicket", "AuthBroker",
     "AuthError", "CookieAuth", "HostAPI", "HubRegistry", "ManifestError",
     "OidcAuth", "OidcConfig", "PermissionDenied", "PluginManifest",
-    "PluginStore", "audit_log", "load_file", "parse",
+    "PluginStore", "audit_log", "catalog", "load_file", "parse",
 ]

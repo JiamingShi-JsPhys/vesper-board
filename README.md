@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.1.0 beta" src="https://img.shields.io/badge/version-1.1.0%20beta-1f6feb">
+  <img alt="Version 1.1.0-beta.6" src="https://img.shields.io/badge/version-1.1.0--beta.6-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
-  <img alt="Linux x64 (planned)" src="https://img.shields.io/badge/Linux-x64%20(planned)-8b8b8f">
-  <img alt="macOS (planned)" src="https://img.shields.io/badge/macOS%20(planned)-8b8b8f">
+  <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
+  <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-8b8b8f"></a>
 </p>
@@ -26,6 +26,7 @@
   <a href="#隐私与安全">隐私与安全</a> ｜
   <a href="#常见问题">常见问题</a> ｜
   <a href="#参与开发">参与开发</a> ｜
+  <a href="#贡献者">贡献者</a> ｜
   <a href="#许可证与声明">许可证</a> ｜
   <a href="SECURITY.md">安全策略</a>
 </p>
@@ -63,20 +64,21 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 托盘菜单 → **打开看板窗口**（开发时也可以 `python main.py --window` 直接开）。悬浮球还是原来的样子，
 主窗口是另一个普通窗口，不跟随球移动。
 
-- **左栏**：今天 / 课程 / 作业 / 消息，下面是「插件」段——只列已经装上的插件，没装就不出现，
+- **左栏**：今天 / 日程 / 作业 / 消息，下面是「插件」段——只列已经装上的插件，没装就不出现，
   底部是插件中心、设置和账号。
 - **今天**：顶部搜索（`Ctrl+K`），下面依次是下一节课、今天的课、要交的。搜索只查内存里的快照，
   不写盘、不发网络请求；没登录时右上角出现「登录 Canvas / 登录 AMS」。
-- **课程**：周一到周日七列，今天的列高亮；每节课一张小卡，按时间排。
+- **日程**：周一到周日七列，今天的列高亮；AMS 课表和自建日程画在同一条时间轴上，
+  自建日程是虚线框、右键可以删，右上角「＋ 新建日程」直接加，不联网。
 - **作业**：按「今天 / 明天 / 7 天内 / 更晚 / 已交」分组；点开是详情对话框——说明、附件下载、
   在窗口里选文件提交（提交前一定弹一次确认，提交后旧提交会被覆盖）、归档；
   已归档的在列表底部单独一段，点一下恢复。
 - **消息**：通知 / 公告 / 成绩 / 邮件四个渠道，带未读点与计数，点一条就标已读（只存 uid，
   加密落盘），可以一键全部已读；邮件只读，回复跳网页版。
 - **设置**：把原来的设置页整页搬进来（账号、外观、提醒、关于、检查更新）。
-- **插件中心**：随包页面、已安装插件（用户插件可卸载，连同加密缓存一起删；随包插件标「随包」）、
-  从本地目录安装（先读清单 → 列权限 → 确认 → 复制）。随包带一个示例插件「时钟」，
-  点开就是插件视图真正渲染出来的样子。
+- **插件中心**：分「已安装插件」和「未安装插件」两段。已安装的可以停用/卸载（用户插件连同
+  加密缓存一起删）；未安装的来自随包目录，点卡片右边的「＋」直接装，装完就能用，不必联网。
+  怎么写插件见 [docs/hub-plugins.md](docs/hub-plugins.md)，后续还能加哪些插件见 [docs/plugin-roadmap.md](docs/plugin-roadmap.md)。
 
 窗口只读快照：数据走同一套 Canvas / AMS 客户端和同一份加密会话，令牌从不经过窗口。从托盘打开时与悬浮球共用一个轮询线程；`--window` 单独启动时自己起一个。
 
@@ -92,24 +94,30 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ## 安装
 
-目前提供 **Windows 10 / 11** 的安装包与免安装包。**Linux / macOS 版本计划中（planned）**，暂不提供预编译包；可自行从源码运行或构建。
+需要 **Windows 10 / 11**，或者 64 位 Linux 桌面；macOS 提供 Apple 芯片的未签名包（CI 构建），Intel Mac 可从源码运行。
 
 ### Windows
 
-- **安装包**：运行 `VesperBoard-1.1.0-beta.2-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 `VesperBoard-1.1.0-beta.6-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 `VesperBoard-1.1.0-beta.2-win64.zip`，运行里面的 `VesperBoard.exe`。
-- **静默安装**：`VesperBoard-1.1.0-beta.2-setup.exe /S`，默认保留已有数据。
+- **免安装**：解压 `VesperBoard-1.1.0-beta.6-win-x64.zip`，运行里面的 `VesperBoard.exe`。
+- **静默安装**：`VesperBoard-1.1.0-beta.6-setup.exe /S`，默认保留已有数据。
 
-### Linux（planned）
+### Linux
 
-状态：计划中，暂不提供预编译包。可从源码运行（`python main.py`），
-或用 `packaging/build_linux.sh` / `scripts/wsl_build_linux.sh` 自行构建。
+- 解压 `VesperBoard-1.1.0-beta.6-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
+  zip 里保留了符号链接，请用会保留链接的 `unzip`、`bsdtar` 或文件管理器解压；
+  用 Python 的 `zipfile` 解压会把链接写成文本文件，程序起不来。
+- 或者安装 `.deb`（由 `packaging/build_deb.sh` 生成）。
 
-### macOS（planned）
+### macOS
 
-状态：计划中，暂不提供预编译包。可从源码运行（`python main.py`），
-或按 `packaging/README.md` 自行构建 `.app`。
+从 Release 下载 `VesperBoard-v1.1.0-beta.6-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
+
+- 这是**未签名、未公证**的 `.app`：解压后首次打开会被 Gatekeeper 拦下，
+  右键 →「打开」→「打开」，或执行 `xattr -dr com.apple.quarantine "Vesper Board.app"`。
+- Intel Mac 目前没有预编译包，可从源码运行（`python main.py`），或自己用仓库的
+  `.github/workflows/build-desktop.yml` 在 Intel runner 上构建。
 
 ### 从源码运行
 
@@ -167,7 +175,7 @@ python main.py
 
 **AMS 一直失败** —— 先确认浏览器里能打开课表页，再在设置里点「登录」重新走一遍统一身份认证。
 
-**登录页白屏** —— 旧版本残留的会话 cookie 会造成 `canvas ↔ iam` 循环重定向；1.1.0 起主动登录会使用干净的内存会话，仍有问题请提 issue 并附上 `dock.log`。
+**登录页白屏** —— 旧版本残留的会话 cookie 会造成 `canvas ↔ iam` 循环重定向；1.1.0-beta.4 起主动登录会使用干净的内存会话，仍有问题请提 issue 并附上 `dock.log`。
 
 **卸载删不掉数据** —— 卸载器会先结束正在运行的实例；选择「删除数据」时会同时清理新旧两个数据目录。
 
@@ -217,6 +225,11 @@ Vesper_Board/
 ## 作者与维护者
 
 Jiaming Shi · [@JiamingShi-JsPhys](https://github.com/JiamingShi-JsPhys)
+
+## 贡献者
+
+- [@Octangulus-1130](https://github.com/Octangulus-1130) —— AMS 会话静默续期（`wsdock/sso.py`）、
+  悬浮球气泡与提示的窗口层级修正、发布前的数据安全复核（1.1.0-beta.6）
 
 ## 致谢
 

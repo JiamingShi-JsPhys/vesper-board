@@ -21,9 +21,7 @@ log = logging.getLogger("wsdock.hub.registry")
 
 
 def _state_path():
-    d = paths.data_dir() / "hub"
-    d.mkdir(parents=True, exist_ok=True)
-    return d / "state.json"
+    return paths.hub_dir() / "state.json"
 
 
 class HubRegistry:
@@ -41,12 +39,15 @@ class HubRegistry:
         data = vault.read_json("hub:state", _state_path(), {})
         return data if isinstance(data, dict) else {}
 
-    def _save_state(self) -> None:
+    def _save_state(self) -> bool:
         try:
             vault.write_json("hub:state", _state_path(), self._state)
+            return True
         except (OSError, vault.VaultError) as exc:
-            # 主密钥坏了时插件状态只读，不能因此让插件中心整页崩掉。
-            log.warning("插件状态保存失败（本次只读）：%s", type(exc).__name__)
+            # 主密钥坏了时插件状态只读，不能因此让插件中心整页崩掉；
+            # 但调用方必须知道没落盘，否则「停用」会在重启后失效。
+            log.warning("插件状态保存失败：%s: %s", type(exc).__name__, exc)
+            return False
 
     def is_enabled(self, plugin_id: str, default: bool = False) -> bool:
         """默认关闭：只有用户明确开启过的插件才加载。
@@ -60,14 +61,21 @@ class HubRegistry:
             return bool(entry["enabled"])
         return bool(default)
 
-    def set_enabled(self, plugin_id: str, enabled: bool) -> None:
+    def set_enabled(self, plugin_id: str, enabled: bool) -> bool:
+        """改启用状态；写不进磁盘就回滚内存并返回 False。"""
+        previous = self._state.get(plugin_id)
         self._state[plugin_id] = {"enabled": bool(enabled)}
-        self._save_state()
+        if self._save_state():
+            return True
+        if previous is None:
+            self._state.pop(plugin_id, None)
+        else:
+            self._state[plugin_id] = previous
+        return False
 
     def forget(self, plugin_id: str) -> None:
         """卸载之后忘掉这个插件的启用状态；重装时按默认（关闭）来处理。"""
-        if plugin_id in self._state:
-            self._state.pop(plugin_id, None)
+        if self._state.pop(plugin_id, None) is not None:
             self._save_state()
 
     # ------------------------------------------------------------ 加载
@@ -86,14 +94,25 @@ class HubRegistry:
                 log.warning("插件 %s：%s", manifest.id, entry.error)
                 continue
             try:
-                if not is_builtin(manifest) and not integrity.verify(manifest):
-                    # 装好后被别的程序改过（或不是通过安装界面装进来的）：
-                    # 拒绝执行，等用户重新安装。
-                    entry.error = "插件文件与安装记录不一致，已拒绝加载"
-                    log.warning("插件 %s：%s", manifest.id, entry.error)
-                    continue
+                if not is_builtin(manifest):
+                    # 先清掉字节码缓存：.pyc 不在哈希记录里，旧的 UNCHECKED_HASH
+                    # 字节码可以让「源码一字未改」的插件执行任意代码。
+                    integrity.purge_bytecode(manifest)
+                    # 三种失败原因分开报：都写成「疑似被篡改」会让用户去查杀毒
+                    # 软件，而真正的原因可能是磁盘满或记录丢失。
+                    if integrity.has_bytecode(manifest):
+                        entry.error = ("插件目录里有清不掉的字节码缓存"
+                                       "（可能指向目录之外），已拒绝加载")
+                    elif not integrity.known(manifest.id):
+                        entry.error = ("没有这个插件的完整性记录"
+                                       "（不是从安装界面装的，或记录已丢失）")
+                    elif not integrity.verify(manifest):
+                        entry.error = "插件文件与安装记录不一致，已拒绝加载"
+                    if entry.error:
+                        log.warning("插件 %s：%s", manifest.id, entry.error)
+                        continue
                 module = load_module(manifest)
-                api = HostAPI(manifest, self.broker, self.gate, toast=self.toast)
+                api = HostAPI(manifest, self.broker, self.gate)
                 activate = getattr(module, "activate", None)
                 if callable(activate):
                     activate(api)

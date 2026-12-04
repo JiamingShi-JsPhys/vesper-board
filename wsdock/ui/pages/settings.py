@@ -20,11 +20,11 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QComboBox, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider,
+    QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from ... import paths, security, session as session_store, vault
+from ... import campus, paths, security, session as session_store, vault
 from ...autostart import is_enabled as autostart_enabled, set_enabled as set_autostart
 from ...i18n import set_language, t
 from ...redact import redact_sensitive_data
@@ -54,8 +54,20 @@ _RUNNING_CHECKS: set = set()
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
-    nums = re.findall(r"\d+", str(text))[:3]
-    return tuple(int(x) for x in nums) or (0,)
+    """把 `v1.1.0-beta.3` 解析成可比较的元组，按 SemVer 的先后关系。
+
+    只抽数字是不够的：`1.1.0-beta.3` 和 `1.1.0` 都会变成 `(1, 1, 0)`，
+    结果 beta 用户既看不到 `beta.4`，也看不到正式版发布。这里第 4 位标记
+    「是否正式版」（正式版更大），第 5 位是预发布序号。
+    """
+    raw = str(text or "").strip().lstrip("vV")
+    core, _, rest = raw.partition("-")
+    numbers = [int(x) for x in re.findall(r"\d+", core.split("+", 1)[0])][:3]
+    numbers += [0] * (3 - len(numbers))
+    if not rest:                       # 正式版：同一个号的预发布都排在它前面
+        return (numbers[0], numbers[1], numbers[2], 1, 0)
+    tail = re.findall(r"\d+", rest.split("+", 1)[0])
+    return (numbers[0], numbers[1], numbers[2], 0, int(tail[-1]) if tail else 0)
 
 
 # ---------------------------------------------------------------- 基础控件
@@ -149,11 +161,59 @@ def _spin(maximum: int, suffix: str = "", minimum: int = 0) -> QSpinBox:
     return box
 
 
-class SettingsRow(QWidget):
-    """一行设置：左侧标题/说明，右侧控件。"""
+class _Segmented(QWidget):
+    """三挡选择器（字号小/中/大）。"""
 
-    def __init__(self, title: str, control: QWidget | None,
-                 hint: str = "", parent=None) -> None:
+    changed = Signal(str)
+
+    def __init__(self, items: list[tuple[str, str]], parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("segmented")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(
+            "QWidget#segmented { background: __INK6__; border: 1px solid __INK12__;"
+            " border-radius: 10px; }")
+        box = QHBoxLayout(self)
+        box.setContentsMargins(3, 3, 3, 3)
+        box.setSpacing(2)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._values: dict[int, str] = {}
+        for index, (label, value) in enumerate(items):
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setFont(theme.font(8.5))
+            btn.setFixedHeight(26)
+            btn.setMinimumWidth(52)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton { color: __MUTED__; background: transparent;"
+                " border: none; border-radius: 7px; padding: 0 10px; }"
+                "QPushButton:hover { color: __TEXT__; }"
+                "QPushButton:checked { color: __TEXT__; background: __INK14__; }")
+            self._group.addButton(btn, index)
+            self._values[index] = value
+            box.addWidget(btn)
+        self._group.idClicked.connect(
+            lambda index: self.changed.emit(self._values[index]))
+
+    def value(self) -> str:
+        index = self._group.checkedId()
+        return self._values.get(index, "small")
+
+    def set_value(self, value: str) -> None:
+        for index, item in self._values.items():
+            if item == str(value):
+                button = self._group.button(index)
+                if button is not None:
+                    button.setChecked(True)
+                return
+
+
+class SettingsRow(QWidget):
+    """一行设置：左侧标题，右侧控件。"""
+
+    def __init__(self, title: str, control: QWidget | None, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumHeight(48)
         row = QHBoxLayout(self)
@@ -162,10 +222,6 @@ class SettingsRow(QWidget):
         col = QVBoxLayout()
         col.setSpacing(2)
         col.addWidget(_label(title, 9))
-        if hint:
-            note = _muted(hint, 8)
-            note.setWordWrap(True)
-            col.addWidget(note)
         row.addLayout(col, 1)
         if control is not None:
             row.addWidget(control, 0, Qt.AlignmentFlag.AlignRight
@@ -173,9 +229,9 @@ class SettingsRow(QWidget):
 
 
 class SettingsGroup(QWidget):
-    """一个分组：小标题 + 玻璃卡片 + 可选说明。"""
+    """一个分组：小标题 + 玻璃卡片。"""
 
-    def __init__(self, title: str = "", hint: str = "", parent=None) -> None:
+    def __init__(self, title: str = "", parent=None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -192,10 +248,6 @@ class SettingsGroup(QWidget):
         self.rows.setContentsMargins(0, 0, 0, 0)
         self.rows.setSpacing(0)
         layout.addWidget(self.card)
-        if hint:
-            note = _muted(hint, 7.5)
-            note.setWordWrap(True)
-            layout.addWidget(note)
 
     def add(self, row: QWidget) -> None:
         if self.rows.count():
@@ -316,6 +368,13 @@ class SettingsPage(Page):
         page, box = self._make_page()
 
         look = SettingsGroup("外观")
+        self.font_size = _Segmented([
+            ("小", "small"), ("中", "medium"), ("大", "large"),
+        ])
+        self.font_size.set_value(getattr(self.settings, "font_size", "small"))
+        self.font_size.changed.connect(self._on_font_size)
+        look.add(SettingsRow("字号", self.font_size))
+
         size_box = QWidget()
         size_row = QHBoxLayout(size_box)
         size_row.setContentsMargins(0, 0, 0, 0)
@@ -334,16 +393,14 @@ class SettingsPage(Page):
         self.size_value = _muted("92 px", 8.5)
         self.size_value.setFixedWidth(48)
         size_row.addWidget(self.size_value)
-        look.add(SettingsRow("大小", size_box, "拖动后立即应用到悬浮球。"))
+        look.add(SettingsRow("大小", size_box))
 
         self.glow_switch = Switch()
         self.glow_switch.toggled.connect(self._on_glow)
-        look.add(SettingsRow("人物背后的柔光", self.glow_switch,
-                             "默认关闭；打开后球后面会有一圈柔光。"))
+        look.add(SettingsRow("人物背后的柔光", self.glow_switch))
         self.badge_switch = Switch()
         self.badge_switch.toggled.connect(self._on_badge_dots)
-        look.add(SettingsRow("右上角状态点", self.badge_switch,
-                             "有临期作业时显示红/橙点。"))
+        look.add(SettingsRow("右上角状态点", self.badge_switch))
 
         self.badge_mode = _combo([
             (t("set.badge_count"), "count"),
@@ -360,20 +417,17 @@ class SettingsPage(Page):
             (t("level.desktop"), "desktop"),
         ])
         self.level.currentIndexChanged.connect(self._on_level)
-        window.add(SettingsRow("悬浮球层级", self.level,
-                               "只控制悬浮球；主窗口始终是普通应用窗口。"))
+        window.add(SettingsRow("悬浮球层级", self.level))
         self.ball_switch = Switch()
         self.ball_switch.toggled.connect(self._on_show_ball)
-        window.add(SettingsRow("显示悬浮球", self.ball_switch,
-                               "关掉后主窗口和托盘继续工作，球不再出现。"))
+        window.add(SettingsRow("显示悬浮球", self.ball_switch))
         self.language = _combo([
             (t("set.lang_system"), "system"),
             ("中文", "zh"),
             ("English", "en"),
         ])
         self.language.currentIndexChanged.connect(self._on_language)
-        window.add(SettingsRow("语言", self.language,
-                               "部分页面文案需要重启后完全生效。"))
+        window.add(SettingsRow("语言", self.language))
         self.theme_box = _combo([
             (t("theme.system"), "system"),
             (t("theme.light"), "light"),
@@ -393,8 +447,7 @@ class SettingsPage(Page):
         self.skin.changed.connect(self._on_skin)
         group.add_block(self.skin)
         self.import_btn = _pill("导入形象…", self._import_skin)
-        group.add(SettingsRow("自定义形象", self.import_btn,
-                              "把 7 个状态的 PNG 放进一个文件夹后导入。"))
+        group.add(SettingsRow("自定义形象", self.import_btn))
         box.addWidget(group)
         box.addStretch(1)
         return page
@@ -445,20 +498,42 @@ class SettingsPage(Page):
         login_group = SettingsGroup("登录方式")
         self.embedded_switch = Switch()
         self.embedded_switch.toggled.connect(self._on_embedded)
-        login_group.add(SettingsRow(
-            "用内置窗口登录", self.embedded_switch,
-            "推荐。密码只输在学校页面上，程序只保存会话 cookie。"))
-        self.token_row = SettingsRow(
-            "Canvas 访问令牌", self._token_edit(),
-            "只有关闭内置登录时才需要手工粘贴。")
+        login_group.add(SettingsRow("用内置窗口登录", self.embedded_switch))
+        self.token_row = SettingsRow("Canvas 访问令牌", self._token_edit())
         login_group.add(self.token_row)
-        self.session_row = SettingsRow(
-            "AMS SESSION", self._session_edit(),
-            "从浏览器开发者工具复制；同样只在关闭内置登录时使用。")
+        self.session_row = SettingsRow("AMS SESSION", self._session_edit())
         login_group.add(self.session_row)
         box.addWidget(login_group)
+
+        # 三个校内站点：只给标题和「打开」，不加分组标题也不写用途。
+        # 域名统一取自 campus，避免哪天换域名时这里还留着旧地址。
+        sites = SettingsGroup()
+        for title, host, tail in (
+                ("Canvas", campus.CANVAS_HOST, "/"),
+                ("AMS", campus.AMS_HOST, "/home/"),
+                ("统一身份认证", campus.IAM_HOST, "/")):
+            url = "https://" + host + tail
+            sites.add(SettingsRow(
+                title,
+                _pill("打开", lambda _checked=False, u=url: self._open_site(u))))
+        box.addWidget(sites)
         box.addStretch(1)
         return page
+
+    def _open_site(self, url: str) -> None:
+        """只把 https 交给系统浏览器；http 可能是明文或被劫持的页面。"""
+        parsed = QUrl(url)
+        if parsed.scheme() != "https" or not parsed.host():
+            return
+        if QDesktopServices.openUrl(parsed):
+            return
+        # 系统没有默认浏览器（或注册表坏了）时 openUrl 返回 False，点了没反应
+        # 是最难排查的失败方式——把地址直接给用户。
+        box = QMessageBox(QMessageBox.Icon.Warning, "打不开浏览器",
+                          "系统没能打开这个地址，可以手动复制：\n%s" % url,
+                          parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.exec()
 
     def _token_edit(self) -> QLineEdit:
         self.token_edit = QLineEdit(security.load_secret(paths.canvas_token_file()))
@@ -490,7 +565,7 @@ class SettingsPage(Page):
     def _build_assignments(self) -> QWidget:
         page, box = self._make_page()
 
-        display = SettingsGroup("显示范围", "只影响作业列表，不改 Canvas 数据。")
+        display = SettingsGroup("显示范围")
         self.show_older = Switch()
         self.show_older.toggled.connect(self._on_display)
         display.add(SettingsRow("逾期超过一周的作业", self.show_older))
@@ -522,8 +597,7 @@ class SettingsPage(Page):
         remind.add(SettingsRow("上课提醒", care))
         self.daily_brief = Switch()
         self.daily_brief.toggled.connect(self._on_reminders)
-        remind.add(SettingsRow("每日早报", self.daily_brief,
-                               "每天第一条刷新报今天几节课、几个截止。"))
+        remind.add(SettingsRow("每日早报", self.daily_brief))
         quiet = QWidget()
         quiet_row = QHBoxLayout(quiet)
         quiet_row.setContentsMargins(0, 0, 0, 0)
@@ -535,7 +609,7 @@ class SettingsPage(Page):
         quiet_row.addWidget(self.quiet_end)
         self.quiet_start.valueChanged.connect(self._on_reminders)
         self.quiet_end.valueChanged.connect(self._on_reminders)
-        remind.add(SettingsRow("勿扰时段", quiet, "这段时间内不弹提醒。"))
+        remind.add(SettingsRow("勿扰时段", quiet))
         box.addWidget(remind)
         box.addStretch(1)
         return page
@@ -547,21 +621,17 @@ class SettingsPage(Page):
         sync = SettingsGroup("同步")
         self.interval = _spin(60, t("set.minutes"), 1)
         self.interval.valueChanged.connect(self._on_interval)
-        sync.add(SettingsRow("刷新间隔", self.interval,
-                             "后台拉取 Canvas / AMS 的频率。"))
+        sync.add(SettingsRow("刷新间隔", self.interval))
         self.autostart_switch = Switch()
         self.autostart_switch.toggled.connect(self._on_autostart)
-        sync.add(SettingsRow("开机自动启动", self.autostart_switch,
-                             "登录 Windows 后在托盘里运行。"))
+        sync.add(SettingsRow("开机自动启动", self.autostart_switch))
         box.addWidget(sync)
 
-        data = SettingsGroup("数据", "本机设置、归档、提醒和日志都加密保存。")
+        data = SettingsGroup("数据")
         export_btn = _pill("导出 .ics", lambda _checked=False: self.export_requested.emit())
-        data.add(SettingsRow("导出课表", export_btn,
-                             "把本周课表和作业导出到下载目录。"))
+        data.add(SettingsRow("导出课表", export_btn))
         log_btn = _pill("导出诊断日志", self._export_log)
-        data.add(SettingsRow("诊断日志", log_btn,
-                             "日志默认是密文；只有导出时才解密。"))
+        data.add(SettingsRow("诊断日志", log_btn))
         box.addWidget(data)
 
         about = SettingsGroup("关于")
@@ -600,6 +670,7 @@ class SettingsPage(Page):
         self._set_switch(self.ball_switch, bool(getattr(s, "show_ball", True)))
         self._set_combo(self.language, getattr(s, "language", "system"))
         self._set_combo(self.theme_box, getattr(s, "theme_mode", "system"))
+        self.font_size.set_value(getattr(s, "font_size", "small"))
         self._set_switch(self.autostart_switch, autostart_enabled())
 
         has_canvas = session_store.has_any_canvas_auth()
@@ -672,6 +743,11 @@ class SettingsPage(Page):
             self.settings.save()
         except OSError:
             pass
+
+    def _on_font_size(self, value: str) -> None:
+        # 真正的缩放由 Dock 统一改（改完要整窗重建），这里只落设置。
+        self.settings.font_size = str(value or "small")
+        self._persist()
 
     def _on_skin(self, key: str) -> None:
         self.settings.pet_skin = str(key or "")

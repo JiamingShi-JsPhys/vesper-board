@@ -163,25 +163,3 @@ def test_collapse_button_emits_collapse(app):
     panel.collapse_btn.click()
     assert seen == [True]
     panel.deleteLater()
-
-
-def test_plugin_folder_validation(tmp_path):
-    from wsdock.ui.shell import read_plugin_folder
-
-    assert read_plugin_folder(tmp_path)[0] is None  # 没有 manifest
-
-    bad = tmp_path / "bad"
-    bad.mkdir()
-    (bad / "manifest.toml").write_text('id = "../escape"\nname = "x"\nversion = "1"\n',
-                                       encoding="utf-8")
-    manifest, problem = read_plugin_folder(bad)
-    assert manifest is None and "id" in problem
-
-    good = tmp_path / "good"
-    good.mkdir()
-    (good / "manifest.toml").write_text(
-        'id = "demo.lib"\nname = "图书馆"\nversion = "0.1"\n'
-        'description = "在借与续借"\n', encoding="utf-8")
-    manifest, problem = read_plugin_folder(good)
-    assert manifest is not None and not problem
-    assert getattr(manifest, "id", "") == "demo.lib"

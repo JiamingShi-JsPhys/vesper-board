@@ -64,3 +64,108 @@ def test_collect_merges_canvas_and_ams_in_parallel(monkeypatch):
     assert [l.title for l in snap.lessons_tomorrow] == ["明天的课"]
     assert [n.uid for n in snap.notices] == ["ams-1", "canvas-1"]
     assert persisted == ["canvas-client", "ams-client"]
+
+
+# --------------------------------------------------------- AMS 静默续期
+class _FakeWorker:
+    """只带 _collect_ams 用到的三个属性：日志、失效信号、上一份课表。"""
+
+    def __init__(self) -> None:
+        self.logs: list[str] = []
+        self.expired: list[str] = []
+        self._last_week = None
+        self.log = type("E", (), {"emit": lambda _s, m: self.logs.append(m)})()
+        self.auth_expired = type("E", (), {"emit": lambda _s, m: self.expired.append(m)})()
+
+
+_SETTINGS = type("S", (), {"ams_url": "https://ams.westlake.edu.cn"})()
+
+
+def _patch_ams(monkeypatch, *, weeks, renew_result, saved, stored=None):
+    """AmsClient 按 weeks 序列依次抛错/返回；renew_ams 返回固定结果。
+
+    ``stored`` 是盘上的旧会话，默认 ``{"SESSION": "old"}``；传 ``{}``
+    模拟「什么都没存」，用来走「启动即续期」那条分支。
+    """
+    from wsdock import worker as worker_mod
+
+    seq = list(weeks)
+    on_disk = {"SESSION": "old"} if stored is None else stored
+
+    class _Client:
+        def __init__(self, base, cookies=None):
+            self.cookies = cookies
+
+        def week(self):
+            item = seq.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        def notices(self):
+            return []
+
+    monkeypatch.setattr(worker_mod, "AmsClient", _Client)
+    monkeypatch.setattr(worker_mod.session_store, "load_ams_cookies",
+                        lambda: dict(on_disk))
+    monkeypatch.setattr(worker_mod.session_store, "save_ams_cookies", saved.append)
+    monkeypatch.setattr(worker_mod.sso, "renew_ams", lambda *a, **k: renew_result)
+
+
+def test_collect_ams_renews_and_clears_stale_error(monkeypatch):
+    """换票成功后重试拿到的课表要算成功——不能把上一轮的「登录已失效」留在结果里。
+
+    这个坑在接入静默续期之前就存在：任何「首轮失败、次轮成功」的重试都会被
+    误报成失败，界面上就是「明明有课表却提示登录失效」。
+    """
+    from wsdock import worker as worker_mod
+    from wsdock.ams import AmsError
+
+    saved: list[dict] = []
+    _patch_ams(monkeypatch,
+               weeks=[AmsError("登录已失效（返回的不是 JSON）"), "WEEK"],
+               renew_result={"SESSION": "new"},
+               saved=saved)
+
+    fake = _FakeWorker()
+    result = worker_mod.Worker._collect_ams(fake, _SETTINGS)
+
+    assert result["ok"] is True
+    assert result["error"] == ""
+    assert result["week"] == "WEEK"
+    assert saved == [{"SESSION": "new"}]
+    assert fake.expired == []
+    assert any("自动续期" in m for m in fake.logs)
+
+
+def test_collect_ams_renews_when_nothing_saved(monkeypatch):
+    """盘上没有 AMS 会话时先换票，别一上来就让用户去登录。"""
+    from wsdock import worker as worker_mod
+
+    saved: list[dict] = []
+    _patch_ams(monkeypatch, weeks=["WEEK"], renew_result={"SESSION": "new"},
+               saved=saved, stored={})
+
+    fake = _FakeWorker()
+    result = worker_mod.Worker._collect_ams(fake, _SETTINGS)
+
+    assert result["ok"] is True and result["week"] == "WEEK"
+    assert saved == [{"SESSION": "new"}]
+
+
+def test_collect_ams_signals_relogin_only_after_renew_fails(monkeypatch):
+    from wsdock import worker as worker_mod
+    from wsdock.ams import AmsError
+
+    saved: list[dict] = []
+    _patch_ams(monkeypatch,
+               weeks=[AmsError("登录已失效（返回的不是 JSON）")],
+               renew_result={},                 # IAM 也过期了，换不到票
+               saved=saved)
+
+    fake = _FakeWorker()
+    result = worker_mod.Worker._collect_ams(fake, _SETTINGS)
+
+    assert fake.expired == ["ams"]
+    assert saved == []                          # 没换到就别往盘上写
+    assert result["ok"] is False

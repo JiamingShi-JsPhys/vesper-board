@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from .. import paths
 from ..models import CourseGrade
 from . import theme
-from .widgets import ElidedLabel, EmptyState
+from .widgets import ElidedLabel
 
 # --------------------------------------------------------------------- 小件
 def _label(text: str, size: float = 9, color: QColor | None = None,
@@ -286,10 +286,15 @@ class Page(QWidget):
         btn.setFont(theme.font(8))
         btn.setFixedHeight(26)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        # 必须显式写 :disabled：这里的样式把 color/background 都定死了，
+        # 不加这一条，禁用中的按钮和可用的一模一样，「不能点」这件事
+        # 就只能靠点了没反应来传达。
         btn.setStyleSheet(
             "QPushButton { color: __TEXT__; background: __INK10__;"
             " border: 1px solid __INK18__; border-radius: 13px; padding: 0 12px; }"
-            "QPushButton:hover { background: __INK20__; }")
+            "QPushButton:hover { background: __INK20__; }"
+            "QPushButton:disabled { color: __MUTED__; background: __INK6__;"
+            " border-color: __INK12__; }")
         btn.clicked.connect(slot)
         self.actions_row.addWidget(btn)
         return btn
@@ -305,12 +310,6 @@ class Page(QWidget):
         return row
 
     def clear(self) -> None:
-        while self.body.count():
-            item = self.body.takeAt(0)
-            if item is None:
-                break
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-            elif item.layout() is not None:
-                _drop_layout(item.layout())
+        # 和 _drop_layout 一样「先藏再删」：deleteLater 要等事件循环，
+        # 这段时间里旧控件会停在原处继续画，重绘时看起来像页面闪了一下。
+        _drop_layout(self.body)

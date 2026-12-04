@@ -13,6 +13,29 @@ from wsdock.canvas import CanvasClient, CanvasError
 from wsdock.models import Assignment
 
 
+@pytest.fixture(autouse=True)
+def _offline_dns(monkeypatch):
+    """桩掉 DNS 解析本身，而不是桩掉 `_resolve_public`。
+
+    以前是把 `_resolve_public` 整个换掉：于是「域名解析到内网」这条唯一的
+    SSRF 防护在测试里根本不会执行，删掉它测试照样全绿。现在让真实函数跑，
+    只是让所有域名解析到一个公网地址。
+    """
+    import socket
+
+    real = socket.getaddrinfo
+
+    def fake(host, port, *args, **kwargs):
+        try:
+            socket.inet_aton(host)          # IP 字面量：交给真实解析
+        except OSError:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("93.184.216.34", 0))]
+        return real(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+
+
 def resp(status=200, json_data=None, headers=None, text=""):
     return SimpleNamespace(
         status_code=status,
@@ -213,12 +236,42 @@ def test_session_auth_adds_csrf_only_for_writes():
 
 
 def test_csrf_is_read_from_cookie_when_meta_missing():
+    """拿不到首页时必须退回 cookie 里的 CSRF。
+
+    注意补丁要打在 `session.request` 上：`_ensure_csrf()` 走的是
+    `_request()`（内部调 `session.request`），打 `session.get` 不会生效，
+    测试会真的连 canvas.example.edu 并等完三次重试退避。
+    """
+    client = CanvasClient("https://canvas.example.edu", cookies={"_canvas_session": "abc"})
+    client.session.cookies.set("_csrf_token", "%2Ffrom-cookie%3D",
+                               domain="canvas.example.edu", path="/")
+    calls = []
+
+    def offline(method, url, **kwargs):
+        calls.append(method)
+        raise requests.ConnectionError("offline")
+
+    with patch.object(client.session, "request", side_effect=offline), \
+            patch("wsdock.canvas.time.sleep"):
+        client._ensure_csrf()
+
+    assert calls, "没有发出请求，这个用例根本没走到 fallback"
+    assert len(calls) > 1, "GET 应当重试，说明走的是 _request 的重试链"
+    # cookie 里是拼进 Set-Cookie 的百分号编码版本，必须解码后再放进请求头
+    assert client.csrf == "/from-cookie="
+
+
+def test_csrf_prefers_the_meta_tag_when_the_page_has_one():
     client = CanvasClient("https://canvas.example.edu", cookies={"_canvas_session": "abc"})
     client.session.cookies.set("_csrf_token", "from-cookie",
-                              domain="canvas.example.edu", path="/")
-    with patch.object(client.session, "get", side_effect=requests.ConnectionError("offline")):
+                               domain="canvas.example.edu", path="/")
+    page = SimpleNamespace(status_code=200, headers={}, text=(
+        '<html><head><meta name="csrf-token" content="from-meta"></head></html>'))
+
+    with patch.object(client.session, "request", return_value=page):
         client._ensure_csrf()
-    assert client.csrf == "from-cookie"
+
+    assert client.csrf == "from-meta"
 
 
 def test_html_to_text_strips_markup():
@@ -237,6 +290,24 @@ def test_extract_file_ids_dedupes_and_ignores_other_links():
     assert extract_file_ids(html) == [42, 7]
 
 
+def test_extract_file_ids_is_linear_in_the_number_of_links():
+    """两万个链接必须毫秒级完成。
+
+    去重若退回 `list` 的 `fid not in seen`，比较次数是平方级（2 万 → 2 亿次），
+    在 UI 线程上要卡好几秒；作业描述来自服务器，长度可到 2 MB。
+    """
+    import time as _time
+
+    from wsdock.canvas import extract_file_ids
+
+    html = "".join('<a href="/files/%d">x</a>' % i for i in range(20000))
+    started = _time.perf_counter()
+    ids = extract_file_ids(html)
+    elapsed = _time.perf_counter() - started
+    assert len(ids) == 20000
+    assert elapsed < 0.5, "去重退化成平方级了：%.2fs" % elapsed
+
+
 def test_assignment_detail_resolves_attachments():
     client = CanvasClient("https://canvas.example.edu", "tok")
     assignment = Assignment(99, 7, "物理", "实验报告", None, "", False, False, ["online_upload"])
@@ -249,7 +320,8 @@ def test_assignment_detail_resolves_attachments():
                     "content-type": "application/pdf", "url": "https://files.example/5"}
         raise AssertionError("unexpected " + path)
 
-    with patch.object(CanvasClient, "_get_json", side_effect=fake_get_json):
+    with patch.object(CanvasClient, "_get_json", side_effect=fake_get_json), \
+            patch.object(CanvasClient, "_paginate", return_value=[]):
         detail = client.assignment_detail(assignment)
 
     assert "交一份报告" in detail.description
@@ -267,7 +339,8 @@ def test_missing_file_is_skipped_not_fatal():
             return {"description": '<a href="/courses/7/files/5">x</a>'}
         return {}
 
-    with patch.object(CanvasClient, "_get_json", side_effect=fake_get_json):
+    with patch.object(CanvasClient, "_get_json", side_effect=fake_get_json), \
+            patch.object(CanvasClient, "_paginate", return_value=[]):
         detail = client.assignment_detail(assignment)
     assert detail.attachments == []
 
@@ -440,3 +513,284 @@ def test_external_download_rejects_http_redirect(tmp_path):
     with patch("wsdock.canvas.TransferSession.get", lambda *a, **k: Redirect()):
         with pytest.raises(CanvasError, match="非 https"):
             client.download(attachment, tmp_path)
+
+
+# ------------------------------------------------------------ 写请求与 SSRF
+class _Resp:
+    def __init__(self, status=200, headers=None):
+        self.status_code = status
+        self.headers = headers or {}
+
+    def close(self):
+        pass
+
+
+def test_post_is_never_retried_on_5xx():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    session = FakeSession([_Resp(500), _Resp(200)])
+    client.session = session
+
+    out = client._request("POST", "/api/v1/courses/1/assignments")
+
+    assert out.status_code == 500
+    assert len(session.calls) == 1, "写请求不能自动重发"
+
+
+def test_post_network_error_is_not_retried():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    calls = []
+
+    def boom(method, url, **kwargs):
+        calls.append(url)
+        raise requests.ConnectionError("reset")
+
+    client.session = SimpleNamespace(request=boom)
+    with pytest.raises(CanvasError):
+        client._request("POST", "/api/v1/submit")
+    assert len(calls) == 1
+
+
+def test_get_network_error_is_retried():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    calls = []
+
+    def flaky(method, url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise requests.ConnectionError("reset")
+        return _Resp(200)
+
+    client.session = SimpleNamespace(request=flaky)
+    with patch("wsdock.canvas.time.sleep"):
+        assert client._request("GET", "/api/v1/courses").status_code == 200
+    assert len(calls) == 2
+
+
+def test_download_stops_at_declared_size_and_removes_partial_file(tmp_path):
+    from wsdock.models import Attachment
+
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    attachment = Attachment(id=3, name="big.bin", size=3,
+                            url="https://files.example.net/big.bin")
+
+    class Big:
+        status_code = 200
+        headers = {}
+
+        def iter_content(self, chunk_size=65536):
+            yield b"abcdefghij"
+
+        def close(self):
+            pass
+
+    with patch("wsdock.canvas.TransferSession.get", lambda *a, **k: Big()):
+        with pytest.raises(CanvasError, match="大小"):
+            client.download(attachment, tmp_path)
+    assert not (tmp_path / "big.bin").exists(), "失败时不能留下半截文件"
+    # 真正的半截文件叫 big.bin.part；上面那条断言只证明「没改名成正式文件」。
+    assert not (tmp_path / "big.bin.part").exists(), "半截的 .part 也必须删掉"
+
+
+def test_download_rejects_domain_that_resolves_to_private_ip(monkeypatch):
+    """附件服务器把域名解析到内网时必须拒绝（字面量之外的另一条路径）。"""
+    import socket
+
+    from wsdock.canvas import _resolve_public
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo",
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("10.0.0.5", 0))])
+    with pytest.raises(CanvasError, match="非公网"):
+        _resolve_public("files.example.net", 443)
+
+
+def test_download_rejects_mixed_public_and_private_records(monkeypatch):
+    """一条 A 记录是公网、另一条是内网：不能「有一条公网就放行」。"""
+    import socket
+
+    from wsdock.canvas import _resolve_public
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo",
+        lambda *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+        ])
+    with pytest.raises(CanvasError, match="非公网"):
+        _resolve_public("files.example.net", 443)
+
+
+def test_download_accepts_standard_port_and_https():
+    """只测「坏的被拒」会把实现写成 return False 也全绿，这里补正向对照。"""
+    from wsdock.canvas import _require_public_https
+
+    _require_public_https("https://files.example.net/a.bin")
+    _require_public_https("https://files.example.net:443/a.bin")
+
+
+def test_download_rejects_userinfo():
+    from wsdock.canvas import _require_public_https
+
+    with pytest.raises(CanvasError):
+        _require_public_https("https://user:pass@files.example.net/a.bin")
+
+
+def test_download_rejects_private_target():
+    from wsdock.canvas import _require_public_https
+
+    for url in ("https://127.0.0.1/a", "https://10.0.0.5/a",
+                "https://169.254.169.254/latest/meta-data",
+                "https://[::1]/a", "https://[::ffff:127.0.0.1]/a"):
+        with pytest.raises(CanvasError, match="非公网"):
+            _require_public_https(url)
+
+
+def test_download_rejects_nonstandard_port():
+    from wsdock.canvas import _require_public_https
+
+    with pytest.raises(CanvasError, match="端口"):
+        _require_public_https("https://files.example.net:8443/a")
+
+
+def test_upload_target_must_be_public(tmp_path):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x")
+    assignment = Assignment(1, 1, "c", "t", None, "", False, False, ["online_upload"])
+
+    def fake_request(method, path, **kwargs):
+        return resp(200, {"upload_url": "https://127.0.0.1/steal",
+                          "upload_params": {}})
+
+    with patch.object(CanvasClient, "_request", side_effect=fake_request):
+        with pytest.raises(CanvasError, match="非公网"):
+            client.submit_file(assignment, work)
+
+
+# ------------------------------------------------------------------ 提交回查
+def _assignment():
+    return Assignment(id=11, course_id=7, course_name="课", title="作业",
+                      due_at=None, html_url="", submitted=False, graded=False,
+                      submission_types=["online_upload"])
+
+
+def test_resubmit_failure_does_not_reuse_an_older_submission(monkeypatch, tmp_path):
+    """以前只要查到「有提交」就当成功：作业以前交过的话，一次失败的重新提交
+    会被报成「已提交（N 个文件）」，而文件其实没挂上。"""
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(client, "_upload_one", lambda a, p: 42)
+    monkeypatch.setattr(client, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(CanvasError("reset")))
+    monkeypatch.setattr(client, "_submission_now", lambda a: {
+        "submitted_at": "2020-01-01T00:00:00Z",
+        "workflow_state": "submitted",
+        "attachments": [{"id": 42}],
+    })
+
+    with pytest.raises(CanvasError, match="reset"):
+        client.submit_files(_assignment(), [work])
+
+
+def test_resubmit_reuses_a_fresh_submission(monkeypatch, tmp_path):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x", encoding="utf-8")
+
+    fresh = {
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "workflow_state": "submitted",
+        "attachments": [{"id": 42}],
+    }
+    monkeypatch.setattr(client, "_upload_one", lambda a, p: 42)
+    monkeypatch.setattr(client, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(CanvasError("reset")))
+    monkeypatch.setattr(client, "_submission_now", lambda a: fresh)
+
+    assert client.submit_files(_assignment(), [work]) is fresh
+
+
+def test_resubmit_must_contain_the_files_we_just_uploaded(monkeypatch, tmp_path):
+    """状态是新的，但附件里没有本次上传的文件 —— 仍然不算成功。"""
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(client, "_upload_one", lambda a, p: 42)
+    monkeypatch.setattr(client, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(CanvasError("reset")))
+    monkeypatch.setattr(client, "_submission_now", lambda a: {
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "workflow_state": "submitted",
+        "attachments": [{"id": 999}],
+    })
+
+    with pytest.raises(CanvasError, match="reset"):
+        client.submit_files(_assignment(), [work])
+
+
+# ------------------------------------------------------------------ 提交回查
+def _assignment():
+    return Assignment(id=11, course_id=7, course_name="课", title="作业",
+                      due_at=None, html_url="", submitted=False, graded=False,
+                      submission_types=["online_upload"])
+
+
+def test_resubmit_failure_does_not_reuse_an_older_submission(monkeypatch, tmp_path):
+    """以前只要查到「有提交」就当成功：作业以前交过的话，一次失败的重新提交
+    会被报成「已提交（N 个文件）」，而文件其实没挂上。"""
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(client, "_upload_one", lambda a, p: 42)
+    monkeypatch.setattr(client, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(CanvasError("reset")))
+    monkeypatch.setattr(client, "_submission_now", lambda a: {
+        "submitted_at": "2020-01-01T00:00:00Z",
+        "workflow_state": "submitted",
+        "attachments": [{"id": 42}],
+    })
+
+    with pytest.raises(CanvasError, match="reset"):
+        client.submit_files(_assignment(), [work])
+
+
+def test_resubmit_reuses_a_fresh_submission(monkeypatch, tmp_path):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x", encoding="utf-8")
+
+    fresh = {
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "workflow_state": "submitted",
+        "attachments": [{"id": 42}],
+    }
+    monkeypatch.setattr(client, "_upload_one", lambda a, p: 42)
+    monkeypatch.setattr(client, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(CanvasError("reset")))
+    monkeypatch.setattr(client, "_submission_now", lambda a: fresh)
+
+    assert client.submit_files(_assignment(), [work]) is fresh
+
+
+def test_resubmit_must_contain_the_files_we_just_uploaded(monkeypatch, tmp_path):
+    """状态是新的，但附件里没有本次上传的文件 —— 仍然不算成功。"""
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(client, "_upload_one", lambda a, p: 42)
+    monkeypatch.setattr(client, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(CanvasError("reset")))
+    monkeypatch.setattr(client, "_submission_now", lambda a: {
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "workflow_state": "submitted",
+        "attachments": [{"id": 999}],
+    })
+
+    with pytest.raises(CanvasError, match="reset"):
+        client.submit_files(_assignment(), [work])

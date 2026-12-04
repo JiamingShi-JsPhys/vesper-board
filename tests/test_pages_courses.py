@@ -1,4 +1,4 @@
-"""课程页：共享时间轴的周视图。
+"""日程页：共享时间轴的周视图。
 
 重点验证：同一开始时间的课，在任何一天都落在同一条水平线上。
 """
@@ -22,15 +22,21 @@ def app():
 
 
 @pytest.fixture()
-def page(app):
+def page(app, tmp_path, monkeypatch):
+    from wsdock import paths, vault
     from wsdock.ui import theme
-    from wsdock.ui.pages.courses import CoursesPage
+    from wsdock.ui.pages.courses import AgendaPage
+    # 页面会顺带读自建日程；指到临时目录，别让真实数据混进断言
+    monkeypatch.setattr(paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "root_dir", lambda: tmp_path)
+    vault.reset_cache()
     theme.install_qss_hook()
     theme.apply_mode("dark")
-    widget = CoursesPage()
+    widget = AgendaPage()
     yield widget
     widget.close()
     widget.deleteLater()
+    vault.reset_cache()
 
 
 def _monday() -> datetime:
@@ -151,7 +157,7 @@ def test_empty_days_have_no_placeholder_blocks(page):
 
 def test_subtitle_counts_week_and_today(page):
     page.apply_snapshot(_snapshot())
-    assert page.subtitle.text() == "本周 5 节 · 今天 2 节"
+    assert page.subtitle.text() == "本周 5 项 · 今天 2 项"
 
 
 def test_lessons_without_start_are_ignored(page):
@@ -159,7 +165,7 @@ def test_lessons_without_start_are_ignored(page):
         Lesson(title="待定课程", start=None, end=None),
     ]))
     assert page.view is None
-    assert page.subtitle.text() == "本周 0 节 · 今天 0 节"
+    assert page.subtitle.text() == "本周 0 项 · 今天 0 项"
 
 
 def test_meta_line_is_location_only(page):

@@ -10,6 +10,7 @@
 """
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -36,6 +37,22 @@ def _extra_binaries():
 PROJECT = Path(SPECPATH).resolve().parent
 ICON = PROJECT / "build" / "icon.ico"
 
+
+def _app_version() -> str:
+    """版本号只在 version.json 里维护一份，免得打包时和代码报的版本对不上。"""
+    import json
+    try:
+        raw = (PROJECT / "version.json").read_text(encoding="utf-8")
+        return str(json.loads(raw)["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "0.0.0"
+
+
+APP_VERSION = _app_version()
+# CFBundleVersion 只接受点分数字，不能带 `-beta.3` 这类预发布后缀（Apple 会拒）；
+# 人能读的完整版本写在 CFBundleShortVersionString 里。
+CF_BUNDLE_VERSION = ".".join(re.findall(r"\d+", APP_VERSION)[:3]) or "0.0.0"
+
 a = Analysis(
     [str(PROJECT / "main.py")],
     pathex=[str(PROJECT)],
@@ -46,6 +63,8 @@ a = Analysis(
         (str(PROJECT / "assets" / "emblems"), "assets/emblems"),
         # 内置插件是目录 + manifest.toml，PyInstaller 不会自动收
         (str(PROJECT / "wsdock" / "hub" / "builtin"), "wsdock/hub/builtin"),
+        # 随包可选插件：插件中心「未安装」里点＋就复制到用户目录
+        (str(PROJECT / "wsdock" / "hub" / "catalog"), "wsdock/hub/catalog"),
         # LGPL / Apache / PSF 要求随发行物附带许可证文本
         (str(PROJECT / "licenses"), "licenses"),
         (str(PROJECT / "LICENSE"), "."),
@@ -94,8 +113,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "Vesper Board",
             "CFBundleDisplayName": "晚星看板",
-            "CFBundleShortVersionString": "1.1.0",
-            "CFBundleVersion": "1.1.0",
+            "CFBundleShortVersionString": APP_VERSION,
+            "CFBundleVersion": CF_BUNDLE_VERSION,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
         },

@@ -37,6 +37,12 @@ AMS_START = "https://ams.westlake.edu.cn/home/"
 # 登录窗只允许在校内域名之间做主框架导航；弹窗、下载、http 一律拒绝。
 LOGIN_DOMAINS = ("westlake.edu.cn",)
 
+# IAM 每次登录握手都会重新发 REQID；把上一次的旧值回放进浏览器，会让
+# authenticate 页面认为「请求对不上」，AMS 的静默续期就停在那里（日志里
+# 两次「静默续期（ams）」都停在 idp/authCenter/authenticate）。这类一次性
+# 握手 cookie 不回放，交给服务端重新发。
+_SKIP_REPLAY = {("iam.westlake.edu.cn", "reqid")}
+
 _LIVE_WINDOWS: "weakref.WeakSet[LoginWindow]" = weakref.WeakSet()
 
 
@@ -51,16 +57,49 @@ class _LoginPage(QWebEnginePage):
     def __init__(self, profile, parent=None) -> None:
         super().__init__(profile, parent)
         self._recoveries = 0
+        # 升级过的 http 目标：同一地址只升级一次，避免服务端反复下发 http 时死循环。
+        self._upgraded: set[str] = set()
 
     def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame):  # noqa: N802
         scheme = (url.scheme() or "").lower()
-        if scheme in ("about", "data", "blob"):
-            return super().acceptNavigationRequest(url, nav_type, is_main_frame)
-        if scheme != "https":
-            log.warning("登录窗拒绝非 https 导航：%s", url.host())
+        if scheme == "about":
+            # about:blank 是 SSO 页面常用的空 iframe；其余 about: 不放行。
+            if (url.toString() or "").lower() in ("about:blank", "about:srcdoc"):
+                return super().acceptNavigationRequest(url, nav_type, is_main_frame)
+            log.warning("登录窗拒绝 about 导航：%s", url.toString())
             return False
-        if is_main_frame and not _login_host_allowed(url.host()):
-            log.warning("登录窗拒绝跳转到校外域名：%s", url.host())
+        if scheme in ("data", "blob"):
+            # data:/blob: 可以承载表单并往任意外部地址提交，登录窗不需要。
+            log.warning("登录窗拒绝 %s 导航", scheme)
+            return False
+        if scheme == "http" and _login_host_allowed(url.host()):
+            # AMS 的 CAS 回调落在 http://ams.westlake.edu.cn/home/（服务端在反向
+            # 代理后面把 scheme 拼成了 http）。直接拒绝会让整个 AMS 登录链断在
+            # 最后一步——「AMS 经常连不上」就是这么来的。这里把同一地址升到
+            # https 再打开，query（ticket / state）原样保留，等于强制 HSTS。
+            fixed = QUrl(url)
+            fixed.setScheme("https")
+            if fixed.port() == 80:
+                fixed.setPort(-1)
+            key = fixed.toString()
+            if key not in self._upgraded:
+                self._upgraded.add(key)
+                log.info("登录窗把校内 http 跳转升级为 https：%s%s",
+                         url.host(), url.path())
+                QTimer.singleShot(0, lambda target=fixed: self.setUrl(target))
+                return False
+            log.warning("登录窗拒绝回落 http：%s%s", url.host(), url.path())
+            return False
+        if scheme != "https":
+            # 只记协议、主机和路径：query 里可能带 ticket/state，不能进日志。
+            log.warning("登录窗拒绝非 https 导航：%s://%s%s",
+                        scheme or "(空)", url.host(), url.path())
+            return False
+        # 子框架同样限制在校内域：以前只查主框架，校外页面可以嵌一个
+        # 伪装成 SSO 的 iframe，把用户输入引到别处。
+        if not _login_host_allowed(url.host()):
+            log.warning("登录窗拒绝跳转到校外域名：%s（main=%s）",
+                        url.host(), is_main_frame)
             return False
         return super().acceptNavigationRequest(url, nav_type, is_main_frame)
 
@@ -80,6 +119,12 @@ class _LoginPage(QWebEnginePage):
             return
         self._recoveries += 1
         QTimer.singleShot(400, self.reload)
+
+
+def _replay_allowed(record_domain: str, name: str) -> bool:
+    """这条快照要不要回放进浏览器（一次性的握手 cookie 不回放）。"""
+    key = (record_domain.lstrip(".").lower(), name.lower())
+    return key not in _SKIP_REPLAY
 
 
 def clear_web_sessions() -> None:
@@ -151,6 +196,11 @@ class LoginWindow(QDialog):
 
     succeeded = Signal(str, object)    # mode, {"cookies": {...}}
     cancelled = Signal(str)
+    # 每走一步（URL 变化 / 页面加载完）发一次：静默续期用它判断
+    # 「还在跳转」还是「停在登录页不动了」，而不是一刀切几秒后掐掉。
+    progress = Signal()
+    # Canvas 续上了、AMS 那一段却超时：调用方要提示用户重新登录。
+    incomplete = Signal()
 
     def __init__(self, mode: str, parent=None, seed: bool = True):
         _t0 = time.perf_counter()
@@ -225,9 +275,12 @@ class LoginWindow(QDialog):
             )
         else:
             # 主动登录也必须用命名 profile：Qt 的默认 profile 在本机会卡在
-            # 空白页（页面一直不进 loadFinished）。给一个独立名字/目录，
-            # 天然没有旧 cookie，也不会和静默续期抢同一个 profile。
-            name = "wsdock-login-active-%d" % id(self)
+            # 空白页（页面一直不进 loadFinished）。给一个独立目录，天然没有
+            # 旧 cookie，也不会和静默续期抢同一个 profile。
+            #
+            # 名字固定、不带 id(self)：带上实例 id 等于每次登录都在磁盘上多造
+            # 一个目录，而 Qt 不会替我们删——开几次登录窗就攒几个。
+            name = "wsdock-login-active"
             self.profile = QWebEngineProfile(name, self)
             self.profile.setPersistentStoragePath(
                 str(paths.web_profile_dir() / name))
@@ -271,7 +324,7 @@ class LoginWindow(QDialog):
         root.addWidget(footer)
 
         self.view.loadFinished.connect(self._on_loaded)
-        self.view.urlChanged.connect(lambda _url: self._check())
+        self.view.urlChanged.connect(self._on_url_changed)
         self._timer = QTimer(self)
         self._timer.setInterval(1200)
         self._timer.timeout.connect(self._check)
@@ -335,6 +388,8 @@ class LoginWindow(QDialog):
                 record_domain = str(record.get("domain") or host)
                 if not in_domain(record_domain, "westlake.edu.cn"):
                     continue          # 快照被改坏时也别往浏览器里塞外域 cookie
+                if not _replay_allowed(record_domain, name):
+                    continue          # 一次性的 IAM 握手 cookie，回放旧的只会帮倒忙
                 cookie = QNetworkCookie(name.encode("utf-8"), value.encode("utf-8"))
                 cookie.setDomain(record_domain)
                 cookie.setPath(str(record.get("path") or "/"))
@@ -384,9 +439,14 @@ class LoginWindow(QDialog):
                 return
         bucket.append(record)
 
+    def _on_url_changed(self, _url) -> None:
+        self.progress.emit()
+        self._check()
+
     def _on_loaded(self, ok: bool) -> None:
         log.info("登录页加载完成 %.0f ms（ok=%s）",
                  (time.perf_counter() - getattr(self, "_t_open", time.perf_counter())) * 1000, ok)
+        self.progress.emit()
         self._check()
 
     def _check(self) -> None:
@@ -548,7 +608,10 @@ class LoginWindow(QDialog):
             self.status.setText(t("login.next_ams"))
             self._cookie_store.loadAllCookies()
             self.view.setUrl(QUrl(AMS_START))
-            QTimer.singleShot(10000, self._finish_ams_pass)
+            # AMS 的 SSO 链（AMS → CAS → 认证中心 → 回 AMS）比 Canvas 长得多，
+            # 实测加载能到 40 秒；10 秒会把「还在跳转」误判成「复用失败」。
+            # 校验成功会立刻结束，这个只是兜底上限。
+            QTimer.singleShot(60000, self._finish_ams_pass)
             return
 
         self._done = True
@@ -565,10 +628,11 @@ class LoginWindow(QDialog):
             pass
 
     def _finish_ams_pass(self) -> None:
-        """Give the AMS hop 10 s; if it doesn't take, keep what we have."""
+        """AMS 这一段最多等 60 秒；没等到就保留 Canvas 的结果。"""
         if self._done:
             return
         _log("ams 复用登录超时，先只保存 Canvas")
+        self.incomplete.emit()
         self._done = True
         self._timer.stop()
         self._stop_verify()

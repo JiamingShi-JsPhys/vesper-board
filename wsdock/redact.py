@@ -19,9 +19,17 @@ _RULES = (
         r"(?i)\b(access_token|refresh_token|id_token|admin-token|csrf_token|"
         r"csrftoken|session|jsessionid|cookie)\b\s*[=:]\s*[^\s&;,'\"]+"),
      r"\1=[redacted]"),
-    # URL query 里的签名 / 令牌
-    (re.compile(r"(?i)([?&](?:signature|sig|token|session|code|key|secret|password)=)[^&\s]+"),
+    # URL query 里的签名 / 令牌。`[^=&#]*` 是为了覆盖 X-Amz-Signature、
+    # X-Amz-Security-Token、X-Goog-Signature 这类「前缀 + 语义名」的参数——
+    # 以前只匹配裸的 token=/signature=，对象存储预签名 URL 会原样导出，
+    # 其中 X-Amz-Security-Token 是完整的 STS 会话令牌。
+    (re.compile(
+        r"(?i)([?&][^=&#\s]*(?:signature|sig|token|ticket|credential|"
+        r"key|secret|password|policy)=)[^&\s]+"),
      r"\1[redacted]"),
+    # CAS 服务票根本身（ST-xxx）。AMS 续期链上会在 Location 里出现，
+    # 虽然是一次性的，但被导出到反馈渠道就等于泄露了登录凭据。
+    (re.compile(r"\bST-[A-Za-z0-9-]{10,}\b"), "[redacted]"),
     # 常见平台令牌前缀
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|"
                 r"AKIA[0-9A-Z]{16})\b"), "[redacted]"),

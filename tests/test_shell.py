@@ -20,6 +20,22 @@ def app():
     yield instance
 
 
+@pytest.fixture(autouse=True)
+def isolated_data_dir(tmp_path, monkeypatch):
+    """Shell 启动就会初始化真实数据目录（vault、dock.log、插件状态）。
+
+    不加这层隔离，跑一次测试就会覆盖用户 `%LOCALAPPDATA%\\VesperBoard` 里的
+    `cookies.bin` / `canvas_session.bin`，相当于把真实登录态写坏。
+    各平台 `root_dir()` 的基准目录全部指到 tmp_path 下。
+    """
+    for key in ("LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME"):
+        monkeypatch.setenv(key, str(tmp_path / key.lower()))
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
 @pytest.fixture()
 def shell(app):
     from wsdock.ui import theme
@@ -109,13 +125,13 @@ def test_uninstall_only_touches_user_plugins(tmp_path, monkeypatch):
     base = tmp_path / "plugins"
     good = base / "library"
     good.mkdir(parents=True)
-    builtin = tmp_path / "wsdock" / "hub" / "builtin" / "clock"
+    builtin = tmp_path / "wsdock" / "hub" / "builtin" / "sample"
     builtin.mkdir(parents=True)
 
     monkeypatch.setattr(shell_mod, "user_plugin_dir", lambda: base)
 
     assert shell_mod.uninstall_target(good, "library") == good.resolve()
-    assert shell_mod.uninstall_target(builtin, "clock") is None
+    assert shell_mod.uninstall_target(builtin, "sample") is None
     assert shell_mod.uninstall_target(good, "other") is None
     assert shell_mod.uninstall_target(good, "../escape") is None
     assert shell_mod.uninstall_target(None, "library") is None

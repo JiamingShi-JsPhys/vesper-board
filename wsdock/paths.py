@@ -160,6 +160,22 @@ def settings_file() -> Path:
     return data_dir() / "settings.json"
 
 
+def events_file() -> Path:
+    """用户自建日程（与 AMS 课程表分开存，刷新课表不会覆盖）。"""
+    return data_dir() / "events.json"
+
+
+def hub_dir() -> Path:
+    """插件子系统（审计、启用状态、完整性、命名空间存储）的根目录。
+
+    这四处原各自拼 `data_dir() / "hub"`；改目录结构时漏改一处就会让审计
+    写到别处，所以收成一个入口。
+    """
+    d = data_dir() / "hub"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def canvas_token_file() -> Path:
     return data_dir() / "canvas_token.bin"
 

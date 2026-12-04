@@ -1,4 +1,4 @@
-"""主窗口：左侧栏（今天 / 课程 / 作业 / 消息 + 已装插件）与右侧页面。
+"""主窗口：左侧栏（今天 / 日程 / 作业 / 消息 + 已装插件）与右侧页面。
 
 对应 `prototype/web/v15.html`，但只用**真实数据**：没有数据的页面显示空状态，不铺假行。
 会落盘的东西仍然只有设置与插件状态（都走 `vault` 加密）；搜索索引只活在内存里。
@@ -14,71 +14,129 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QObject, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QKeySequence,
-                          QLinearGradient, QPainter, QPainterPath, QPixmap,
-                          QRadialGradient, QShortcut)
+                          QLinearGradient, QPainter, QRadialGradient, QShortcut)
 from PySide6.QtWidgets import (
-    QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .. import archive, i18n, paths
-from ..hub import integrity
+from .. import archive, campus, i18n, paths
+from ..hub import catalog, importer, integrity, runtime
 from ..hub.api import host_allowed
-from ..hub.loader import discover, find_manifest, is_builtin, load_file, user_plugin_dir
-from ..hub.manifest import ManifestError
+from ..hub.loader import discover, user_plugin_dir
 from ..hub.store import PluginStore
-from ..models import CourseGrade, Snapshot
+from ..models import Snapshot
 from ..version import APP_VERSION
 from . import theme
-from .kit import (Card, CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
-                  _label, _muted, _row, _score_text, brand_pixmap)
+from .kit import (CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
+                  _label, _muted, _score_text, brand_pixmap)
 from .localize import localize_widget, translate
 from .pages.assignments import AssignmentsPage
-from .pages.courses import CoursesPage
+from .pages.convert import ConvertPage
+from .pages.courses import AgendaPage
 from .pages.messages import MessagesPage
 from .pages.settings import SettingsPage as SettingsView
 from .widgets import EmptyState, due_text, due_tone
 
 log = logging.getLogger("wsdock.shell")
 
-BUILTIN_PAGES = [
-    ("今天", "概览、下一节课、要交、顶部搜索"),
-    ("课程", "周课表、周次与假期、培养方案"),
-    ("作业", "待交清单、详情与提交"),
-    ("消息", "邮件、通知、公告与成绩"),
-    ("设置", "账号、外观、提醒、更新"),
-    ("插件中心", "安装、权限与卸载"),
-]
-
 _ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
-def read_plugin_folder(folder: Path) -> tuple[object | None, str]:
-    """读一个插件目录的清单；返回 (manifest, 错误文案)。"""
-    manifest_path = find_manifest(folder)
-    if manifest_path is None:
-        return None, "这个目录里没有 manifest.toml。"
-    try:
-        manifest = load_file(manifest_path)
-    except ManifestError as exc:
-        return None, "清单有问题：%s" % exc
-    if not _ID_RE.match(manifest.id or ""):
-        return None, "插件 id 不合法。"
-    return manifest, ""
+# 精确到服务的校内域：不再把整个 westlake.edu.cn 交给 CookieAuth。
+# 主机名集中在 campus.py，设置层的白名单用的是同一份。
+AUTH_DOMAINS = campus.SERVICES
+
+
+class ActionPrompter(QObject):
+    """把插件的写操作提案变成宿主自己的确认框。
+
+    `ActionGate.propose()` 可能从后台线程调用，Qt 控件只能在主线程碰；
+    这里用信号把「有新卡片」投递到主线程，再由宿主调用 gate.confirm()。
+    插件只拿到 propose()，拿不到 gate，也拿不到这个对象。
+    """
+
+    incoming = Signal(str)
+
+    def __init__(self, gate=None, parent=None) -> None:
+        super().__init__(parent)
+        self._gate = gate
+        # 队列连接：即使插件在 activate() 里就 propose，也等主窗口起来再弹框，
+        # 不会在加载插件的调用栈里直接 exec() 一个模态框。
+        self.incoming.connect(self._ask, Qt.ConnectionType.QueuedConnection)
+
+    def notify(self, ticket: dict) -> None:
+        ticket_id = str((ticket or {}).get("id") or "")
+        if ticket_id:
+            self.incoming.emit(ticket_id)
+
+    def _ask(self, ticket_id: str) -> None:
+        # Qt 槽里的异常只会进 stderr；打包成窗口程序后 stderr 是 None，
+        # 等于凭空消失，用户看到的是「点了确认什么都没发生」。
+        try:
+            self._ask_inner(ticket_id)
+        except Exception as exc:        # noqa: BLE001 - 槽函数必须自己兜底
+            log.error("处理插件写操作卡片失败：ticket=%s", ticket_id, exc_info=True)
+            box = QMessageBox(QMessageBox.Icon.Warning, "操作失败",
+                              "%s: %s" % (type(exc).__name__, exc))
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.exec()
+
+    def _ask_inner(self, ticket_id: str) -> None:
+        if self._gate is None:
+            log.error("写操作卡片没有绑定 ActionGate（ticket=%s），插件将收不到确认",
+                      ticket_id)
+            return
+        info = self._gate.get(ticket_id)
+        if not info:
+            # 2 分钟 TTL 内没人点、或已被取消/执行：插件以为提过，用户什么也没看到。
+            log.warning("写操作卡片已失效，未向用户展示：ticket=%s", ticket_id)
+            return
+        text = str(info.get("title") or "")
+        detail = str(info.get("detail") or "").strip()
+        if detail:
+            text += "\n\n" + detail
+        text += "\n\n" + "插件：%s" % info.get("plugin", "")
+        if not info.get("reversible", True):
+            text += "\n" + "注意：这个操作不可撤销。"
+        box = QMessageBox(QMessageBox.Icon.Question,
+                          "确认插件操作", text,
+                          QMessageBox.StandardButton.Yes
+                          | QMessageBox.StandardButton.No)
+        # 标题和说明来自插件：AutoText 会把 <b>/<a> 当富文本渲染，插件可以借此
+        # 把确认框伪装成宿主自己的提示。强制纯文本。
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        box.button(QMessageBox.StandardButton.Yes).setText("确认执行")
+        box.button(QMessageBox.StandardButton.No).setText("取消")
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self._gate.confirm(ticket_id)
+        else:
+            self._gate.cancel(ticket_id)
 
 
 def _make_registry():
     """给窗口用的最小注册表：不联网，只负责加载本地插件与它们的视图。"""
     try:
+        # 上次导入被打断时可能留下 .importing/pkg-xxxx，启动时收掉——否则
+        # 每崩一次就多一份几十兆的残包，而用户完全不知道它们在哪。
+        importer.discard_all()
+    except Exception as exc:            # noqa: BLE001 - 清理失败不该挡住启动
+        log.warning("清理导入暂存目录失败：%s", exc)
+    try:
         from ..hub import ActionGate, AuthBroker, CookieAuth, HubRegistry
-        registry = HubRegistry(AuthBroker(cookie=CookieAuth(("westlake.edu.cn",))),
-                               ActionGate())
+        prompter = ActionPrompter()
+        gate = ActionGate(notify=prompter.notify)
+        prompter._gate = gate
+        registry = HubRegistry(AuthBroker(cookie=CookieAuth(AUTH_DOMAINS)), gate)
+        registry._action_prompter = prompter    # 保住引用，别让 Qt 对象被回收
         registry.refresh()
         return registry
     except Exception as exc:            # 插件框架坏了也不能拖垮主窗口
-        log.warning("插件注册表没起来：%s", type(exc).__name__)
+        # 只写类型名的话，用户看到「0 个插件」，会以为插件被删了。
+        log.warning("插件注册表没起来：%s", exc, exc_info=True)
         return None
 
 
@@ -207,7 +265,7 @@ class Sidebar(QFrame):
         root.addSpacing(6)
 
         self._items: dict[str, NavItem] = {}
-        for key, text in (("today", "今天"), ("courses", "课程"),
+        for key, text in (("today", "今天"), ("courses", "日程"),
                           ("assign", "作业"), ("messages", "消息")):
             item = NavItem(text)
             item.clicked.connect(lambda k=key: self.navigate.emit(k))
@@ -219,20 +277,19 @@ class Sidebar(QFrame):
         gap.addWidget(_hline())
         root.addLayout(gap)
 
-        head = QHBoxLayout()
+        # 没有插件时不显示这一段（「插件 0 个」+「还没有插件」两句话是重复的）
+        self.plugin_head = QWidget()
+        head = QHBoxLayout(self.plugin_head)
         head.setContentsMargins(8, 0, 8, 4)
         head.addWidget(_muted("插件", 7.5))
         self.plugin_count = _muted("0 个", 7.5)
         head.addWidget(self.plugin_count, 0, Qt.AlignmentFlag.AlignRight)
-        root.addLayout(head)
+        self.plugin_head.hide()
+        root.addWidget(self.plugin_head)
 
         self.plugin_box = QVBoxLayout()
         self.plugin_box.setSpacing(2)
         root.addLayout(self.plugin_box)
-
-        self.empty_hint = NavItem("还没有插件")
-        self.empty_hint.clicked.connect(lambda: self.navigate.emit("plugins"))
-        root.addWidget(self.empty_hint)
 
         root.addStretch(1)
 
@@ -309,7 +366,7 @@ class Sidebar(QFrame):
     def set_plugins(self, plugins: list[tuple[str, str]]) -> None:
         _drop_layout(self.plugin_box)
         self.plugin_count.setText("%d 个" % len(plugins))
-        self.empty_hint.setVisible(not plugins)
+        self.plugin_head.setVisible(bool(plugins))
         for pid, name in plugins:
             item = NavItem(name)
             item.clicked.connect(lambda p=pid: self.navigate.emit("plugin:" + p))
@@ -333,7 +390,7 @@ class TodayPage(Page):
         self.search = QLineEdit()
         self.search.setFont(theme.font(9))
         self.search.setFixedHeight(36)
-        self.search.setPlaceholderText("搜索课程、作业、消息、设置，或直接输入动作")
+        self.search.setPlaceholderText("搜索")
         self.search.setStyleSheet(
             "QLineEdit { background: __INK8__; border: 1px solid __INK18__;"
             " border-radius: 10px; padding: 0 12px; color: __TEXT__; }"
@@ -493,53 +550,50 @@ class PluginsPage(Page):
     changed = Signal()
 
     def __init__(self, registry=None, parent=None) -> None:
-        super().__init__("插件中心", "装了才出现在左栏；不装就不占位置，也不碰对应系统", parent)
+        super().__init__("插件中心", "", parent)
         self.registry = registry
-        self.add_action("安装插件…", self._install)
-        self.add_action("浏览插件", self._browse)
-
-    def _browse(self) -> None:
-        QMessageBox.information(
-            self, translate("浏览插件"),
-            translate("插件索引还没接上：现在用「安装插件…」从本地目录装，"
-                      "装完会出现在左栏和上面的列表里。"))
+        self.add_action("导入…", self._import_package)
 
     def refresh(self) -> None:
         self.clear()
-        self.section("随包功能", "%d 个页面" % len(BUILTIN_PAGES))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
-        for index, (name, desc) in enumerate(BUILTIN_PAGES):
-            cell = Card(14)
-            cell.set_title(name)
-            cell.body.addWidget(_muted(desc, 8))
-            grid.addWidget(cell, index // 3, index % 3)
-        for column in range(3):
-            grid.setColumnStretch(column, 1)
-        self.body.addLayout(grid)
-
         manifests = self.installed()
         self.section("已安装插件", "%d 个" % len(manifests))
-        if not manifests:
-            self.body.addWidget(EmptyState(
-                "还没有安装插件", "图书馆、场地预约这些会做成插件，装完才出现在左栏。"))
+        if manifests:
+            self.body.addLayout(self._grid([self._card(m) for m in manifests]))
         else:
-            grid = QHBoxLayout()
-            grid.setSpacing(10)
-            col = None
-            for index, manifest in enumerate(manifests):
-                if index % 2 == 0:
-                    col = QVBoxLayout()
-                    col.setSpacing(10)
-                    grid.addLayout(col, 1)
-                if col is not None:
-                    col.addWidget(self._card(manifest))
-            if len(manifests) % 2 == 1 and col is not None:
-                grid.addStretch(1)
-            self.body.addLayout(grid)
+            self.body.addWidget(EmptyState("还没有安装插件", ""))
+
+        installed_ids = {m.id for m in manifests}
+        pending = catalog.available(installed_ids)
+        self.section("未安装插件", "%d 个" % len(pending))
+        if pending:
+            # 未安装的是一条条「可装的东西」，整行排开、右侧一个「＋」更顺眼
+            self.body.addLayout(
+                self._grid([self._catalog_card(m) for m in pending], 1))
+        else:
+            self.body.addWidget(EmptyState("没有可安装的插件", ""))
 
         self.body.addStretch(1)
+
+    @staticmethod
+    def _grid(cards: list, columns: int = 2) -> QHBoxLayout:
+        """多列卡片；列不满时在那一列收尾，不把最后一张纵向拉满。"""
+        grid = QHBoxLayout()
+        grid.setSpacing(10)
+        lanes = max(1, int(columns))
+        columns_: list[QVBoxLayout] = []
+        for index, card in enumerate(cards):
+            if index % lanes == 0:
+                col = QVBoxLayout()
+                col.setSpacing(10)
+                columns_.append(col)
+                grid.addLayout(col, 1)
+            columns_[-1].addWidget(card)
+        # 给网格加一根横向 stretch 会让各列只剩 1/(列数+1) 宽；
+        # 收尾要放在列里。
+        if columns_ and len(cards) % lanes != 0:
+            columns_[-1].addStretch(1)
+        return grid
 
     def installed(self) -> list:
         """已安装 = 随包插件 + 用户目录里的插件。"""
@@ -547,49 +601,228 @@ class PluginsPage(Page):
                      else discover())
         return [m for m in manifests if getattr(m, "path", None) is not None]
 
-    def _install(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "选择插件目录")
-        if not folder:
-            return
-        source = Path(folder)
-        manifest, problem = read_plugin_folder(source)
-        if manifest is None:
-            QMessageBox.warning(self, translate("不能安装"), problem)
-            return
+    def _install_from_catalog(self, manifest) -> None:
+        """点「＋」直接装：插件就装在安装包里，不用再让用户去挑目录。
 
-        target = user_plugin_dir() / manifest.id
-        if target.exists():
-            QMessageBox.information(
-                self, translate("已经装过"),
-                translate("%s 已经在插件列表里。" % manifest.name))
-            return
-
-        lines = manifest.permission_lines() or ["不申请任何权限"]
-        text = ("%s %s\n\n它会申请：\n- %s\n\n插件会以你的身份运行代码，只装你信任的。"
-                "装好后默认不加载，需要在卡片上点「启用」。"
-                % (manifest.name, manifest.version, "\n- ".join(lines)))
-        answer = QMessageBox.question(
-            self, translate("安装 %s" % manifest.name), text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        staging = target.with_name(target.name + ".installing")
-        shutil.rmtree(staging, ignore_errors=True)
+        装完立即启用。随包目录里的代码和内置插件同源、跟安装包一起签名分发，
+        信任级别等同于安装包本身——要是装完还要再点一次「启用」，这个「＋」
+        就等于白点（用户会以为它坏了）。
+        """
         try:
-            shutil.copytree(source, staging)
-            staging.rename(target)
+            installed = catalog.install(manifest)
+        except FileExistsError:
+            # 目录已经在了，但未必是「装好的」：上次装到一半被杀、目录被手工
+            # 拷过，都会走到这里。先刷新看它到底能不能加载，别一律当成功。
+            log.warning("插件 %s 的目录已存在，检查它能否加载", manifest.id)
+            if self.registry is None:
+                self._warn_incomplete(manifest)
+                return
+            self.registry.refresh()
+            known = [m.id for m in self.registry.manifests()]
+            if manifest.id not in known or self._load_error(manifest.id):
+                self._warn_incomplete(manifest)
+                self.changed.emit()
+                return
+            # 走同一条收尾：set_enabled 写不进磁盘时也要说清楚，不能因为
+            # 「目录早就在」就当成装好了。
+            self._prepare_requires(manifest)
+            return
         except OSError as exc:
-            shutil.rmtree(staging, ignore_errors=True)
             QMessageBox.warning(self, translate("安装失败"), str(exc))
             return
-        manifest.path = target
-        integrity.record(manifest)           # 装好就把每个文件的哈希锚定下来
-        log.info("已安装插件 %s", manifest.id)
-        if self.registry is not None:
-            self.registry.refresh()
+        except Exception as exc:               # noqa: BLE001 - 单个插件失败不能炸窗口
+            # 清单校验、权限、半个坏包……任何一条都只该影响这一个插件。以前
+            # 这里没兜底，异常会一路冒到 Qt 事件循环，用户看到的是「点了没反应」。
+            log.exception("安装插件 %s 失败", manifest.id)
+            self._warn_plain(translate("安装失败"),
+                             "%s: %s" % (type(exc).__name__, exc))
+            return
+
+        log.info("已安装插件 %s（随包目录）", installed.id)
+        self._prepare_requires(installed)
+
+    def _prepare_requires(self, installed) -> None:
+        """把插件依赖的外部程序准备好，再走启用收尾。
+
+        这是「点＋」的一部分：插件功能如果需要另一个程序，用户不该再被送去
+        官网自己找。依赖失败不回滚插件——插件本身是好的，缺的是运行时；
+        转换页会在用到时给出「重新准备」的入口，不必卸载重装。
+
+        收尾放在 ``finally``：启用只跟「插件装好了」有关，跟依赖成没成无关。
+        漏了这一步的后果是插件文件在、卡片却永远停在「启用」，而且没有任何
+        提示——比依赖下载失败更难排查。
+        """
+        try:
+            pending = []
+            for requirement in getattr(installed, "requires", ()):
+                if not requirement.applies():
+                    log.info("插件 %s 的依赖 %s 不适用于当前系统，跳过",
+                             installed.id, requirement.id)
+                    continue
+                if runtime.executable(requirement.id) is not None:
+                    log.info("插件 %s 的依赖 %s 已就绪，跳过下载",
+                             installed.id, requirement.id)
+                    continue
+                pending.append(requirement)
+            if pending:
+                # 导入放在这里：只有安装插件时才需要这套下载 UI，启动路径不必
+                # 把 requests + 进度条都拉进来。
+                from .prepare import prepare_requirement
+                for requirement in pending:
+                    path = prepare_requirement(self, requirement)
+                    if path is None:
+                        log.warning("插件 %s 的依赖 %s 没有准备好",
+                                    installed.id, requirement.id)
+        except Exception:                     # noqa: BLE001 - 收尾必须走到
+            log.exception("准备插件 %s 的依赖时出错", installed.id)
+        finally:
+            self._after_install(installed)
+
+    def _import_package(self) -> None:
+        """导入用户自己打包的插件（.zip）。
+
+        先解到暂存目录、确认权限，用户点「导入」之后才落地；取消等于什么都没
+        发生。落地与完整性登记走 `importer.Package.commit()`，和随包安装同一套。
+        """
+        path, _selected = QFileDialog.getOpenFileName(
+            self, translate("选择插件包"), "", "ZIP (*.zip)")
+        if not path:
+            return
+        try:
+            self._import_file(Path(path))
+        except Exception as exc:          # noqa: BLE001
+            # 槽函数里逃出去的异常在打包后既没有 stderr 也没有日志：
+            # 用户看到的是「选完 zip 什么都没发生」。这里必须兜住。
+            log.exception("导入插件时出现未预期的异常：%s", path)
+            self._warn_plain(translate("导入失败"),
+                             "%s: %s" % (type(exc).__name__, exc))
+
+    def _import_file(self, path: Path) -> None:
+        try:
+            package = importer.inspect(path)
+        except importer.PluginImportError as exc:
+            self._warn_plain(translate("导入失败"), str(exc))
+            return
+        try:
+            if not self._confirm_import(package.manifest):
+                return
+            installed = package.commit()
+        except importer.PluginImportError as exc:
+            self._warn_plain(translate("导入失败"), str(exc))
+            return
+        finally:
+            package.discard()
+        log.info("已导入插件 %s", installed.id)
+        self._after_install(installed)
+
+    def _warn_plain(self, title: str, text: str) -> None:
+        """弹一条纯文本警告：消息里可能带着压缩包里的**未受信**文件名。"""
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text, parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.exec()
+
+    def _confirm_import(self, manifest) -> bool:
+        """装之前把权限逐条摆出来：插件和宿主同进程，这一步不能省。"""
+        lines = manifest.permission_lines()
+        detail = "\n".join("· " + line for line in lines) or "不需要额外权限"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(translate("导入插件"))
+        # 名字和权限都来自压缩包里的清单，是**未受信**文本。按富文本渲染的话，
+        # 一个叫 `<b>…` 的插件就能改这张对话框的样子（甚至塞进链接）。
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("%s %s" % (manifest.name, manifest.version))
+        box.setInformativeText(
+            "%s\n\n插件代码在本程序内运行，只导入你信任的来源。" % detail)
+        ok = box.addButton(translate("导入"), QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(translate("取消"),
+                              QMessageBox.ButtonRole.RejectRole)
+        # 默认按钮落在「取消」：回车不该等于同意运行一段陌生代码。
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def _after_install(self, installed) -> None:
+        """装完统一收尾：启用、刷新、把「装好但没加载」说清楚。"""
+        if self.registry is None:
+            # 插件框架整体没起来（日志里有原因）。文件确实落地了，但既不会
+            # 加载、也没有「启用」可点——不说清楚的话，用户会以为装成功了。
+            self._warn_plain(
+                translate("装好了，但插件系统没起来"),
+                translate("%s 的文件已经装好，但插件系统这次没能启动，"
+                          "它暂时不会出现。请重启本程序再看。" % installed.name))
+            self.changed.emit()
+            return
+        saved = self.registry.set_enabled(installed.id, True)
+        self.registry.refresh()
+        if not saved:
+            box = QMessageBox(
+                QMessageBox.Icon.Warning, translate("装好了，但没能启用"),
+                translate("%s 的代码已经装好，但启用状态写不进磁盘（可能是主密钥"
+                          "不可用）。它暂时不会出现，请在卡片上点「启用」重试。"
+                          % installed.name))
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.exec()
+        elif self._load_error(installed.id):
+            # 文件装上了、也标成启用了，但 registry 拒绝加载（完整性校验没过、
+            # 字节码清不掉……）。不吭声的话用户只会看到「装好了」却什么都没有。
+            self._warn_incomplete(installed)
         self.changed.emit()
+
+    def _load_error(self, plugin_id: str) -> str:
+        """registry 里这个插件的加载错误；没有就返回空串。"""
+        return _load_failure(self.registry, plugin_id)
+
+    def _warn_incomplete(self, manifest) -> None:
+        box = QMessageBox(
+            QMessageBox.Icon.Warning, translate("没能装好"),
+            translate("%s 的文件在，但加载不了：%s\n\n"
+                      "请到插件卡片上卸载后重装。" %
+                      (manifest.name, self._load_error(manifest.id) or "原因未知")))
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.exec()
+
+    def _catalog_card(self, manifest) -> QFrame:
+        """未安装的插件：整张卡只有一个动作——「＋」装它。"""
+        card = QFrame()
+        card.setObjectName("ccard")
+        card.setStyleSheet(
+            "QFrame#ccard { background: transparent; border: 1px dashed __INK28__;"
+            " border-radius: 10px; }")
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(12, 10, 10, 10)
+        layout.setSpacing(8)
+
+        text = QVBoxLayout()
+        text.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(_label(manifest.name, 9, weight=QFont.Weight.DemiBold))
+        top.addWidget(_muted(manifest.version, 8))
+        top.addStretch(1)
+        text.addLayout(top)
+        if manifest.description:
+            desc = _muted(manifest.description, 8)
+            desc.setWordWrap(True)
+            text.addWidget(desc)
+        layout.addLayout(text, 1)
+
+        plus = QPushButton("＋")
+        plus.setFixedSize(26, 26)
+        plus.setCursor(Qt.CursorShape.PointingHandCursor)
+        plus.setToolTip(translate("安装"))
+        plus.setStyleSheet(
+            "QPushButton { color: __ACCENT__; background: transparent;"
+            " border: 1px solid __INK28__; border-radius: 13px;"
+            " font-size: 14px; padding: 0 0 1px 0; }"
+            "QPushButton:hover { color: #FFFFFF; background: __ACCENT__;"
+            " border-color: __ACCENT__; }"
+            "QPushButton:pressed { background: __INK30__; }")
+        plus.clicked.connect(
+            lambda _=False, m=manifest: self._install_from_catalog(m))
+        layout.addWidget(plus, 0, Qt.AlignmentFlag.AlignTop)
+        return card
 
     def _card(self, manifest) -> QFrame:
         card = QFrame()
@@ -642,6 +875,13 @@ class PluginsPage(Page):
             desc = _muted(manifest.description, 8)
             desc.setWordWrap(True)
             layout.addWidget(desc)
+        problem = self._load_error(manifest.id)
+        if problem:
+            # 卡片看起来正常、插件却从没被加载过，是最容易让人以为「程序坏了」
+            # 的状态；把 registry 拒绝加载的原因直接写出来。
+            note = _label(translate("加载失败：%s" % problem), 7.5, theme.WARN)
+            note.setWordWrap(True)
+            layout.addWidget(note)
         return card
 
     def _toggle_plugin(self, manifest, enable: bool) -> None:
@@ -656,7 +896,17 @@ class PluginsPage(Page):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         if self.registry is not None:
-            self.registry.set_enabled(manifest.id, enable)
+            if not self.registry.set_enabled(manifest.id, enable):
+                # 写不进磁盘时内存已经回滚，别让界面显示成「已停用」骗人：
+                # 用户以为关掉了插件，重启后它照常加载。
+                box = QMessageBox(QMessageBox.Icon.Warning, translate("没能保存"),
+                                  translate("插件状态写不进磁盘（可能是主密钥不可用）。"
+                                            "这次改动没有生效。"))
+                box.setTextFormat(Qt.TextFormat.PlainText)
+                box.exec()
+                self.registry.refresh()
+                self.changed.emit()
+                return
             self.registry.refresh()
         self.changed.emit()
 
@@ -689,6 +939,22 @@ class PluginsPage(Page):
         self.changed.emit()
 
 
+def _load_failure(registry, plugin_id: str) -> str:
+    """registry 里这个插件的加载错误；没有（或没装）就返回空串。"""
+    if registry is None:
+        return ""
+    try:
+        for entry in registry.entries():
+            if entry.manifest.id == plugin_id:
+                return str(getattr(entry, "error", "") or "")
+    except Exception as exc:     # noqa: BLE001 - 查错误信息不该反过来炸界面
+        # 返回空串等于告诉调用方「这个插件没问题」。读不到状态本身就是问题，
+        # 得让调用方没法把它当成正常。
+        log.warning("读取插件 %s 的加载状态失败", plugin_id, exc_info=True)
+        return "读不到插件状态：%s" % type(exc).__name__
+    return ""
+
+
 class PluginHostPage(Page):
     """插件声明的视图：把 read_view() 返回的 items 渲染成卡片。"""
 
@@ -697,27 +963,44 @@ class PluginHostPage(Page):
         self.registry = registry
         self.rows: list = []
 
+    @staticmethod
+    def _open_external(url: str) -> None:
+        if not QDesktopServices.openUrl(QUrl(url)):
+            # 卡片看起来能点、点了却什么都不发生，是最难自己排查的一种失败。
+            log.warning("打不开插件给出的链接：%s", url)
+
     def show_plugin(self, plugin_id: str, name: str = "") -> None:
         self.clear()
         self.rows = []
         self.title.setText(name or plugin_id)
-        self.subtitle.setText("来自插件 %s" % plugin_id)
+        self.subtitle.setText("")
 
         views = []
         if self.registry is not None:
             try:
                 views = [v for v in self.registry.views() if v["plugin"] == plugin_id]
-            except Exception:
+            except Exception:          # noqa: BLE001
+                log.warning("取插件 %s 的视图失败", plugin_id, exc_info=True)
                 views = []
         if not views:
-            self.body.addWidget(EmptyState(
-                "这个插件没有界面", "它可能在后台提供数据，或者还没加载起来。"))
+            # 三种「没东西可显示」要分开说，否则用户会以为插件本来就这样：
+            # 加载失败 / 被停用 / 真的没声明视图。
+            error = _load_failure(self.registry, plugin_id)
+            if error:
+                self.body.addWidget(EmptyState("插件没加载起来", error))
+            elif (self.registry is not None
+                  and not self.registry.is_enabled(plugin_id, default=True)):
+                self.body.addWidget(EmptyState(
+                    "插件已停用", "到插件中心把它启用，再回到这里"))
+            else:
+                self.body.addWidget(EmptyState("这个插件没有界面", ""))
             self.body.addStretch(1)
             return
 
         try:
             payload = self.registry.read_view(plugin_id, views[0]["id"])
         except Exception as exc:
+            log.exception("插件 %s 的视图读不出来", plugin_id)
             self.body.addWidget(EmptyState(
                 "插件没加载起来", "%s: %s" % (type(exc).__name__, exc)))
             self.body.addStretch(1)
@@ -743,7 +1026,7 @@ class PluginHostPage(Page):
                           str(item.get("badge", "")),
                           interactive=external)
             if external:
-                row.clicked.connect(lambda u=url: QDesktopServices.openUrl(QUrl(u)))
+                row.clicked.connect(lambda u=url: self._open_external(u))
             self.rows.append(row)
             self.body.addWidget(row)
         self.body.addStretch(1)
@@ -805,7 +1088,7 @@ class Shell(QWidget):
         self.today.refresh_requested.connect(self._request_refresh)
         self.today.login_requested.connect(self._request_login)
         self.today.detail_requested.connect(self._open_assignment)
-        self.courses = CoursesPage()
+        self.courses = AgendaPage()
         self.assignments = AssignmentsPage()
         self.assignments.detail_requested.connect(self._request_detail)
         self.assignments.submit_requested.connect(self._request_submit)
@@ -824,9 +1107,11 @@ class Shell(QWidget):
         self.settings_page.logged_out.connect(lambda _mode: self._request_refresh())
         self.settings_page.export_requested.connect(self.export_requested.emit)
         self.plugin_page = PluginHostPage(self.registry)
+        self.convert = ConvertPage(self.registry, self._settings)
 
         for page in (self.today, self.courses, self.assignments, self.messages,
-                     self.plugins, self.settings_page, self.plugin_page):
+                     self.plugins, self.settings_page, self.plugin_page,
+                     self.convert):
             self.stack.addWidget(page)
         self._pages = {"today": self.today, "courses": self.courses,
                        "assign": self.assignments, "messages": self.messages,
@@ -866,16 +1151,32 @@ class Shell(QWidget):
         super().paintEvent(event)
 
     # ---------------------------------------------------------------- 组装
-    def _placeholder(self, title: str, hint: str) -> Page:
-        page = Page(title, "")
-        page.body.addWidget(EmptyState(hint, "这次先把外壳和今天、消息、插件中心做出来。"))
-        page.body.addStretch(1)
-        return page
-
     def _reload_plugins(self) -> None:
         manifests = self.plugins.installed()
         self.sidebar.set_plugins([(m.id, m.name) for m in manifests])
         self.plugins.refresh()
+        # 正停在一个被卸载/停用的插件页上时，别把用户留在一张空页里。
+        if self._current_key.startswith("plugin:"):
+            current = self._current_key.split(":", 1)[1]
+            if current not in {m.id for m in manifests}:
+                self.open_page("plugins")
+
+    def _plugin_view(self, plugin_id: str) -> tuple[str, str]:
+        """第一个视图的 (类型, id)；决定点开插件时用哪张页面。
+
+        插件加载失败时 `views()` 里根本没有它，这里返回空——调用方会退回
+        `PluginHostPage`（插件托管页，不是插件中心），由它把 `entry.error`
+        摆出来，不会显示成「没有界面」。
+        """
+        if self.registry is None:
+            return "", ""
+        try:
+            views = [v for v in self.registry.views() if v["plugin"] == plugin_id]
+        except Exception:                  # noqa: BLE001 - 插件坏了别拖垮导航
+            return "", ""
+        if not views:
+            return "", ""
+        return str(views[0].get("kind") or ""), str(views[0].get("id") or "")
 
     def _request_refresh(self) -> None:
         if callable(self._on_refresh):
@@ -1023,13 +1324,21 @@ class Shell(QWidget):
                 if manifest.id == plugin_id:
                     name = manifest.name
                     break
-            self.plugin_page.show_plugin(plugin_id, name)
-            self.stack.setCurrentWidget(self.plugin_page)
+            kind, view_id = self._plugin_view(plugin_id)
+            if kind == "convert":
+                # 转换页是宿主实现的：界面、进度、进程都在这儿，插件只给格式表。
+                self.convert.set_plugin(plugin_id, view_id)
+                page = self.convert
+            else:
+                self.plugin_page.show_plugin(plugin_id, name)
+                page = self.plugin_page
+            self.stack.setCurrentWidget(page)
             self._current_key = key
-            localize_widget(self.plugin_page)
+            localize_widget(page)
             return
         page = self._pages.get(key)
         if page is None:
+            log.warning("导航到未知页面：%s", key)
             return
         self.sidebar.set_active(key)
         self.stack.setCurrentWidget(page)
@@ -1073,8 +1382,7 @@ class Shell(QWidget):
             row.clicked.connect(slot)
             page.results_box.addWidget(row)
         if not hits and not actions:
-            page.results_box.addWidget(
-                EmptyState("没有匹配的条目", "换个关键词，或清空搜索框。"))
+            page.results_box.addWidget(EmptyState("没有匹配的条目", ""))
         page.results.show()
 
     # ---------------------------------------------------------------- 数据
@@ -1109,7 +1417,7 @@ class Shell(QWidget):
             index.append(("作业", assignment.title, assignment.course_name,
                           "assign", assignment.html_url))
         for lesson in snap.lessons_week or snap.lessons:
-            index.append(("课程", lesson.title,
+            index.append(("日程", lesson.title,
                           " ".join(x for x in (lesson.location, lesson.teacher) if x),
                           "courses", ""))
         for notice in snap.notices:
@@ -1117,7 +1425,7 @@ class Shell(QWidget):
                           "messages", notice.url))
         for grade in snap.grades:
             index.append(("成绩", grade.name, _score_text(grade), "messages", ""))
-        for key, target in (("今天", "today"), ("课程", "courses"), ("作业", "assign"),
+        for key, target in (("今天", "today"), ("日程", "courses"), ("作业", "assign"),
                             ("消息", "messages"), ("插件中心", "plugins"),
                             ("设置", "settings")):
             index.append(("页面", key, "", target, ""))

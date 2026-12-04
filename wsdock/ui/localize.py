@@ -22,10 +22,42 @@ _BASE = {pair[0]: pair[1] for pair in i18n._TABLE.values()}
 
 _EN = {
     "今天": "Today", "明天": "Tomorrow", "作业": "Homework", "课程": "Courses",
+    "日程": "Schedule", "＋ 新建日程": "+ New event", "新建日程": "New event",
+    "标题": "Title", "地点": "Location", "取消": "Cancel", "保存": "Save",
+    "删除日程": "Delete event", "还不能保存": "Cannot save yet",
+    "本周没有安排": "Nothing this week",
+    "统一身份认证": "Single sign-on",
+    "文件转换": "File converter", "导入…": "Import…", "导入": "Import",
+    "把文档、图片和媒体转成别的格式。":
+        "Convert documents, images and media between formats.",
+    "添加文件": "Add files", "开始": "Start", "停止": "Stop",
+    "转为": "Convert to", "输出到": "Output", "更改": "Change",
+    "选择": "Choose", "选择文件": "Choose files",
+    "选择输出目录": "Choose output folder",
+    "选择 filee-cli.exe": "Choose filee-cli.exe",
+    "获取": "Get", "更换": "Change",
+    "打不开浏览器": "Cannot open browser",
+    "转换程序还没准备好": "Converter is not ready",
+    "转换程序还是用不了": "Converter still does not work",
+    "重新准备": "Prepare again",
+    "没法自动准备": "Cannot prepare automatically",
+    "这个插件没有声明可自动下载的依赖，请到插件中心卸载后重新安装。":
+        "This plugin does not declare a downloadable dependency. "
+        "Uninstall it from the plugin center and install it again.",
+    "「文件转换」需要 Filee，但它现在不可用。\n\n"
+    "可以现在重新下载并配置，或者到插件中心卸载后重装这个插件。":
+        "File converter needs Filee, but it is not available.\n\n"
+        "You can download and set it up again now, or reinstall the plugin "
+        "from the plugin center.",
+    "正在停下…": "Stopping…",
+    "这个系统用不了": "Not available on this system",
+    "选择插件包": "Choose plugin package", "导入插件": "Import plugin",
+    "导入失败": "Import failed", "不需要额外权限": "No extra permissions",
+    "还没有添加文件": "No files yet", "没有找到 Filee": "Filee not found",
+    "等待": "Waiting", "转换中": "Converting", "完成": "Done",
+    "失败": "Failed", "已取消": "Cancelled",
     "消息": "Messages", "设置": "Settings", "插件": "Plugins", "插件中心": "Plugins",
-    "搜索…": "Search…",
-    "搜索课程、作业、消息、设置，或直接输入动作":
-        "Search courses, homework, messages, settings, or an action",
+    "搜索…": "Search…", "搜索": "Search",
     "刷新": "Refresh", "刷新数据": "Refresh data", "同步": "Sync",
     "登录": "Sign in", "登出": "Sign out", "重新登录": "Sign in again",
     "登录 Canvas": "Sign in to Canvas", "登录 AMS": "Sign in to AMS",
@@ -33,72 +65,37 @@ _EN = {
     "账号设置": "Account settings", "账号、外观、提醒、更新": "Account, appearance, reminders, updates",
     "账号": "Account", "常规": "General", "形象": "Character", "高级": "Advanced",
     "主题": "Theme", "语言": "Language", "外观": "Appearance",
-    "窗口与外观": "Window & appearance", "大小": "Size",
+    "窗口与外观": "Window & appearance", "大小": "Size", "字号": "Text size",
+    "小": "Small", "中": "Medium", "大": "Large",
     "人物背后的柔光": "Glow behind character", "右上角状态点": "Status dot",
     "角标内容": "Badge content", "悬浮球层级": "Ball layer",
     "显示悬浮球": "Show floating ball",
-    "只控制悬浮球；主窗口始终是普通应用窗口。":
-        "Only affects the floating ball; the main window stays a normal app window.",
-    "关掉后主窗口和托盘继续工作，球不再出现。":
-        "The main window and tray keep working; the ball stays hidden.",
-    "拖动后立即应用到悬浮球。": "Applied to the ball immediately.",
-    "默认关闭；打开后球后面会有一圈柔光。":
-        "Off by default; adds a soft glow behind the character.",
-    "有临期作业时显示红/橙点。": "Shows a red/orange dot when homework is due soon.",
     "刷新间隔": "Refresh interval",
-    "后台拉取 Canvas / AMS 的频率。": "How often Canvas / AMS are fetched.",
     "开机自动启动": "Start with Windows",
-    "登录 Windows 后在托盘里运行。": "Runs in the tray after you sign in to Windows.",
     "语言": "Language", "中文": "Chinese",
-    "部分页面文案需要重启后完全生效。": "Some page text needs a restart to update.",
     "登录方式": "Sign-in method", "用内置窗口登录": "Use embedded login window",
-    "推荐。密码只输在学校页面上，程序只保存会话 cookie。":
-        "Recommended. The password is typed on the school page; only session cookies are stored.",
-    "只有关闭内置登录时才需要手工粘贴。":
-        "Only needed when embedded login is off.",
-    "从浏览器开发者工具复制；同样只在关闭内置登录时使用。":
-        "Copy from the browser devtools; also only used when embedded login is off.",
-    "本机设置、归档、提醒和日志都加密保存。":
-        "Settings, archive, reminders and logs are encrypted on this machine.",
     "检查更新": "Check for updates", "更新": "Updates", "版本": "Version",
     "打开下载页": "Open download page", "导出诊断日志": "Export diagnostic log",
-    "日志默认是密文；只有导出时才解密。":
-        "Logs are encrypted by default; only exported copies are decrypted.",
     "诊断日志": "Diagnostic log", "测试": "Test",
     "关于": "About",
     "数据": "Data", "显示范围": "Range",
     "「更早」阈值": "“Older” threshold", "「更晚」阈值": "“Later” threshold",
     "仅提醒、不用交的作业": "Reminders only (nothing to submit)",
     "逾期超过一周的作业": "Homework overdue by more than a week",
-    "按截止时间排": "Sorted by due time",
-    "待交清单、详情与提交": "Pending list, details and submission",
     "导出 .ics": "Export .ics", "导出课表": "Export timetable",
-    "把本周课表和作业导出到下载目录。":
-        "Export this week’s timetable and homework to Downloads.",
     "提醒": "Reminders", "上课提醒": "Class reminders", "每日早报": "Daily brief",
-    "每天第一条刷新报今天几节课、几个截止。":
-        "The first refresh each day reports today’s classes and deadlines.",
-    "勿扰时段": "Quiet hours", "这段时间内不弹提醒。": "No reminders during this window.",
-    "随包功能": "Bundled features", "已安装插件": "Installed plugins",
-    "随包": "Bundled", "安装插件…": "Install plugin…", "浏览插件": "Browse plugins",
-    "安装、权限与卸载": "Install, permissions and removal",
-    "还没有安装插件": "No plugins installed",
-    "图书馆、场地预约这些会做成插件，装完才出现在左栏。":
-        "Library and room booking will be plugins; they appear in the sidebar after install.",
-    "还没有插件": "No plugins yet", "启用": "Enable", "停用": "Disable",
+    "勿扰时段": "Quiet hours",
+    "已安装插件": "Installed plugins", "未安装插件": "Available plugins",
+    "随包": "Bundled", "还没有安装插件": "No plugins installed",
+    "没有可安装的插件": "Nothing left to install",
+    "启用": "Enable", "停用": "Disable",
     "卸载": "Uninstall", "process 暂不支持": "process mode not supported",
     "保存附件": "Save attachment", "下载": "Download", "开始下载…": "Downloading…",
     "打开": "Open", "查看": "View", "完成": "Done", "动作": "Action",
     "全部": "All", "通知": "Notices", "公告": "Announcements", "成绩": "Grades",
     "邮件": "Mail", "消息": "Messages",
     "全部标为已读": "Mark all read",
-    "邮件、通知、公告与成绩": "Mail, notices, announcements and grades",
-    "邮件、通知、公告与成绩，按时间排在一起":
-        "Mail, notices, announcements and grades, ordered by time",
     "打开网页版邮箱": "Open webmail", "邮箱在网页版打开": "Mail opens in the browser",
-    "邮件不进应用：未读与摘要等学校接口开放后再进来，回复和附件下载留在浏览器里，凭据不经过这个程序。":
-        "Mail stays in the browser: unread counts and previews need a school API. "
-        "Replies and attachments stay there; credentials never pass through this app.",
     "暂无成绩": "No grade yet", "当前 %.1f": "Current %.1f",
     "这门课还没有分项成绩。": "No graded items for this course yet.",
     "这条消息没有正文。": "This message has no body.",
@@ -112,41 +109,28 @@ _EN = {
     "也可以把文件拖进来。提交会覆盖旧提交。":
         "You can also drop files here. Submitting replaces the previous submission.",
     "选择要提交的文件": "Choose files to submit",
-    "选择插件目录": "Choose plugin folder",
     "从左边选一条作业": "Pick homework on the left",
-    "说明、附件、课程文件和提交都会显示在这里。":
-        "Instructions, attachments, course files and submission appear here.",
     "附件": "Attachments", "课程文件": "Course files", "说明": "Instructions",
     "老师没有写说明。": "No instructions from the teacher.",
     "这个作业只能在 Canvas 网页里提交。": "This assignment can only be submitted on Canvas.",
     "在 Canvas 打开": "Open in Canvas",
     "已交": "Submitted", "已逾期": "Overdue", "进行中": "In progress",
     "正在进行": "In progress", "无截止时间": "No due date", "无标题": "Untitled",
-    "本周课表": "This week", "本周没有课": "No classes this week",
-    "本周 %d 节 · 今天 %d 节": "%d classes this week · %d today",
-    "课表还没同步": "Timetable not synced", "连上 AMS 后，这里会按周显示。":
-        "Connect AMS to see the week here.",
+    "本周没有安排": "Nothing this week",
+    "本周 %d 项 · 今天 %d 项": "%d items this week · %d today",
+    "课表还没同步": "Timetable not synced",
     "课表里没有明天的安排": "No classes tomorrow",
     "今天没有课": "No classes today", "今天没有课了": "No more classes today",
     "今天没课": "No classes today", "今天没有更多课": "No more classes today",
     "下一节": "Next", "现在": "Now", "第 %d 节": "Period %d",
     "第 %d 节 · %s": "Period %d · %s",
-    "还没同步": "Not synced yet", "连上之后这里才有消息。":
-        "Messages appear here once connected.",
+    "还没同步": "Not synced yet",
     "这一类还没有内容": "Nothing in this category",
-    "换个标签看看。": "Try another tab.",
-    "没有匹配的条目": "No matches", "换个关键词，或清空搜索框。":
-        "Try another keyword, or clear the search box.",
-    "还没有插件": "No plugins yet",
+    "没有匹配的条目": "No matches",
     "这个插件没有界面": "This plugin has no UI",
-    "它可能在后台提供数据，或者还没加载起来。":
-        "It may provide data in the background, or it failed to load.",
     "插件没加载起来": "Plugin failed to load",
-    "来自插件 %s": "From plugin %s",
     "没有内容": "No content",
     "没有待交作业": "Nothing to submit",
-    "Canvas 里要求提交的作业会出现在这里。":
-        "Assignments that require submission on Canvas appear here.",
     "没有待交的作业": "Nothing due",
     "待交 0 项": "Nothing to submit",
     "待交 %d 项 · 暂无截止": "%d to submit · no due date",
@@ -182,21 +166,13 @@ _EN = {
     "开机自启动设置失败：%s": "Could not change startup setting: %s",
     "日志已导出到 %s": "Log exported to %s",
     "插件注册表没起来：%s": "Plugin registry failed: %s",
-    "插件索引还没接上：现在用「安装插件…」从本地目录装，装完会出现在左栏和上面的列表里。":
-        "The plugin index is not connected yet. Use “Install plugin…” from a local folder; "
-        "it will appear in the sidebar and list.",
     "插件会在主进程内以当前 Windows 用户的身份运行 Python 代码，权限 API 不等于沙箱。只开启你信任来源的插件。":
         "Plugins run Python in the main process as your Windows user. Permission APIs are not a "
         "sandbox; only enable plugins you trust.",
     "第三方插件默认关闭；开启前必须再确认一次「以你的身份运行」。":
         "Third-party plugins are off by default; enabling requires confirming they run as you.",
-    "不申请任何权限": "No permissions requested",
     "已安装 = 随包插件 + 用户目录里的插件。":
         "Installed = bundled plugins + plugins in the user folder.",
-    "装了才出现在左栏；不装就不占位置，也不碰对应系统":
-        "Only appears in the sidebar when installed; nothing else is touched.",
-    "把 7 个状态的 PNG 放进一个文件夹后导入。":
-        "Put the 7 state PNGs in one folder, then import it.",
     "这个文件夹里没有 idle.png，不能作为形象。":
         "This folder has no idle.png, so it cannot be used as a character.",
     "自定义形象": "Custom character", "导入形象…": "Import character…",
@@ -267,7 +243,7 @@ _PATTERNS = (
     (re.compile(r"^第 (\d+) 节 · (.+)$"), _fmt("Period %s · %s")),
     (re.compile(r"^待交 (\d+) 项 · 暂无截止$"), _fmt("%s to submit · no due date")),
     (re.compile(r"^待交 (\d+) 项 · 最近 (\d+) 天$"), _fmt("%s to submit · soonest in %s days")),
-    (re.compile(r"^本周 (\d+) 节 · 今天 (\d+) 节$"), _fmt("%s classes this week · %s today")),
+    (re.compile(r"^本周 (\d+) 项 · 今天 (\d+) 项$"), _fmt("%s items this week · %s today")),
     (re.compile(r"^(\d+) 个$"), _item_count),
     (re.compile(r"^(\d+) 个页面$"), _page_count),
     (re.compile(r"^(\d+) 项$"), _item_count),
@@ -287,6 +263,17 @@ _PATTERNS = (
     (re.compile(r"^卸载 (.+)$"), _fmt("Uninstall %s")),
     (re.compile(r"^启用 (.+)$"), _fmt("Enable %s")),
     (re.compile(r"^安装 (.+)$"), _fmt("Install %s")),
+    (re.compile(r"^正在下载 (.+)…$"), _fmt("Downloading %s…")),
+    (re.compile(r"^正在下载 (.+)…\n([\d.]+) / ([\d.]+) MB$"),
+     _fmt("Downloading %s…\n%s / %s MB")),
+    (re.compile(r"^准备 (.+)$"), _fmt("Preparing %s")),
+    (re.compile(r"^没能准备好 (.+)$"), _fmt("Could not prepare %s")),
+    (re.compile(r"^(.+) 没有提供当前系统的版本。$"),
+     _fmt("%s is not available for this system.")),
+    (re.compile(r"^程序已经下载到 (.+)，但启动检测没有通过。"
+                r"可能是安全软件拦截，或系统架构不匹配。$"),
+     _fmt("Downloaded to %s, but the startup check failed. A security tool "
+          "may be blocking it, or the architecture does not match.")),
     (re.compile(r"^来自插件 (.+)$"), _fmt("From plugin %s")),
     (re.compile(r"^导出失败：(.+)$"), _fmt("Export failed: %s")),
     (re.compile(r"^导入失败：(.+)$"), _fmt("Import failed: %s")),
