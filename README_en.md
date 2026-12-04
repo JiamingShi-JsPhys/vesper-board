@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.1.0-beta.7" src="https://img.shields.io/badge/version-1.1.0--beta.7-1f6feb">
+  <img alt="Version 1.1.0-beta.8" src="https://img.shields.io/badge/version-1.1.0--beta.8-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -79,26 +79,26 @@ You need **Windows 10 / 11** or a 64-bit Linux desktop. macOS has an unsigned Ap
 
 ### Windows
 
-- **Installer**: run `VesperBoard-1.1.0-beta.7-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
+- **Installer**: run `VesperBoard-1.1.0-beta.8-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
   It reads the installed version from the registry first: **an older install is upgraded in place**
   (login sessions, settings and conversion history live in `%LOCALAPPDATA%\VesperBoard` and are
   left alone), and the install location can be changed to another drive in the wizard. Running
   the same version again is treated as a repair.
   The installer is not code-signed, so SmartScreen may warn; choose "More info" → "Run anyway".
-- **Portable**: unzip `VesperBoard-1.1.0-beta.7-win-x64.zip`, open the `VesperBoard` folder and run `VesperBoard.exe`.
-- **Silent**: `VesperBoard-1.1.0-beta.7-setup.exe /S` reuses the previous folder and keeps data;
+- **Portable**: unzip `VesperBoard-1.1.0-beta.8-win-x64.zip`, open the `VesperBoard` folder and run `VesperBoard.exe`.
+- **Silent**: `VesperBoard-1.1.0-beta.8-setup.exe /S` reuses the previous folder and keeps data;
   pick a folder with `/S /D=D:\Apps\VesperBoard` (`/D` must be last and unquoted).
 
 ### Linux
 
-- Unzip `VesperBoard-1.1.0-beta.7-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
+- Unzip `VesperBoard-1.1.0-beta.8-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
   The archive keeps symlinks: extract with `unzip`, `bsdtar` or a file manager that
   preserves them. Python's `zipfile` writes the links as text files and the app will not start.
 - Or install the `.deb` produced by `packaging/build_deb.sh`.
 
 ### macOS
 
-Download `VesperBoard-v1.1.0-beta.7-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
+Download `VesperBoard-v1.1.0-beta.8-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
 
 - The `.app` is **unsigned and not notarised**: on first launch Gatekeeper blocks it —
   right-click → Open → Open, or run `xattr -dr com.apple.quarantine "Vesper Board.app"`.
@@ -147,6 +147,12 @@ You can still paste a Canvas personal access token under Account (the old way), 
 - The embedded browser (QtWebEngine) keeps cookies in memory. Old plaintext cookie databases are removed at startup. Chromium's own profile may still contain cache and site data; delete `web-profile/` and `web-cache/` if that matters to you.
 - The uninstaller's "also delete local data" option removes `%LOCALAPPDATA%\VesperBoard` and the pre-rename `%LOCALAPPDATA%\WestlakeDock`.
 - Token scope: a Canvas personal access token is not scoped — it equals your account's full API permissions. Do not copy it into cloud drives, chats or screenshots.
+- **Updates are checked twice**: the installer's sha256 must match both the GitHub API and a
+  `SHA256SUMS.txt.sig` signed with an offline Ed25519 key whose public half ships inside the app.
+  A missing or invalid signature, or a disagreement between the two sources, stops the download
+  before anything runs. Update requests ignore system proxies and custom CAs, follow redirects
+  one hop at a time and only accept port 443 — otherwise "the hash matches" proves nothing.
+- The installer is **not** Authenticode-signed yet, so Windows does not show a publisher.
 - The audit trail lives in [docs/security-audit.md](docs/security-audit.md); how to report a vulnerability is in [SECURITY.md](SECURITY.md).
 
 ## FAQ
@@ -159,9 +165,7 @@ You can still paste a Canvas personal access token under Account (the old way), 
 
 **AMS keeps failing** — first check that the timetable opens in a browser, then press "Log in" again in Settings to redo single sign-on.
 
-**The login page is blank** — a stale session cookie from an older build can cause a `canvas ↔ iam` redirect loop. Since 1.0.2 an explicit login starts from a clean in-memory session; if it still happens, open an issue with `dock.log`.
-
-**Uninstall leaves data behind** — the uninstaller stops the running instance first, and the "delete data" option clears both the new and the old data directories.
+**Automatic update fails** — update requests deliberately ignore system proxies (corporate proxies, capture tools and custom root CAs are all bypassed), so they need a direct route to `github.com` and `raw.githubusercontent.com`. When that fails the page offers "Open releases": download the installer in your browser and run it, the result is identical.
 
 ## Development
 

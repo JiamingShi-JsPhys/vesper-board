@@ -16,27 +16,30 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QProcess, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (
-    QAbstractButton, QButtonGroup, QComboBox, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider,
-    QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressDialog, QPushButton,
+    QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from ... import campus, paths, security, session as session_store, vault
+from ... import campus, paths, security, session as session_store, update_trust, vault
 from ...autostart import is_enabled as autostart_enabled, set_enabled as set_autostart
 from ...i18n import set_language, t
 from ...redact import redact_sensitive_data
 from ...settings import Settings
-from ...version import VERSION, version_line
+from ...version import VERSION, version_line, version_tuple
 from .. import theme
 from ..kit import Page, _hline, _label, _muted
 from ..localize import translate
 from ..updates import (
-    RELEASES_URL, _ConnectionCheck, _UpdateCheck, safe_release_url,
+    RELEASES_URL, _ConnectionCheck, _DownloadUpdate, _ReleaseAssets,
+    _UpdateCheck, safe_release_url,
 )
 from ..skin_picker import SkinPicker
 
@@ -54,23 +57,6 @@ SECTIONS = ("常规", "账号", "作业", "高级")
 # 显示文案与内部键分开：改「常规」这类文案不会把持久化/跳转用的键一起改坏。
 SECTION_KEYS = ("general", "account", "assign", "advanced")
 _RUNNING_CHECKS: set = set()
-
-
-def _version_tuple(text: str) -> tuple[int, ...]:
-    """把 `v1.1.0-beta.3` 解析成可比较的元组，按 SemVer 的先后关系。
-
-    只抽数字是不够的：`1.1.0-beta.3` 和 `1.1.0` 都会变成 `(1, 1, 0)`，
-    结果 beta 用户既看不到 `beta.4`，也看不到正式版发布。这里第 4 位标记
-    「是否正式版」（正式版更大），第 5 位是预发布序号。
-    """
-    raw = str(text or "").strip().lstrip("vV")
-    core, _, rest = raw.partition("-")
-    numbers = [int(x) for x in re.findall(r"\d+", core.split("+", 1)[0])][:3]
-    numbers += [0] * (3 - len(numbers))
-    if not rest:                       # 正式版：同一个号的预发布都排在它前面
-        return (numbers[0], numbers[1], numbers[2], 1, 0)
-    tail = re.findall(r"\d+", rest.split("+", 1)[0])
-    return (numbers[0], numbers[1], numbers[2], 0, int(tail[-1]) if tail else 0)
 
 
 # ---------------------------------------------------------------- 基础控件
@@ -292,6 +278,12 @@ class SettingsPage(Page):
 
         self._check_thread = None
         self._update_thread = None
+        self._release_thread = None
+        self._download_thread = None
+        self._quit_hooked = False
+        self._installing = False
+        self._progress = None
+        self._update_tag = ""
         self._update_url = RELEASES_URL
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -657,7 +649,14 @@ class SettingsPage(Page):
         status_box.setSpacing(6)
         self.update_msg = _muted("", 8)
         self.update_msg.setWordWrap(True)
+        # 状态行会带上版本号与资产名（来自远端 JSON）：按纯文本渲染，
+        # 否则 `<b>` 一类字符能让标签显示成完全不同的东西。
+        self.update_msg.setTextFormat(Qt.TextFormat.PlainText)
         status_box.addWidget(self.update_msg)
+        self.update_install = _pill(t("set.install_update"), self._install_update,
+                                    "primary")
+        self.update_install.hide()
+        status_box.addWidget(self.update_install, 0, Qt.AlignmentFlag.AlignLeft)
         self.update_open = _pill("打开下载页", self._open_releases)
         self.update_open.hide()
         status_box.addWidget(self.update_open, 0, Qt.AlignmentFlag.AlignLeft)
@@ -872,6 +871,7 @@ class SettingsPage(Page):
         thread.finished.connect(self._on_check_finished)
         thread.finished.connect(lambda t=thread: _RUNNING_CHECKS.discard(t))
         thread.finished.connect(thread.deleteLater)
+        self._watch_quit()
         thread.start()
 
     def _on_check_done(self, ok_canvas: bool, ok_ams: bool,
@@ -940,18 +940,66 @@ class SettingsPage(Page):
         except OSError as exc:
             self._set_account_msg("导出失败：%s" % exc, False)
 
+    def _watch_quit(self) -> None:
+        """第一次起后台线程时接上退出钩子。
+
+        QThread 对象在运行中被销毁会直接 abort（PySide 打印
+        "QThread: Destroyed while thread is still running"，打包后就是闪退），
+        所以退出前必须先取消再等一会儿。和 `prepare.shutdown()` 同一套做法。
+        """
+        if self._quit_hooked:
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._stop_workers)
+            self._quit_hooked = True
+
+    def _stop_workers(self) -> None:
+        """退出前尽量把更新线程停住；等不到就交给进程回收，日志留一条。"""
+        workers = [getattr(self, name, None)
+                   for name in ("_download_thread", "_release_thread",
+                                "_update_thread", "_check_thread")]
+        workers = [worker for worker in workers if worker is not None]
+        for worker in workers:
+            try:
+                cancel = getattr(worker, "cancel", None)
+                if callable(cancel):
+                    cancel()
+            except RuntimeError:           # 底层对象已经没了
+                pass
+        # 总共等 8 秒，而不是每个线程各等 8 秒：退出拖太久用户会以为程序卡死。
+        deadline = time.monotonic() + 8.0
+        for worker in workers:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                log.warning("退出时仍有更新线程没停下，转入后台回收")
+                return
+            try:
+                if worker.isRunning() and not worker.wait(int(remaining * 1000)):
+                    log.warning("退出时仍有更新线程没停下，转入后台回收")
+                    return
+            except RuntimeError:
+                continue
+
     def _check_update(self) -> None:
         if self._update_thread is not None and self._update_thread.isRunning():
+            return
+        if self._download_thread is not None and self._download_thread.isRunning():
+            return
+        if self._release_thread is not None and self._release_thread.isRunning():
             return
         self.update_btn.setEnabled(False)
         self.update_btn.setText(t("set.checking"))
         self.update_status.hide()
+        self.update_install.setVisible(False)
         self.update_open.setVisible(False)
         self._update_url = RELEASES_URL
+        self._update_tag = ""
         thread = _UpdateCheck(self)
         self._update_thread = thread
         thread.done.connect(self._on_update_result)
         thread.finished.connect(self._on_update_finished)
+        self._watch_quit()
         thread.start()
 
     def _on_update_finished(self) -> None:
@@ -963,15 +1011,225 @@ class SettingsPage(Page):
     def _on_update_result(self, ok: bool, tag: str, url: str) -> None:
         if ok and tag:
             self._update_url = safe_release_url(url)
-            if _version_tuple(tag) > _version_tuple(VERSION):
+            self._update_tag = tag
+            if version_tuple(tag) > version_tuple(VERSION):
                 self.update_msg.setText(t("set.update_available") % tag)
-                self.update_open.setVisible(True)
+                self.update_install.setVisible(True)
+                self.update_install.setEnabled(True)
+                self.update_install.setText(t("set.install_update"))
+                # 等状态文字先画出来，再问；否则用户先看到弹窗、不知道背景发生了什么。
+                QTimer.singleShot(0, self._ask_install)
             else:
                 self.update_msg.setText(t("set.up_to_date"))
         else:
             self.update_msg.setText(t("set.update_failed"))
             self.update_open.setVisible(True)
         self.update_status.show()
+
+    def _ask_install(self) -> None:
+        if not self._update_tag:
+            return
+        if not paths.is_windows():
+            # 目前只有 Windows 安装包；别让用户下到一个在本机打不开的 exe。
+            self.update_msg.setText(t("set.no_installer"))
+            self.update_open.setVisible(True)
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(t("set.update_title"))
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(t("set.update_ask") % self._update_tag)
+        yes = box.addButton(t("set.install_update"),
+                            QMessageBox.ButtonRole.AcceptRole)
+        no = box.addButton(t("common.cancel"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec()
+        if box.clickedButton() is yes:
+            self._install_update()
+
+    def _install_update(self) -> None:
+        """用户确认后：查资产 → 下载 → 校验 → 交给安装器。"""
+        if not self._update_tag:
+            return
+        if not paths.is_windows():
+            self.update_msg.setText(t("set.no_installer"))
+            self.update_open.setVisible(True)
+            return
+        if self._release_thread is not None and self._release_thread.isRunning():
+            return
+        if self._download_thread is not None and self._download_thread.isRunning():
+            # 已经在下了：再点一次只会白等一轮。
+            return
+        self.update_install.setEnabled(False)
+        self.update_install.setText(t("set.preparing"))
+        self.update_msg.setText(t("set.preparing"))
+        self.update_open.setVisible(False)
+        self.update_status.show()
+        thread = _ReleaseAssets(self._update_tag, self)
+        self._release_thread = thread
+        thread.done.connect(self._on_release_assets)
+        thread.finished.connect(self._on_release_finished)
+        self._watch_quit()
+        thread.start()
+
+    def _on_release_finished(self) -> None:
+        if self.sender() is self._release_thread:
+            self._release_thread = None
+
+    def _on_release_assets(self, ok: bool, info, error: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._release_thread:
+            return
+        if not ok or info is None:
+            self.update_msg.setText(t("set.update_assets_failed") % (error or "未知错误"))
+            self.update_open.setVisible(True)
+            self._reset_install_button()
+            return
+        asset = getattr(info, "asset", None)
+        if asset is None:
+            self.update_msg.setText(t("set.no_installer"))
+            self.update_open.setVisible(True)
+            self._reset_install_button()
+            return
+        if not asset.sha256:
+            # 没有校验值的 exe 不能自动执行：下载链路被劫持时用户不会有机会发现。
+            self.update_msg.setText(t("set.no_checksum"))
+            self.update_open.setVisible(True)
+            self._reset_install_button()
+            return
+        self._start_download(asset)
+
+    def _reset_install_button(self) -> None:
+        self.update_install.setEnabled(True)
+        self.update_install.setText(t("set.install_update"))
+
+    def _start_download(self, asset) -> None:
+        if self._download_thread is not None and self._download_thread.isRunning():
+            # 连点会开第二个下载写同一个 `.part`：一个删文件、一个还在写。
+            return
+        # 文件名自己拼，不用资产名：它来自远端 JSON，`CON`、`NUL`、尾随点、
+        # `..` 之类在 Windows 上会让写入落到意料之外的地方。
+        tag = re.sub(r"[^0-9A-Za-z._-]", "_", self._update_tag or "")[:40]
+        target = paths.data_dir() / "updates" / (
+            "VesperBoard-%s-setup.exe" % (tag or "update"))
+        self._progress = QProgressDialog(
+            t("set.downloading") % 0, t("common.cancel"), 0, 100, self)
+        self._progress.setWindowTitle(t("set.update_title"))
+        self._progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._progress.setMinimumDuration(0)
+        self._progress.setAutoClose(False)
+        self._progress.setAutoReset(False)
+        thread = _DownloadUpdate(asset, target, self)
+        self._download_thread = thread
+        thread.progress.connect(self._on_download_progress)
+        thread.done.connect(self._on_download_done)
+        thread.finished.connect(self._on_download_finished)
+        self._progress.canceled.connect(self._cancel_download)
+        self._progress.show()
+        self._watch_quit()
+        thread.start()
+
+    def _cancel_download(self) -> None:
+        if self._download_thread is not None:
+            self._download_thread.cancel()
+        if self._progress is not None:
+            self._progress.setLabelText(t("set.cancelling"))
+
+    def _on_download_progress(self, done: int, total: int) -> None:
+        if self._progress is None:
+            return
+        percent = min(100, int(done * 100 / total)) if total > 0 else 0
+        self._progress.setValue(percent)
+        self._progress.setLabelText(t("set.downloading") % percent)
+
+    def _on_download_finished(self) -> None:
+        if self.sender() is self._download_thread:
+            self._download_thread = None
+
+    def _on_download_done(self, ok: bool, payload: str) -> None:
+        # 只认当前这条下载线程：取消后重新点「安装」时，旧线程的 done
+        # 可能还在队列里，直接处理会把新进度条关掉。
+        sender = self.sender()
+        if sender is not None and sender is not self._download_thread:
+            return
+        progress, self._progress = self._progress, None
+        if progress is not None:
+            progress.close()
+            progress.deleteLater()
+        if not ok:
+            self.update_msg.setText(t("set.download_failed") % payload)
+            self.update_open.setVisible(True)
+            self._reset_install_button()
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(t("set.update_title"))
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(t("set.install_confirm"))
+        yes = box.addButton(t("set.install_update"),
+                            QMessageBox.ButtonRole.AcceptRole)
+        no = box.addButton(t("common.cancel"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec()
+        if box.clickedButton() is yes:
+            self._run_installer(payload)
+        else:
+            self.update_msg.setText(t("set.update_saved") % payload)
+            self._reset_install_button()
+
+    def _run_installer(self, path_text: str) -> None:
+        if self._installing:
+            # 连点两次会拉起两个安装器，第二个在第一个替换文件时撞上占用。
+            return
+        installer = Path(path_text)
+        if not installer.is_file() or installer.suffix.lower() != ".exe":
+            self._warn(t("set.install_failed") % "找不到安装包")
+            return
+        # 签名存在但验不过（字节被改过、根不受信任、证书过期/吊销）就不执行。
+        # 未签名在当前发布里是正常状态，只记日志——我们没有证书，不能拿它
+        # 当门禁，否则等于关掉自动更新。
+        if not update_trust.allows_install(update_trust.inspect(installer)):
+            message = t("set.install_untrusted")
+            self.update_msg.setText(message)
+            self.update_open.setVisible(True)
+            self.update_status.show()
+            self._reset_install_button()
+            self._warn(message)
+            return
+        try:
+            self.settings.save()
+        except OSError:
+            # 设置写不进磁盘不该阻止安装；安装器不碰用户数据，重启后会再读。
+            log.warning("安装前保存设置失败", exc_info=True)
+        # /S 静默安装；/NOAUTOSTART=1 保留用户原来的开机启动选择；
+        # /RESTART=1 由新的安装器在文件替换完成后拉起新版本，避免单实例锁
+        # 把「自己启动自己」挡掉；/APPDIR= 把当前安装目录明确带过去，安装器
+        # 不用去信 HKCU 里的 InstallLocation（那是同用户可以随便写的）。
+        args = ["/S", "/NOAUTOSTART=1", "/RESTART=1"]
+        if getattr(sys, "frozen", False):
+            args.append("/APPDIR=" + str(Path(sys.executable).resolve().parent))
+        # PySide6 的静态重载返回 (是否启动, pid)，不是 bool：直接
+        # `if not started` 判永远为假，安装器起不来程序也照样退出。
+        self._installing = True
+        result = QProcess.startDetached(str(installer), args)
+        started = result[0] if isinstance(result, tuple) else bool(result)
+        if not started:
+            self._installing = False
+            # 不把按钮复位的话，页面上只剩一个禁用的「正在准备下载…」，
+            # 右下的下载页入口也还藏着——用户只能重开一次「检查更新」。
+            message = t("set.install_failed") % "QProcess"
+            self.update_msg.setText(message)
+            self.update_open.setVisible(True)
+            self.update_status.show()
+            self._reset_install_button()
+            self._warn(message)
+            return
+        self.update_msg.setText(t("set.install_started"))
+        self.update_install.setVisible(False)
+        self.update_open.setVisible(False)
+        QTimer.singleShot(300, QApplication.quit)
 
     def _open_releases(self) -> None:
         QDesktopServices.openUrl(QUrl(safe_release_url(self._update_url)))

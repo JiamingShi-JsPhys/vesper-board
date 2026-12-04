@@ -100,6 +100,11 @@ _EN = {
     "提醒": "Reminders", "上课提醒": "Class reminders", "每日早报": "Daily brief",
     "勿扰时段": "Quiet hours",
     "已安装插件": "Installed plugins", "未安装插件": "Available plugins",
+    "插件更新": "Plugin updates", "插件已是最新版本": "Plugins are up to date",
+    "立即更新": "Update now", "重启后生效": "restart to apply",
+    "更新插件": "Update plugin", "更新失败": "Update failed",
+    "新版本权限：": "Permissions in the new version:",
+    "权限没有变化。": "Permissions are unchanged.",
     "随包": "Bundled", "还没有安装插件": "No plugins installed",
     "没有可安装的插件": "Nothing left to install",
     "启用": "Enable", "停用": "Disable",
@@ -357,6 +362,11 @@ _PATTERNS = (
     (re.compile(r"^插件注册表没起来：(.+)$"), _fmt("Plugin registry failed: %s")),
     (re.compile(r"^开机自启动设置失败：(.+)$"), _fmt("Could not change startup setting: %s")),
     (re.compile(r"^(.+) 已经在插件列表里。$"), _fmt("%s is already installed.")),
+    (re.compile(r"^发现 (\d+) 个插件可以更新$"), _fmt("Found %s plugin updates")),
+    (re.compile(r"^(.+) 已更新到 (.+)，重启程序后生效$"),
+     _fmt("%s updated to %s — restart to apply")),
+    (re.compile(r"^(.+) 已更新到 (.+)$"), _fmt("%s updated to %s")),
+    (re.compile(r"^(.+) · 重启后生效$"), _fmt("%s · restart to apply")),
 )
 
 

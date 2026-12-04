@@ -40,18 +40,27 @@ def page(app, data_root):
 
 def test_version_ordering_handles_prereleases():
     """预发布列车要能逐级提示，也要能提示正式版。"""
-    from wsdock.ui.pages.settings import _version_tuple
+    from wsdock.version import version_tuple
 
-    assert _version_tuple("v1.1.0-beta.3") < _version_tuple("v1.1.0-beta.4")
-    assert _version_tuple("v1.1.0-beta.4") < _version_tuple("v1.1.0")
-    assert _version_tuple("v1.1.0") < _version_tuple("v1.1.1")
-    assert _version_tuple("v1.1.0-beta.3") < _version_tuple("v1.1.0")
+    assert version_tuple("v1.1.0-beta.3") < version_tuple("v1.1.0-beta.4")
+    assert version_tuple("v1.1.0-beta.4") < version_tuple("v1.1.0")
+    assert version_tuple("v1.1.0") < version_tuple("v1.1.1")
+    assert version_tuple("v1.1.0-beta.3") < version_tuple("v1.1.0")
 
 
 def test_prerelease_numbers_compare_numerically_not_lexically():
-    from wsdock.ui.pages.settings import _version_tuple
+    from wsdock.version import version_tuple
 
-    assert _version_tuple("1.1.0-beta.9") < _version_tuple("1.1.0-beta.10")
+    assert version_tuple("1.1.0-beta.9") < version_tuple("1.1.0-beta.10")
+
+
+def test_version_numbers_survive_absurd_lengths():
+    """日期式版本段要按数值比较，超长数字也不能把整数转换撑爆。"""
+    from wsdock.version import version_tuple
+
+    assert version_tuple("2024010099") < version_tuple("2024010100")
+    huge = "9" * 5000
+    assert version_tuple("1." + huge + ".0")[:2] > version_tuple("1.2.0")[:2]
 
 
 def test_current_version_is_semver_shaped_and_matches_version_json():
@@ -166,3 +175,117 @@ def test_theme_choice_is_applied_by_host_not_inside_the_page(page):
     page.theme_box.setCurrentIndex(page.theme_box.findData(target))
     assert page.settings.theme_mode == target
     assert theme.MODE == before          # 还没切；等 Dock 统一处理
+
+
+def test_installer_launch_failure_is_not_treated_as_success(page, tmp_path, monkeypatch):
+    """静态 `QProcess.startDetached` 返回 `(ok, pid)`。
+
+    以前按 bool 判断，元组恒真：安装器没起来，程序也会在 300 ms 后退出，
+    用户看到的是「点了更新，窗口关了，版本没变」。
+    """
+    import types
+
+    from wsdock.ui.pages import settings as settings_page
+
+    installer = tmp_path / "VesperBoard-setup.exe"
+    installer.write_bytes(b"MZ")
+    scheduled = []
+    warned = []
+    fake = types.SimpleNamespace(
+        startDetached=lambda *args, **kwargs: (False, 0),
+        quit=lambda: None)
+    monkeypatch.setattr(settings_page, "QProcess", fake)
+    monkeypatch.setattr(settings_page, "QApplication", fake)
+    monkeypatch.setattr(settings_page, "QTimer",
+                        types.SimpleNamespace(
+                            singleShot=lambda ms, fn: scheduled.append(ms)))
+    monkeypatch.setattr(page, "_warn", lambda text: warned.append(text))
+
+    page._run_installer(str(installer))
+    assert warned and "QProcess" in warned[-1]
+    assert scheduled == []                # 没起来就不能排退出
+    # 失败后不能把按钮留在「正在准备下载…」，也不能把下载页入口藏起来
+    assert page.update_install.isEnabled()
+    assert not page.update_open.isHidden()
+
+
+def test_installer_launch_success_quits_only_after_starting(page, tmp_path, monkeypatch):
+    import types
+
+    from wsdock.ui.pages import settings as settings_page
+
+    installer = tmp_path / "VesperBoard-setup.exe"
+    installer.write_bytes(b"MZ")
+    calls = []
+
+    def start_detached(program, args):
+        calls.append((program, args))
+        return (True, 4242)
+
+    scheduled = []
+    fake = types.SimpleNamespace(startDetached=start_detached, quit=lambda: None)
+    monkeypatch.setattr(settings_page, "QProcess", fake)
+    monkeypatch.setattr(settings_page, "QApplication", fake)
+    monkeypatch.setattr(settings_page, "QTimer",
+                        types.SimpleNamespace(
+                            singleShot=lambda ms, fn: scheduled.append(ms)))
+    monkeypatch.setattr(page, "_warn",
+                        lambda text: pytest.fail("不该报错：%s" % text))
+
+    page._run_installer(str(installer))
+    assert calls == [(str(installer), ["/S", "/NOAUTOSTART=1", "/RESTART=1"])]
+    assert scheduled == [300]             # 起得来才排退出
+
+
+def test_installer_passes_current_dir_when_frozen(page, tmp_path, monkeypatch):
+    """打包运行时把当前安装目录带给安装器：别让安装器去信 HKCU 里的路径。"""
+    import types
+
+    from wsdock.ui.pages import settings as settings_page
+
+    installer = tmp_path / "VesperBoard-setup.exe"
+    installer.write_bytes(b"MZ")
+    calls = []
+    fake = types.SimpleNamespace(
+        startDetached=lambda program, args: (calls.append((program, list(args))),
+                                             (True, 4242))[1],
+        quit=lambda: None)
+    monkeypatch.setattr(settings_page, "QProcess", fake)
+    monkeypatch.setattr(settings_page, "QApplication", fake)
+    monkeypatch.setattr(settings_page, "QTimer",
+                        types.SimpleNamespace(singleShot=lambda *a: None))
+    monkeypatch.setattr(settings_page.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(page, "_warn",
+                        lambda text: pytest.fail("不该报错：%s" % text))
+
+    page._run_installer(str(installer))
+    args = calls[0][1]
+    assert args[:3] == ["/S", "/NOAUTOSTART=1", "/RESTART=1"]
+    assert args[3].startswith("/APPDIR=")
+
+
+def test_installer_with_broken_signature_is_not_started(page, tmp_path, monkeypatch):
+    """签名存在但验不过：绝不执行，也不能把按钮留在禁用态。"""
+    import types
+
+    from wsdock import update_trust
+    from wsdock.ui.pages import settings as settings_page
+
+    installer = tmp_path / "VesperBoard-setup.exe"
+    installer.write_bytes(b"MZ")
+    calls = []
+    fake = types.SimpleNamespace(
+        startDetached=lambda *a, **k: (calls.append(a), (True, 1))[1],
+        quit=lambda: None)
+    monkeypatch.setattr(settings_page, "QProcess", fake)
+    monkeypatch.setattr(settings_page, "QApplication", fake)
+    monkeypatch.setattr(update_trust, "inspect", lambda path: update_trust.REJECT)
+    warned = []
+    monkeypatch.setattr(page, "_warn", lambda text: warned.append(text))
+
+    page._run_installer(str(installer))
+
+    assert calls == []
+    assert warned and "签名" in warned[-1]
+    assert page.update_install.isEnabled()
+    assert not page.update_open.isHidden()

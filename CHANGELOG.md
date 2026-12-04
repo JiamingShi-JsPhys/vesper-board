@@ -3,7 +3,7 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [1.1.0-beta.8] — 2026-12-05
 
 ### 修复
 
@@ -25,6 +25,57 @@
 - CI 的 macOS 任务只在打 tag 时跑：免费 macOS runner 经常抢不到（`The job was
   not acquired by Runner of type hosted`），每次 push 都白留一个红叉；测试与
   打包在 tag 上仍然覆盖 macOS，平时只跑 Windows / Linux
+- 插件中心新增「检查更新」：重扫 `wsdock/hub/catalog`，按 `manifest.toml` 的
+  `version` 找出比已装新的插件，显示「可更新」卡片；更新时原子替换用户插件
+  目录（失败自动回滚），已加载的插件提示重启后生效。所有插件源码统一放在
+  `wsdock/hub/catalog/<id>/`，新增插件不再放到别处（详见该目录 README）
+- 「设置 → 高级 → 检查更新」不再只打开下载页：发现新版本后询问是否安装，
+  用户确认后从对应 GitHub Release 下载 `*-setup.exe`，校验 API 的 sha256
+  （老资产回退 `SHA256SUMS.txt`）后静默安装并自动重启；安装器新增
+  `/NOAUTOSTART=1`（保留用户的开机自启选择）与 `/RESTART=1`（装完拉起新版）。
+  校验值缺失或下载地址不在本仓库 release 路径下一律拒绝自动安装，退回下载页
+
+### 安全
+
+- **更新包改成「离线签名 + GitHub 校验值」双源交叉**：发布时用离线 Ed25519
+  私钥签 `SHA256SUMS.txt`，公钥内置在程序里；签名缺失或验不过直接拒绝自动
+  安装，API 与签名清单给出的 sha256 不一致同样拒绝。两个来源一起被改写才
+  可能骗过旧逻辑，现在这条路过不去了
+- **更新请求不再读系统代理与自定义 CA**（`trust_env=False`）：`HTTPS_PROXY`
+  或 `REQUESTS_CA_BUNDLE` 被塞进来时，「sha256 对上了」只能证明攻击者前后
+  一致。跳转改成逐跳校验，端口钉死 443，`SHA256SUMS.txt` 限 64 KiB
+- **执行前查 Authenticode**：签名存在但验不过（字节被改、根不受信任、证书
+  过期/吊销）一律不执行；当前安装包还没有代码签名证书，未签名只记日志，
+  拿到证书后把 `update_trust.REQUIRE_SIGNED` 打开即可收紧
+- **静默安装不再信 HKCU 的 `InstallLocation`**：应用内更新用 `/APPDIR=` 把
+  自己的目录带过去，安装器对 `$INSTDIR` 统一校验（空、UNC、盘根、系统目录
+  一律回落到默认位置），卸载路径同样走一遍——`RMDir /r` 之前不能有惊喜
+- **插件目录删除不再穿链接**：`plugins/<id>` 或它内部被塞了 junction 时只摘
+  链接本身，不再顺着删到目标目录。安装、更新、回滚、清理暂存全部改走这条
+- 下载的安装包改用自己拼的文件名（`VesperBoard-<版本>-setup.exe`），不再把
+  远端资产名直接当本地路径
+- **安装包地址绑定到具体版本标签**：`releases/download/<tag>/<name>` 里的
+  tag 与文件名都要和这次查到的发布一字不差。只看「在仓库路径下」不够——
+  旧发布的同名安装包连同它当年真签过的 `SHA256SUMS.txt` 与 `.sig` 是自洽
+  的，能改写 API 响应的人可以把用户「升级」回一个旧版本（降级重放）。清单
+  文件与安装包都必须落在同一个 tag 下，签名的内容里也得有这个名字
+- **验签结果只认「验过了」**：`WinVerifyTrust` 返回码认不出来、调用失败、
+  文件不存在，一律算 `unknown` 并拒绝执行（用户退回浏览器手动装，代价远
+  小于替一个没见过的错误背书）。吊销检查改成查整条链——原来的
+  `WTD_REVOKE_NONE` 让 `CERT_E_REVOKED` 永远不可能命中，是一条死分支；
+  离线拿不到 CRL 时记为 `unverified`，与「未签名」同档，等证书到手后由
+  `REQUIRE_SIGNED` 一并收紧
+- **卸载不再猜目录**：`$INSTDIR` 认不出来（空、UNC、盘根、盘符相对、
+  `..` 穿越、尾随点）就 `Abort`，一个字节都不删；安装与卸载都只清「里头
+  的确是我们自己的 `VesperBoard.exe`」的目录，`uninstall.exe` 这种通用名
+  不再当作证据——用户把安装位置选在 `D://Apps` 时，那里可能躺着别人的应用
+- **插件目录删除挡住中间层链接**：只校验「词法上在 `plugins/` 之内」不够，
+  路径中间任何一层是 junction 时名字在里、实际在外，同样拒绝；文件级重解析
+  点改用 `unlink`（`rmdir` 会 `ENOTDIR`，删不掉就整棵目录留在原地）。卸载
+  插件原先走的是裸 `shutil.rmtree`，正好漏在最需要这层保护的地方
+- 静默安装的 `/D=` 不再被注册表覆盖：NSIS 自己会吃掉 `/D=`（`GetOptions`
+  取不到），原来那条「/D= 优先」的分支是死代码。现在按「`$INSTDIR` 还是
+  不是 `InstallDir` 的默认值」判断用户有没有显式指定
 
 ## [1.1.0-beta.7] — 2026-12-04
 

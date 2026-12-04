@@ -216,8 +216,41 @@ _TABLE: dict[str, tuple[str, str]] = {
     "set.check_update": ("检查更新", "Check for updates"),
     "set.checking": ("检查中…", "Checking…"),
     "set.up_to_date": ("已是最新版本", "You're up to date"),
-    "set.update_available": ("发现新版本 %s，可前往下载", "Version %s is available"),
+    "set.update_available": ("发现新版本 %s", "Version %s is available"),
     "set.update_failed": ("检查失败，请稍后重试", "Check failed — try again later"),
+    "set.install_update": ("下载并安装", "Download and install"),
+    "set.update_title": ("软件更新", "Software update"),
+    "set.update_ask": ("发现新版本 %s。是否现在下载并安装？\n\n"
+                       "安装会关闭当前程序，完成后自动重新启动；"
+                       "登录状态、设置与插件都会保留。",
+                       "Version %s is available. Download and install it now?\n\n"
+                       "The app will close during installation and restart "
+                       "afterwards. Sign-in, settings and plugins are kept."),
+    "set.preparing": ("正在准备下载…", "Preparing download…"),
+    "set.downloading": ("正在下载更新 %d%%", "Downloading update %d%%"),
+    "set.cancelling": ("正在取消…", "Cancelling…"),
+    "set.download_failed": ("下载失败：%s", "Download failed: %s"),
+    "set.no_installer": ("这个版本没有可自动安装的安装包，已打开发布页。",
+                         "This release has no installer for automatic install. "
+                         "The release page has been opened."),
+    "set.no_checksum": ("发布方没有提供安装包校验值，已拒绝自动安装，请打开发布页手动下载。",
+                        "The publisher did not provide a checksum, so automatic "
+                        "installation was refused. Download it from the release page."),
+    "set.install_confirm": ("安装包已下载，sha256 与发布签名都通过校验。\n\n"
+                            "现在关闭程序并安装吗？安装完成后会自动重新启动。",
+                            "The installer was downloaded; its sha256 and the release "
+                            "signature both check out.\n\n"
+                            "Close the app and install now? It will restart afterwards."),
+    "set.install_started": ("安装程序已启动，程序即将退出。",
+                            "The installer has started; the app will exit now."),
+    "set.update_saved": ("安装包已保存到 %s，可稍后手动运行。",
+                         "The installer was saved to %s; you can run it later."),
+    "set.install_failed": ("安装程序没能启动：%s", "Could not start the installer: %s"),
+    "set.install_untrusted": ("安装包的代码签名无效，已拒绝执行。请打开发布页手动下载。",
+                              "The installer's code signature is invalid, so it was "
+                              "not run. Download it from the release page."),
+    "set.update_assets_failed": ("读取安装包信息失败：%s",
+                                 "Could not read release assets: %s"),
     "set.open_download": ("打开发布页", "Open releases"),
     "set.privacy": ("登录后会话用 Windows 凭据加密保存在本机，密码不经过程序。",
                     "Sessions are encrypted with Windows credentials on this machine; passwords never touch the app."),

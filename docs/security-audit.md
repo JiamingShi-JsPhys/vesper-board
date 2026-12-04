@@ -641,3 +641,71 @@ inproc 插件与宿主同进程，`gc` / `__closure__` / `inspect` 都能挖到�
 
 全量 462 passed / 1 skipped。报告：`audit/wrasse-2026-12-04-beta7-r3.json`、
 `audit/wrasse-report-2026-12-04-r3.html`。
+
+### 2026-12-05 更新链路与插件目录加固（1.1.0-beta.8）
+
+这一轮补的是「自动更新」引入的攻击面：功能把「有没有新版本」变成了「下载并
+执行一个 exe」，中间任何一环被改写都等于远程代码执行。
+
+**威胁模型（按攻击者能碰到什么排序）**
+
+| 攻击者位置 | 旧逻辑下能做什么 | 现在 |
+|---|---|---|
+| 能改系统代理 / 装自定义根证书 | 同时改写 API 响应、校验值与安装包字节 | 更新请求 `trust_env=False`，只认 443，逐跳校验重定向 |
+| 能接管仓库或 Release | 换掉资产并改 `digest` | 还要伪造 `SHA256SUMS.txt.sig`；私钥不在任何联网机器上 |
+| 只能改 HKCU | 把 `InstallLocation` 指到任意目录，静默安装的 `RMDir /r` 跟过去 | 应用内更新改用 `/APPDIR=`；`$INSTDIR` 统一校验，空、UNC、盘根、系统目录回落默认 |
+| 能在插件目录放 junction | 让 `rmtree` 顺着链接删到别处 | 删除只摘链接、不跟进去；越界路径直接拒绝 |
+| 能写安装目录里的文件 | 直接换 exe 或源码 | 不在本轮范围（等同「本机已被拿下」），见「明确不做的」 |
+
+**做了什么**
+
+- `wsdock/update_sign.py`：Ed25519 离线签名。发布时
+  `python scripts/sign_release.py sign dist/installer` 给 `SHA256SUMS.txt` 出
+  `.sig`，公钥内置；验不过就不下载、不执行。与 API 的 `digest` 交叉核对，
+  两源不一致同样拒绝。
+- `wsdock/update_trust.py`：`WinVerifyTrust` 查 Authenticode。签名存在但无效
+  （`TRUST_E_BAD_DIGEST`、`CERT_E_UNTRUSTEDROOT`、过期、吊销）一律拒绝执行；
+  当前安装包未签名，只记日志，`REQUIRE_SIGNED` 留作证书到手后的开关。
+- `wsdock/ui/updates.py`：`trust_env=False`（不读 `HTTPS_PROXY` /
+  `REQUESTS_CA_BUNDLE`）、自建跳转跟随（每跳校验域名与 443）、
+  `SHA256SUMS.txt` 限 64 KiB、把「网络失败」与「发布方没给校验值」分开报。
+- `wsdock/hub/catalog.py`：`_safe_rmtree()` 不穿 junction；安装、更新、回滚、
+  清理暂存全部改走它，越界路径拒绝并记日志。
+- `packaging/windows_installer.nsi`：`/APPDIR=` 与 `ValidateInstDir`（安装段、
+  卸载段各插一次）。
+
+**明确不做的**
+
+- **插件离线签名**：`wsdock/hub/catalog` 在安装目录里，能写它的人同样能改
+  `wsdock/*.py` 或 `VesperBoard.exe`。签名只能拦住「写不进安装目录」的第三方，
+  拦不住真正能利用它的人；这条边界写进 `docs/hub-plugins.md`，不再加一层看
+  起来安全、实际不增加攻击成本的机制。
+- **Authenticode 证书**：要买代码签名证书，不是代码层能解决的。证书到手后把
+  `update_trust.REQUIRE_SIGNED` 打开，未签名就会从「记日志」变成「拒绝」。
+- **NSIS 对 junction 的 `RMDir /r`**：NSIS 没有可靠的「不穿重解析点」删除原语。
+  护栏是「目录里必须有我们自己的 `VesperBoard.exe` 才删」，这条从 beta.1 起就有。
+
+测试：`tests/test_update_sign.py` 与 `tests/test_update_trust.py` 共 30 条，
+`tests/test_updates.py` 增 11 条（签名通过、他人密钥、双源不一致、降级重放、
+tag 不一致、逐跳跳转、相对 `Location`、跳转上限、大小上限、端口），
+`tests/test_catalog.py` 增 5 条（junction、嵌套 junction、路径中间的链接、
+文件级重解析点、越界拒绝）。全量 572 passed / 2 skipped。
+
+### 2026-12-05 安全复核（第二轮，1.1.0-beta.8）
+
+第一轮上线前又请了一轮只读审查，四个真问题，全部已修并补了回归用例：
+
+| 问题 | 后果 | 修法 |
+|---|---|---|
+| 校验值与安装包地址只校验了仓库前缀，没校验 tag | 把地址指到旧发布：旧 `SHA256SUMS.txt` 与旧 `.sig` 自洽，验签必过，用户被「升级」回旧版本（降级重放） | `_trusted_asset_url(url, tag, name)` 把 tag 与文件名都当边界；清单与安装包必须同在命中的那个 tag 下；API 响应里的 `tag_name` 与请求的 tag 逐字核对；安装包名必须完全等于 `VesperBoard-<版本>-setup.exe`，删掉「只有一个就选它」的兜底 |
+| `WinVerifyTrust` 返回码分类是 fail-open | `TRUST_E_EXPLICIT_DISTRUST` 等落到 `unknown` 后被放行；`WTD_REVOKE_NONE` 让 `CERT_E_REVOKED` 是死分支 | 补全拒绝码；`unknown` 一律不放行；吊销检查改 `WTD_REVOKE_WHOLECHAIN` + 只查本地缓存，查不到记为 `unverified`（与未签名同档） |
+| `ValidateInstDir` 恒假、卸载段无护栏 | `StrCpy $0 $INSTDIR 2` 与 `"\"` 比较永远不成立，UNC、`\\?\`、`..`、`C:foo`、尾随点全可通过；卸载时 `RMDir /r` 没有 exe 判断 | 首字符判 `\`、判盘符相对、判尾随点/空格、逐字符找 `..`；安装段不合法回落默认并再校验，卸载段直接 `Abort`；两处 `RMDir /r` 都要求 `$INSTDIR` 里有 `VesperBoard.exe`（`uninstall.exe` 是通用名，不算证据） |
+| 卸载插件仍是裸 `shutil.rmtree` | junction 保护漏在最需要它的路径上；`uninstall_target` 用 `resolve()` 还会把校验对象换成链接那一头 | `uninstall_target` 只做词法校验，卸载改走 `catalog._safe_rmtree`；`_safe_rmtree` 增加「路径中间不能有链接」检查；文件级重解析点改用 `unlink` |
+
+顺带修掉的：`/D=` 在 NSIS 里被自己吃掉（`GetOptions` 取不到），原先那条「`/D=`
+优先」是死代码，静默部署会被注册表里的 `InstallLocation` 覆盖；`releases/latest`
+的相对 `Location` 会被当成不可信主机；下载与安装按钮连点会并发写同一个 `.part`
+或拉起两个安装器；`_UpdateCheck` 的四个候选端点全部静默吞异常。
+
+仍不做的与上一轮一致：catalog 离线签名、Authenticode 证书、NSIS 对 junction
+的删除原语。

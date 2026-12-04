@@ -40,6 +40,28 @@ powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 `%LOCALAPPDATA%\Programs\VesperBoard`，**不需要管理员权限**；带开始菜单 / 桌面
 快捷方式、可选开机自启、以及卸载项（设置 → 应用 里能看到）。
 
+**发版必须签校验值**（1.1.0-beta.8 起）：安装包目录里的 `SHA256SUMS.txt` 要配一个
+`SHA256SUMS.txt.sig`，否则已装 beta.8 的机器会拒绝自动更新（退回下载页手动装）。
+
+```bat
+python scripts\sign_release.py sign dist\installer
+python scripts\sign_release.py verify dist\installer\SHA256SUMS.txt
+```
+
+私钥在 `%USERPROFILE%\.vesper-board\update-signing-key.pem`，不进仓库、不进 CI。
+换钥等于换信任根：旧版本会拒绝新签名，别随手重新生成。
+
+发 Release 时 `SHA256SUMS.txt` 与 `SHA256SUMS.txt.sig` 必须一起上传，漏传等于
+让所有已装新版拒绝自动更新。清单里的文件名要和资产名完全一致——更新器按
+`releases/download/<tag>/SHA256SUMS.txt` 取清单，tag 与文件名都会和这次查到的
+发布逐字核对，旧版本的同名安装包顶替不了。
+
+静默安装参数：`/S`（无界面）、`/NOAUTOSTART=1`（不替用户打开开机自启）、
+`/RESTART=1`（装完拉起新版）、`/APPDIR=<目录>`（应用内更新带过来的当前安装
+目录，优先级低于 `/D=`、高于注册表里的 `InstallLocation`）。`$INSTDIR` 会先
+过一遍 `ValidateInstDir`：空、UNC、盘根、盘符相对、`..` 穿越、尾随点都回落
+到默认位置；卸载时遇到同样的路径直接停下，一个字节都不删。
+
 **卸载与数据**：程序数据不在安装目录，而在 `%LOCALAPPDATA%\VesperBoard`
 （设置、加密的登录会话、归档、日志）。卸载器会问一句要不要连它一起删，默认保留
 ——这样重装后不用重新登录。

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.1.0-beta.7" src="https://img.shields.io/badge/version-1.1.0--beta.7-1f6feb">
+  <img alt="Version 1.1.0-beta.8" src="https://img.shields.io/badge/version-1.1.0--beta.8-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -80,8 +80,12 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
   加密落盘），可以一键全部已读；邮件只读，回复跳网页版。
 - **设置**：常规 / 账号 / 作业 / 高级四段。常规里一张「外观」卡——上半是悬浮球（形象、
   大小、柔光、状态点、角标、层级、显示与否），下半是主窗口（字号、主题）；「语言」单独一张卡。
+  高级里「检查更新」发现新版本后会问你要不要装：确认 → 下载 → 校验 → 静默覆盖安装 →
+  自动重启，登录状态与设置都保留。
 - **插件中心**：分「已安装插件」和「未安装插件」两段。已安装的可以停用/卸载（用户插件连同
   加密缓存一起删）；未安装的来自随包目录，点卡片右边的「＋」直接装，装完就能用，不必联网。
+  顶部「检查更新」会重扫随包目录 `wsdock/hub/catalog`，按清单里的 `version` 列出比已装新的
+  插件；点「立即更新」原子替换用户目录（失败自动回滚），已加载的插件提示重启后生效。
   怎么写插件见 [docs/hub-plugins.md](docs/hub-plugins.md)，后续还能加哪些插件见 [docs/plugin-roadmap.md](docs/plugin-roadmap.md)。
 
 窗口只读快照：数据走同一套 Canvas / AMS 客户端和同一份加密会话，令牌从不经过窗口。从托盘打开时与悬浮球共用一个轮询线程；`--window` 单独启动时自己起一个。
@@ -102,24 +106,24 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ### Windows
 
-- **安装包**：运行 `VesperBoard-1.1.0-beta.7-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 `VesperBoard-1.1.0-beta.8-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装程序会先读注册表里已安装的版本：**装过旧版就直接覆盖安装到原来的目录**（登录状态、设置与转换历史都在 `%LOCALAPPDATA%\VesperBoard`，不受影响），
   安装位置可以在向导里自由改到其它磁盘。同一个版本再跑一次则按「修复」处理。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 `VesperBoard-1.1.0-beta.7-win-x64.zip`，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
-- **静默安装**：`VesperBoard-1.1.0-beta.7-setup.exe /S`（默认沿用上次目录并保留数据）；
+- **免安装**：解压 `VesperBoard-1.1.0-beta.8-win-x64.zip`，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
+- **静默安装**：`VesperBoard-1.1.0-beta.8-setup.exe /S`（默认沿用上次目录并保留数据）；
   指定目录用 `/S /D=D:\Apps\VesperBoard`，`/D` 必须是最后一个参数、路径不加引号。
 
 ### Linux
 
-- 解压 `VesperBoard-1.1.0-beta.7-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
+- 解压 `VesperBoard-1.1.0-beta.8-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
   zip 里保留了符号链接，请用会保留链接的 `unzip`、`bsdtar` 或文件管理器解压；
   用 Python 的 `zipfile` 解压会把链接写成文本文件，程序起不来。
 - 或者安装 `.deb`（由 `packaging/build_deb.sh` 生成）。
 
 ### macOS
 
-从 Release 下载 `VesperBoard-v1.1.0-beta.7-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
+从 Release 下载 `VesperBoard-v1.1.0-beta.8-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
 
 - 这是**未签名、未公证**的 `.app`：解压后首次打开会被 Gatekeeper 拦下，
   右键 →「打开」→「打开」，或执行 `xattr -dr com.apple.quarantine "Vesper Board.app"`。
@@ -171,6 +175,14 @@ python main.py
   但 Chromium 自己的 profile 里仍可能有缓存与站点数据，介意的话可删除 `web-profile/` 与 `web-cache/`。
 - 卸载时选择「同时删除本机数据」，会清掉 `%LOCALAPPDATA%\VesperBoard` 与改名前的 `%LOCALAPPDATA%\WestlakeDock`。
 - 令牌权限范围：Canvas 个人访问令牌不分权限，等同于账号的完整 API 权限。别把它复制到网盘、聊天或截图里。
+- **更新包要过两道**：安装包的 sha256 必须同时对上 GitHub API 和发布时用离线私钥签的
+  `SHA256SUMS.txt.sig`（Ed25519，公钥内置在程序里）；签名缺失、验不过、两个来源不一致，
+  都不会开始下载或执行，只给一个「打开发布页」。地址还绑定到具体版本标签——旧发布里
+  那个同名安装包连同它当年真签过的清单是自洽的，钉不住就会被「升级」回旧版本。更新
+  请求不读系统代理与自定义 CA，重定向逐跳校验并只认 443——否则「校验通过」证明不了
+  任何事。
+- 安装包目前**没有** Windows 代码签名证书（Authenticode），系统不会显示发布者；
+  介意的话请从发布页手动下载并核对 `SHA256SUMS.txt`。
 - 详细审计记录见 [docs/security-audit.md](docs/security-audit.md)，漏洞报告流程见 [SECURITY.md](SECURITY.md)。
 
 ## 常见问题
@@ -183,9 +195,9 @@ python main.py
 
 **AMS 一直失败** —— 先确认浏览器里能打开课表页，再在设置里点「登录」重新走一遍统一身份认证。
 
-**登录页白屏** —— 旧版本残留的会话 cookie 会造成 `canvas ↔ iam` 循环重定向；1.1.0-beta.4 起主动登录会使用干净的内存会话，仍有问题请提 issue 并附上 `dock.log`。
-
-**卸载删不掉数据** —— 卸载器会先结束正在运行的实例；选择「删除数据」时会同时清理新旧两个数据目录。
+**自动更新失败** —— 更新请求不读系统代理（公司代理、抓包工具、自定义根证书都会被绕开），
+必须能直连 `github.com` 与 `raw.githubusercontent.com`。失败时页面会给「打开发布页」，
+从浏览器下载安装包手动升级即可，效果一样。
 
 ## 参与开发
 

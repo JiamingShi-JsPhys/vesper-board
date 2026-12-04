@@ -1,4 +1,4 @@
-﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.1.0-beta.7-setup.exe
+﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.1.0-beta.8-setup.exe
 ; 用免安装的 NSIS 编译：
 ;   & "$env:TEMP\nsis\nsis-3.11\makensis.exe" packaging\windows_installer.nsi
 ;
@@ -9,6 +9,9 @@
 ;   * 覆盖前结束常驻实例；用户数据在 %LOCALAPPDATA%\VesperBoard，不在安装目录里，
 ;     所以升级不会碰登录状态、设置和转换历史；
 ;   * 静默：`/S` 跳过所有提问；`/S /D=D:\Apps\VesperBoard` 指定目录（/D 必须最后）。
+;   * 应用内更新：`/S /NOAUTOSTART=1 /RESTART=1 /APPDIR=<当前目录>`。
+;     `$INSTDIR` 随后会被 `RMDir /r` 整棵删掉，所以不论来自 /D=、/APPDIR=
+;     还是注册表，都要先过 `ValidateInstDir`。
 
 Unicode True
 !include "MUI2.nsh"
@@ -17,7 +20,7 @@ Unicode True
 
 !define APP_NAME "晚星看板"
 !define APP_EXE "VesperBoard.exe"
-!define APP_VER "1.1.0-beta.7"
+!define APP_VER "1.1.0-beta.8"
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperBoard"
 !define INNO_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4A61-3B7F-4C55-9A1E-5D0F2B8C7A31}_is1"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -29,7 +32,9 @@ Unicode True
 Name "${APP_NAME}"
 OutFile "..\dist\installer\VesperBoard-${APP_VER}-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\VesperBoard"
-InstallDirRegKey HKCU "${APP_KEY}" "InstallLocation"
+; 这里**不能**用 InstallDirRegKey：它会在 .onInit 之前就把 $INSTDIR 填成上次
+; 的目录，于是「$INSTDIR 还是不是默认值」这个判据失效，/D= 与 /APPDIR= 的
+; 优先级也就无从区分。上次的目录改在 .onInit 里显式读、显式赋值。
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
@@ -52,12 +57,110 @@ SetCompressor /SOLID lzma
 
 Var PrevVer
 Var PrevDir
-Var CmdDir
+Var SkipAuto
+Var RestartApp
+Var CmdAppDir
+
+; $INSTDIR 可能来自 /D=、/APPDIR= 或 HKCU 的 InstallLocation，随后会被
+; `RMDir /r` 整棵删掉。这里不接受空、UNC、盘根、盘符相对路径、`..` 穿越、
+; 尾随点或空格，以及几个「绝对不能删」的目录。
+; 结论放 $R0（0 可用 / 1 不合法）。卸载器只能 Call `un.` 开头的函数，所以
+; 主体写成宏，两边各插一次，各自决定不合法时怎么办：安装回落到默认位置，
+; 卸载直接停下——卸载时猜错就是误删。
+!macro CheckInstDirBody
+  StrCpy $R0 0
+  StrLen $1 $INSTDIR
+  ; 首字符是反斜杠的都不属于这里：盘根、UNC 共享、以及 `\\?\C://...` 这种
+  ; 扩展前缀（RMDir 会照样解开它）。
+  StrCpy $2 $INSTDIR 1
+  ${If} $INSTDIR == ""
+  ${OrIf} $2 == "\"
+  ${OrIf} $1 < 4
+    StrCpy $R0 1
+    Return
+  ${EndIf}
+  ; 盘符相对路径：`C:foo` 由系统按「C 盘当前目录」解释，删的不一定是这里。
+  StrCpy $2 $INSTDIR 1 1
+  ${If} $2 == ":"
+    StrCpy $3 $INSTDIR 1 2
+    ${If} $3 != "\"
+      StrCpy $R0 1
+      Return
+    ${EndIf}
+  ${EndIf}
+  ; 尾随的 `.` 和空格会被 Win32 抹掉：`C://Windows.` 就是 `C://Windows`。
+  StrCpy $3 $INSTDIR "" -1
+  ${If} $3 == "."
+  ${OrIf} $3 == " "
+    StrCpy $R0 1
+    Return
+  ${EndIf}
+  ; `..` 穿越：RMDir 会先归一化，`Programs\..\..\..\Windows` 就是灾难。
+  StrCpy $4 0
+  check_inst_dots:
+    StrCpy $5 $INSTDIR 2 $4
+    StrCmp $5 "" check_inst_dots_done
+    ${If} $5 == ".."
+      StrCpy $R0 1
+      Return
+    ${EndIf}
+    IntOp $4 $4 + 1
+    Goto check_inst_dots
+  check_inst_dots_done:
+  ${If} $INSTDIR == "$LOCALAPPDATA"
+  ${OrIf} $INSTDIR == "$LOCALAPPDATA\Programs"
+  ${OrIf} $INSTDIR == "$PROFILE"
+  ${OrIf} $INSTDIR == "$DESKTOP"
+  ${OrIf} $INSTDIR == "$DOCUMENTS"
+  ${OrIf} $INSTDIR == "$WINDIR"
+  ${OrIf} $INSTDIR == "$PROGRAMFILES"
+  ${OrIf} $INSTDIR == "$PROGRAMFILES64"
+    StrCpy $R0 1
+  ${EndIf}
+!macroend
+
+Function ValidateInstDir
+  !insertmacro CheckInstDirBody
+  ${If} $R0 == 1
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\VesperBoard"
+  ${EndIf}
+FunctionEnd
+
+Function un.ValidateInstDir
+  !insertmacro CheckInstDirBody
+  ${If} $R0 == 1
+    ; 卸载时不能猜：认不出来的路径一个字节都不删。
+    MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND \
+      "安装目录看起来不正常：$\r$\n$INSTDIR$\r$\n$\r$\n为避免误删，已停止删除程序文件。" \
+      /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   ; 装到当前用户下（HKCU + %LOCALAPPDATA%），不需要管理员；这条也决定了
   ; $SMPROGRAMS / $DESKTOP 指向当前用户的目录，必须在写任何快捷方式前设好。
   SetShellVarContext current
+
+  ; 应用内自动更新会带这两个开关：
+  ;   /NOAUTOSTART=1  不要替用户打开「开机自启」（保留他原来的选择）
+  ;   /RESTART=1      装完由安装器拉起新版本（此时旧进程已被 taskkill）
+  ${GetOptions} $CMDLINE "/NOAUTOSTART=" $SkipAuto
+  ${GetOptions} $CMDLINE "/RESTART=" $RestartApp
+
+  ; 应用内自动更新还会把自己的安装目录带过来。
+  ${GetOptions} $CMDLINE "/APPDIR=" $CmdAppDir
+  ${If} $CmdAppDir != ""
+    ; Qt 会给带空格的参数加引号，这里自己摘掉成对的引号。
+    StrCpy $0 $CmdAppDir 1
+    ${If} $0 == '"'
+      StrCpy $CmdAppDir $CmdAppDir "" 1
+    ${EndIf}
+    StrCpy $0 $CmdAppDir "" -1
+    ${If} $0 == '"'
+      StrCpy $CmdAppDir $CmdAppDir -1
+    ${EndIf}
+  ${EndIf}
 
   ; 已安装版本：先看自己写的键，再看 Inno Setup 的（beta.2 之前用过 Inno）。
   ReadRegStr $PrevVer HKCU "${APP_KEY}" "DisplayVersion"
@@ -67,10 +170,17 @@ Function .onInit
     ReadRegStr $PrevDir HKCU "${INNO_KEY}" "InstallLocation"
   ${EndIf}
 
-  ; /D= 必须优先于「沿用上次目录」：静默部署时用户已经明确指定了位置。
-  ${GetOptions} $CMDLINE "/D=" $CmdDir
-  ${If} $CmdDir == ""
-  ${AndIf} $PrevDir != ""
+  ; /D= 由 NSIS 自己解析，不会留在 $CMDLINE 里（GetOptions 取不到），而且在
+  ; .onInit 之前就已经写进 $INSTDIR。所以判据是「$INSTDIR 还是不是默认值」：
+  ; 不是，说明用户用 /D= 指定了位置，优先级最高，别再覆盖它。
+  ; 优先级 /D= > /APPDIR= > 注册表。
+  ${If} $INSTDIR != "$LOCALAPPDATA\Programs\VesperBoard"
+    Nop
+  ${ElseIf} $CmdAppDir != ""
+    ; /APPDIR= 比注册表可信：它由正在运行的程序给出，而 HKCU 里的
+    ; InstallLocation 同一个用户随时能改。
+    StrCpy $INSTDIR $CmdAppDir
+  ${ElseIf} $PrevDir != ""
     StrCpy $INSTDIR $PrevDir
   ${EndIf}
 
@@ -81,6 +191,8 @@ Function .onInit
   ${If} $0 == "\"
     StrCpy $INSTDIR $INSTDIR -1
   ${EndIf}
+
+  Call ValidateInstDir
 
   IfSilent done
   ${If} $PrevVer != ""
@@ -101,16 +213,19 @@ FunctionEnd
 
 Section "程序文件" SEC_APP
   SectionIn RO
+  Call ValidateInstDir
   ; 升级时先结束正在运行的实例：否则文件被占用，新进程也会被单实例锁挡掉，
   ; 用户看到的还是旧界面。
   nsExec::Exec 'taskkill /IM ${APP_EXE} /F'
   Pop $0
   Sleep 600
 
-  ; 只清空「确实是我们自己的」目录：里面得有主程序或卸载器。用户如果把安装
-  ; 位置选在了一个已有其它文件的目录，这里不能替他把整个目录删掉。
+  ; 只清空「确实是我们自己的」目录：里面得有我们自己的主程序（含改名前的
+  ; WestlakeDock.exe）。用户如果把安装位置选在一个已有其它文件的目录——
+  ; 例如 `D://Apps`——这里不能替他把整个目录删掉。`uninstall.exe` 这种通用
+  ; 名字不算证据，别人的应用也有。
   ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
-  ${OrIf} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\WestlakeDock.exe"
     RMDir /r "$INSTDIR"
   ${EndIf}
 
@@ -139,8 +254,20 @@ Section "程序文件" SEC_APP
 SectionEnd
 
 Section "开机自动启动" SEC_AUTO
-  WriteRegStr HKCU "${RUN_KEY}" "VesperBoard" '"$INSTDIR\${APP_EXE}"'
+  ; 自动更新时跳过：用户可能在应用里关掉了自启，静默安装不该把它重新打开。
+  ; 交互安装（没带 /NOAUTOSTART）仍是默认勾选，行为不变。
+  ${If} $SkipAuto != "1"
+    WriteRegStr HKCU "${RUN_KEY}" "VesperBoard" '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
 SectionEnd
+
+; 静默安装结束后由安装器拉起新版本：应用进程此时已经被 taskkill，
+; 不会撞上命名互斥量把「自己启动自己」挡掉。
+Function .onInstSuccess
+  ${If} $RestartApp == "1"
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
+FunctionEnd
 
 ; 卸载走的是另一支回调（un.*），上下文要单独设一次，否则删的是「所有用户」
 ; 的桌面快捷方式而不是当前用户的。
@@ -152,6 +279,10 @@ FunctionEnd
 ; 数据在 %LOCALAPPDATA%\VesperBoard：设置、登录会话、转换历史、日志。
 ; 从旧版本升级上来的机器上还可能有 %LOCALAPPDATA%\WestlakeDock，一并清掉。
 Section "Uninstall"
+  ; 先验目录再动手：认不出来的路径由 `un.ValidateInstDir` 直接 Abort，
+  ; 连注册表都不会碰。
+  Call un.ValidateInstDir
+
   ; 卸载前先结束常驻实例：文件被占用会删不干净，而且程序退出时还会把
   ; settings.json 写回数据目录，等于「删除数据」之后又把目录复活。
   nsExec::Exec 'taskkill /IM ${APP_EXE} /F'
@@ -164,7 +295,11 @@ Section "Uninstall"
   DeleteRegValue HKCU "${RUN_KEY}" "WestlakeDock"
   DeleteRegKey HKCU "${APP_KEY}"
   DeleteRegKey HKCU "${INNO_KEY}"
-  RMDir /r "$INSTDIR"
+  ; 同上：目录里没有我们自己的主程序就不动它。
+  ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
+  ${OrIf} ${FileExists} "$INSTDIR\WestlakeDock.exe"
+    RMDir /r "$INSTDIR"
+  ${EndIf}
 
   IfSilent keep_data
   MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除本机数据？$\r$\n$\r$\n包括登录令牌、会话、设置、转换历史和日志（%LOCALAPPDATA%\VesperBoard）。$\r$\n选择「否」会保留，重装后无需重新登录。" IDNO keep_data

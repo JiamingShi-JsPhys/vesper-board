@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import threading
@@ -145,15 +146,22 @@ def _make_registry():
 
 
 def uninstall_target(path: Path | None, plugin_id: str) -> Path | None:
-    """校验要删的目录：必须正好是 plugins/<合法 id>，绝不碰内置插件和别处。"""
+    """校验要删的目录：必须正好是 plugins/<合法 id>，绝不碰内置插件和别处。
+
+    只看词法位置，**不**做 `resolve()`：`plugins/<id>` 被换成 junction 时，
+    `resolve()` 会指到链接那一头，于是校验的是别人的目录、删的也是别人的
+    目录。链接本身要留在这个位置，交给 `catalog._safe_rmtree` 只摘链接。
+    """
     if path is None or not _ID_RE.match(plugin_id or ""):
         return None
-    base = user_plugin_dir().resolve()
+    base = Path(os.path.abspath(user_plugin_dir()))
     try:
-        target = Path(path).resolve()
+        target = Path(os.path.abspath(path))
     except OSError:
         return None
-    if target.parent != base or target.name != plugin_id:
+    if os.path.normcase(target.parent) != os.path.normcase(base):
+        return None
+    if target.name != plugin_id:
         return None
     return target
 
@@ -579,11 +587,27 @@ class PluginsPage(Page):
     def __init__(self, registry=None, parent=None) -> None:
         super().__init__("插件中心", "", parent)
         self.registry = registry
+        # 检查更新后的反馈写在页面里，不弹一次就消失的 toast：
+        # 「已是最新」和「发现 N 个更新」都需要能回头看见。
+        self._check_note = ""
+        # 已替换文件、但当前进程还跑着旧模块的插件：重启后才真正生效。
+        self._updated: dict[str, object] = {}
+        self._pending_restart: set[str] = set()
+        self.add_action("检查更新", self._check_updates)
         self.add_action("导入…", self._import_package)
 
     def refresh(self) -> None:
         self.clear()
         manifests = self.installed()
+        updates = catalog.updates(manifests)
+        if self._check_note:
+            self.body.addWidget(_muted(self._check_note, 8))
+        if updates:
+            self.section(translate("插件更新"), "%d 个" % len(updates))
+            self.body.addLayout(
+                self._grid([self._update_card(old, new)
+                            for old, new in updates], 1))
+
         self.section("已安装插件", "%d 个" % len(manifests))
         if manifests:
             self.body.addLayout(self._grid([self._card(m) for m in manifests]))
@@ -601,6 +625,116 @@ class PluginsPage(Page):
             self.body.addWidget(EmptyState("没有可安装的插件", ""))
 
         self.body.addStretch(1)
+
+    def _check_updates(self) -> None:
+        """重扫 `wsdock/hub/catalog`，把新版本/新插件反映到列表里。
+
+        目录随安装包分发，所以「检查更新」只在应用升级过、或开发时往目录里
+        放了新版本之后才会发现东西——这是本地市场，不联网抓插件。
+        """
+        found = catalog.updates(self.installed())
+        self._check_note = translate(
+            "发现 %d 个插件可以更新" % len(found) if found else "插件已是最新版本")
+        self.refresh()
+
+    def _update_card(self, old, new) -> QFrame:
+        """一条可更新记录：旧版本 → 新版本，右侧一个「更新」。"""
+        card = QFrame()
+        card.setObjectName("ucard")
+        card.setStyleSheet(
+            "QFrame#ucard { background: __INK6__; border: 1px solid __ACCENT__;"
+            " border-radius: 10px; }")
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(12, 10, 10, 10)
+        layout.setSpacing(8)
+
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        col.addWidget(_label(new.name, 9, weight=QFont.Weight.DemiBold))
+        note = "%s → %s" % (old.version, new.version)
+        if new.id in self._pending_restart:
+            note = translate("%s · 重启后生效" % note)
+        col.addWidget(_muted(note, 8))
+        layout.addLayout(col, 1)
+
+        btn = QPushButton(translate("立即更新"))
+        btn.setFont(theme.font(7.5))
+        btn.setFixedHeight(24)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setStyleSheet(
+            "QPushButton { color: #FFFFFF; background: __ACCENT__;"
+            " border: none; border-radius: 12px; padding: 0 12px; }"
+            "QPushButton:hover { background: __ACCENT__; }"
+            "QPushButton:pressed { background: __INK30__; }"
+            "QPushButton:disabled { color: __MUTED__; background: __INK12__; }")
+        btn.clicked.connect(lambda _=False, o=old, n=new: self._apply_update(o, n))
+        layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        return card
+
+    def _apply_update(self, old, new) -> None:
+        """把新版本复制进用户插件目录；已加载的插件提示重启后生效。"""
+        lines = new.permission_lines()
+        text = "%s %s → %s" % (new.name, old.version, new.version)
+        if new.permissions != old.permissions:
+            text += ("\n\n" + translate("新版本权限：") + "\n"
+                     + "\n".join("· " + line for line in lines))
+        else:
+            text += "\n\n" + translate("权限没有变化。")
+        # 插件名和权限行都来自清单文件：按纯文本渲染，别让一个叫 `<b>…`
+        # 的插件改掉对话框的样子。
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(translate("更新插件"))
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(text)
+        yes = box.addButton(translate("立即更新"), QMessageBox.ButtonRole.AcceptRole)
+        no = box.addButton(translate("取消"), QMessageBox.ButtonRole.RejectRole)
+        # 默认落在「取消」：回车不该替用户决定换掉正在跑的代码。
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec()
+        if box.clickedButton() is not yes:
+            return
+        try:
+            updated = catalog.update(old, new)
+        except FileExistsError as exc:
+            QMessageBox.warning(self, translate("更新失败"), str(exc))
+            return
+        except OSError as exc:
+            QMessageBox.warning(self, translate("更新失败"), str(exc))
+            return
+        except Exception as exc:               # noqa: BLE001 - 单个插件失败不能炸窗口
+            log.exception("更新插件 %s 失败", old.id)
+            self._warn_plain(translate("更新失败"),
+                             "%s: %s" % (type(exc).__name__, exc))
+            return
+
+        self._updated[updated.id] = updated
+        # 新版本可能多了一个外部依赖（比如换了转换引擎）：装依赖走安装时
+        # 那套流程，失败不影响插件本身。
+        try:
+            self._ensure_requires(updated)
+        except Exception:                     # noqa: BLE001 - 依赖失败别吞掉更新
+            log.exception("更新后准备插件 %s 的依赖时出错", updated.id)
+        running = (self.registry is not None
+                   and self.registry.is_enabled(updated.id, default=False))
+        if running:
+            # 不热重载：旧插件可能已经起了线程/定时器，换掉模块对象不等于
+            # 把那些东西停掉；重启是唯一干净的时刻。
+            self._pending_restart.add(updated.id)
+            self._check_note = translate(
+                "%s 已更新到 %s，重启程序后生效" % (updated.name, updated.version))
+        else:
+            if self.registry is not None:
+                self.registry.refresh()
+            self._pending_restart.discard(updated.id)
+            self._check_note = translate(
+                "%s 已更新到 %s" % (updated.name, updated.version))
+        log.info("插件 %s 更新到 %s（需重启：%s）",
+                 updated.id, updated.version, running)
+        # `changed` 由外壳接到 `_reload_plugins`，那里会重排侧栏并刷新本页；
+        # 这里再 refresh 一次等于把整页卡片建两遍。
+        self.changed.emit()
 
     @staticmethod
     def _grid(cards: list, columns: int = 2) -> QHBoxLayout:
@@ -623,10 +757,15 @@ class PluginsPage(Page):
         return grid
 
     def installed(self) -> list:
-        """已安装 = 随包插件 + 用户目录里的插件。"""
+        """已安装 = 随包插件 + 用户目录里的插件。
+
+        刚替换完文件、还没重启的插件用磁盘上的新清单覆盖 registry 里的旧清单，
+        否则页面会一直显示旧版本、更新卡片也消不掉。
+        """
         manifests = (self.registry.manifests() if self.registry is not None
                      else discover())
-        return [m for m in manifests if getattr(m, "path", None) is not None]
+        return [self._updated.get(m.id, m) for m in manifests
+                if getattr(m, "path", None) is not None]
 
     def _install_from_catalog(self, manifest) -> None:
         """点「＋」直接装：插件就装在安装包里，不用再让用户去挑目录。
@@ -668,38 +807,46 @@ class PluginsPage(Page):
         log.info("已安装插件 %s（随包目录）", installed.id)
         self._prepare_requires(installed)
 
-    def _prepare_requires(self, installed) -> None:
-        """把插件依赖的外部程序准备好，再走启用收尾。
+    def _ensure_requires(self, manifest) -> None:
+        """把插件依赖的外部程序准备好。
 
-        这是「点＋」的一部分：插件功能如果需要另一个程序，用户不该再被送去
-        官网自己找。依赖失败不回滚插件——插件本身是好的，缺的是运行时；
-        转换页会在用到时给出「重新准备」的入口，不必卸载重装。
+        失败只记日志：插件本身是好的，缺的是运行时；转换页在用到时会给出
+        「重新准备」的入口，不必卸载重装。
+        """
+        pending = []
+        for requirement in getattr(manifest, "requires", ()):
+            if not requirement.applies():
+                log.info("插件 %s 的依赖 %s 不适用于当前系统，跳过",
+                         manifest.id, requirement.id)
+                continue
+            if runtime.executable(requirement.id) is not None:
+                log.info("插件 %s 的依赖 %s 已就绪，跳过下载",
+                         manifest.id, requirement.id)
+                continue
+            pending.append(requirement)
+        if not pending:
+            return
+        # 导入放在这里：只有安装/更新插件时才需要这套下载 UI，启动路径不必
+        # 把 requests + 进度条都拉进来。
+        from .prepare import prepare_requirement
+        for requirement in pending:
+            path = prepare_requirement(self, requirement)
+            if path is None:
+                log.warning("插件 %s 的依赖 %s 没有准备好",
+                            manifest.id, requirement.id)
+
+    def _prepare_requires(self, installed) -> None:
+        """装完的收尾：先备依赖，再启用。
+
+        依赖失败不回滚插件——插件本身是好的，缺的是运行时；转换页会在用到时
+        给出「重新准备」的入口，不必卸载重装。
 
         收尾放在 ``finally``：启用只跟「插件装好了」有关，跟依赖成没成无关。
         漏了这一步的后果是插件文件在、卡片却永远停在「启用」，而且没有任何
         提示——比依赖下载失败更难排查。
         """
         try:
-            pending = []
-            for requirement in getattr(installed, "requires", ()):
-                if not requirement.applies():
-                    log.info("插件 %s 的依赖 %s 不适用于当前系统，跳过",
-                             installed.id, requirement.id)
-                    continue
-                if runtime.executable(requirement.id) is not None:
-                    log.info("插件 %s 的依赖 %s 已就绪，跳过下载",
-                             installed.id, requirement.id)
-                    continue
-                pending.append(requirement)
-            if pending:
-                # 导入放在这里：只有安装插件时才需要这套下载 UI，启动路径不必
-                # 把 requests + 进度条都拉进来。
-                from .prepare import prepare_requirement
-                for requirement in pending:
-                    path = prepare_requirement(self, requirement)
-                    if path is None:
-                        log.warning("插件 %s 的依赖 %s 没有准备好",
-                                    installed.id, requirement.id)
+            self._ensure_requires(installed)
         except Exception:                     # noqa: BLE001 - 收尾必须走到
             log.exception("准备插件 %s 的依赖时出错", installed.id)
         finally:
@@ -772,6 +919,10 @@ class PluginsPage(Page):
 
     def _after_install(self, installed) -> None:
         """装完统一收尾：启用、刷新、把「装好但没加载」说清楚。"""
+        # 重装同一个 id 时，之前「已更新、等重启」的内存覆盖必须丢掉，
+        # 否则卡片会拿旧的新版本清单盖住刚装进来的这一份。
+        self._updated.pop(getattr(installed, "id", ""), None)
+        self._pending_restart.discard(getattr(installed, "id", ""))
         if self.registry is None:
             # 插件框架整体没起来（日志里有原因）。文件确实落地了，但既不会
             # 加载、也没有「启用」可点——不说清楚的话，用户会以为装成功了。
@@ -859,6 +1010,9 @@ class PluginsPage(Page):
         top.setSpacing(6)
         top.addWidget(_label(manifest.name, 9, weight=QFont.Weight.DemiBold))
         top.addWidget(_muted(manifest.version, 8))
+        if manifest.id in self._pending_restart:
+            # 只有卡片上看得见的提示，才能解释「版本号变了、行为却没变」。
+            top.addWidget(_muted(translate("重启后生效"), 7.5))
         top.addStretch(1)
         if getattr(manifest, "kind", "inproc") != "inproc":
             # 进程宿主还没实现；明确告诉用户，别给一个按了也没用的「启用」。
@@ -945,11 +1099,19 @@ class PluginsPage(Page):
             return
         try:
             PluginStore(manifest.id).clear()
-            shutil.rmtree(target)
         except OSError as exc:
             QMessageBox.warning(self, translate("卸载失败"), str(exc))
             return
+        # 卸载是这层保护最需要的地方：`plugins/<id>` 被换成 junction 时，
+        # `shutil.rmtree` 会把链接那头的东西删掉。`_safe_rmtree` 只摘链接。
+        if not catalog._safe_rmtree(target, user_plugin_dir()):
+            QMessageBox.warning(
+                self, translate("卸载失败"),
+                translate("插件目录删不掉，可能还有程序占着它。"))
+            return
         integrity.forget(manifest.id)
+        self._updated.pop(manifest.id, None)
+        self._pending_restart.discard(manifest.id)
         if self.registry is not None:
             forget = getattr(self.registry, "forget", None)
             if callable(forget):
