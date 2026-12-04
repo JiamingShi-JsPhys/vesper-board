@@ -2,7 +2,7 @@
 ; 编译： "$LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" packaging\windows_installer.iss
 
 #define MyAppName "晚星看板"
-#define MyAppVersion "1.1.0-beta.6"
+#define MyAppVersion "1.1.0-beta.7"
 #define MyAppExeName "VesperBoard.exe"
 
 [Setup]
@@ -13,6 +13,12 @@ AppVerName={#MyAppName} {#MyAppVersion}
 DefaultDirName={autopf}\VesperBoard
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+; 升级时沿用上次的安装目录（用户仍可在向导里改），并先关掉正在跑的实例。
+UsePreviousAppDir=yes
+DirExistsWarning=no
+CloseApplications=yes
+RestartApplications=no
+SetupLogging=yes
 OutputDir=..\dist\installer
 OutputBaseFilename=VesperBoard-{#MyAppVersion}-setup
 SetupIconFile=..\build\icon.ico

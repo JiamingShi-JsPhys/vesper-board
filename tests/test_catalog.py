@@ -66,13 +66,13 @@ def test_install_leaves_nothing_besides_the_plugin(data):
     assert [item.name for item in plugins.iterdir()] == [manifest.id]
 
 
-def test_convert_catalog_declares_filee_runtime():
-    """转换插件必须声明外部运行时，否则「点＋」就只是复制了一个空壳。"""
+def test_convert_catalog_needs_no_external_runtime():
+    """转换插件内置 Python 引擎，不该再让「点＋」顺带下载 300 MB 的 Filee。
+
+    装了 Filee 的机器仍会自动认出来（`locate` 的兜底 id），但那是可选的补充，
+    不是安装前提。
+    """
     convert = next(m for m in catalog.available(set())
                    if m.id == "vesper.convert")
-    assert [req.id for req in convert.requires] == ["filee"]
-    filee = convert.requires[0]
-    assert filee.provider == "github"
-    assert filee.repo == "KnifeLemon/Filee"
-    assert filee.exe.endswith("filee-cli.exe")
-    assert "win" in filee.platforms
+    assert convert.requires == ()
+    assert any(view.kind == "convert" for view in convert.views)

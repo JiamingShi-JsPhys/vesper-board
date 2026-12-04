@@ -30,6 +30,28 @@ _EN = {
     "文件转换": "File converter", "导入…": "Import…", "导入": "Import",
     "把文档、图片和媒体转成别的格式。":
         "Convert documents, images and media between formats.",
+    "把文档、图片和媒体转成别的格式。内置 Python 引擎，不需要额外下载。":
+        "Convert documents, images and media between formats. "
+        "The built-in Python engine needs no extra download.",
+    "清空列表": "Clear list", "清空": "Clear", "历史记录": "History",
+    "还没有转换记录": "No conversions yet",
+    "转换完成或失败后，这里会留一条记录":
+        "Finished and failed conversions show up here.",
+    "× 只移出列表，不删原文件": "× only removes it from the list",
+    "清空历史记录": "Clear history",
+    "删除这条记录（不会删除输出文件）":
+        "Delete this record (the output file stays)",
+    "从列表移除（不会删除原文件）":
+        "Remove from the list (the original file stays)",
+    "转换引擎不可用": "Converter unavailable",
+    "找不到输出位置": "Cannot find the output folder",
+    "这条记录里的目录已经不在了。": "The folder in this record no longer exists.",
+    "把 %d 个文件移出转换列表？\n\n原文件和已经转换好的结果都不会被删除。":
+        "Remove %d file(s) from the list?\n\n"
+        "Neither the originals nor the converted files are deleted.",
+    "删除全部 %d 条转换记录？\n\n只删除记录，已经转换好的文件会保留在输出目录里。":
+        "Delete all %d conversion records?\n\n"
+        "Only the records are deleted; converted files stay in the output folder.",
     "添加文件": "Add files", "开始": "Start", "停止": "Stop",
     "转为": "Convert to", "输出到": "Output", "更改": "Change",
     "选择": "Choose", "选择文件": "Choose files",

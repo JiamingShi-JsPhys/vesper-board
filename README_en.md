@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.1.0-beta.6" src="https://img.shields.io/badge/version-1.1.0--beta.6-1f6feb">
+  <img alt="Version 1.1.0-beta.7" src="https://img.shields.io/badge/version-1.1.0--beta.7-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -26,7 +26,7 @@
   <a href="#privacy--security">Privacy</a> ｜
   <a href="#faq">FAQ</a> ｜
   <a href="#development">Development</a> ｜
-  <a href="#contributors">Contributors</a> ｜
+  <a href="#authors--co-authors">Authors</a> ｜
   <a href="#license--notices">License</a> ｜
   <a href="SECURITY.md">Security</a>
 </p>
@@ -58,6 +58,7 @@ It is not a plugin for WeCom or iWestlake — those clients do not expose a thir
 - **Characters**: seven states (idle / hover / syncing / class / urgent / done / error), card picker, 64–200 px, plus importing your own — see [docs/custom-skin.md](docs/custom-skin.md).
 - **House emblems**: one emblem ball for each of Alpha / Beta / Gamma / Delta.
 - **Theme**: follow system / light / dark, applied instantly; glow and the corner dot are off by default.
+- **File conversion**: image↔image, images/documents→PDF, PDF→images, and text or Office→PDF all run locally on a built-in Python engine — no separate Filee download. Queued files can be removed one by one, and history entries can be deleted individually or cleared.
 - **Also**: a 25-minute focus timer, `.ics` export, Chinese and English UI, start with Windows, tray menu, and a speech bubble.
 
 ## Where the data comes from
@@ -76,21 +77,26 @@ You need **Windows 10 / 11** or a 64-bit Linux desktop. macOS has an unsigned Ap
 
 ### Windows
 
-- **Installer**: run `VesperBoard-1.1.0-beta.6-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
+- **Installer**: run `VesperBoard-1.1.0-beta.7-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
+  It reads the installed version from the registry first: **an older install is upgraded in place**
+  (login sessions, settings and conversion history live in `%LOCALAPPDATA%\VesperBoard` and are
+  left alone), and the install location can be changed to another drive in the wizard. Running
+  the same version again is treated as a repair.
   The installer is not code-signed, so SmartScreen may warn; choose "More info" → "Run anyway".
-- **Portable**: unzip `VesperBoard-1.1.0-beta.6-win-x64.zip` and run `VesperBoard.exe`.
-- **Silent**: `VesperBoard-1.1.0-beta.6-setup.exe /S` keeps existing data.
+- **Portable**: unzip `VesperBoard-1.1.0-beta.7-win-x64.zip`, open the `VesperBoard` folder and run `VesperBoard.exe`.
+- **Silent**: `VesperBoard-1.1.0-beta.7-setup.exe /S` reuses the previous folder and keeps data;
+  pick a folder with `/S /D=D:\Apps\VesperBoard` (`/D` must be last and unquoted).
 
 ### Linux
 
-- Unzip `VesperBoard-1.1.0-beta.6-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
+- Unzip `VesperBoard-1.1.0-beta.7-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
   The archive keeps symlinks: extract with `unzip`, `bsdtar` or a file manager that
   preserves them. Python's `zipfile` writes the links as text files and the app will not start.
 - Or install the `.deb` produced by `packaging/build_deb.sh`.
 
 ### macOS
 
-Download `VesperBoard-v1.1.0-beta.6-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
+Download `VesperBoard-v1.1.0-beta.7-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
 
 - The `.app` is **unsigned and not notarised**: on first launch Gatekeeper blocks it —
   right-click → Open → Open, or run `xattr -dr com.apple.quarantine "Vesper Board.app"`.
@@ -123,6 +129,7 @@ You can still paste a Canvas personal access token under Account (the old way), 
 - **Right-click**: open panel / refresh now / settings / always on top · normal · desktop level / quit.
 - **Assignment row**: "Submit" picks files and uploads after confirmation; clicking the row opens details; right-click archives or schedules a reminder.
 - **Timetable row**: time, course, room, teacher; the current class is highlighted.
+- **File conversion**: add files → pick a target format → start. The × on a row only removes it from the list, never deletes the original; finished conversions leave a history entry that opens the output folder when clicked (its × deletes the record only).
 - **Esc**: close the panel.
 - The tray icon has the same menu.
 
@@ -197,19 +204,20 @@ Contributors who file clear, reproducible issues or pull requests are listed in 
 
 ---
 
-## Author & maintainer
+## Authors & co-authors
 
-Jiaming Shi · [@JiamingShi-JsPhys](https://github.com/JiamingShi-JsPhys)
+- **Jiaming Shi** · [@JiamingShi-JsPhys](https://github.com/JiamingShi-JsPhys) — author and maintainer
+- **Octangulus-1130** · [@Octangulus-1130](https://github.com/Octangulus-1130) — co-author:
+  silent AMS session renewal (`wsdock/sso.py`), native window-level fixes for the floating
+  ball's popups, and the pre-release data-security review (since 1.1.0-beta.6)
 
-## Contributors
-
-- [@Octangulus-1130](https://github.com/Octangulus-1130) — silent AMS session renewal
-  (`wsdock/sso.py`), native window-level fixes for the floating ball's popups, and the
-  pre-release data-security review (1.1.0-beta.6)
+Both decide the project's direction, review code and are accountable for what ships.
+Beyond the co-authors, everyone who files a clear, reproducible issue or pull request is
+thanked in the release notes for that version.
 
 ## Acknowledgements
 
-Thanks to the maintainers of Qt for Python / PySide6, requests and Python, and to everyone who files issues and PRs. The contributor list is updated with each release.
+Thanks to the maintainers of Qt for Python / PySide6, requests and Python, and to everyone who files issues and PRs. The co-author and contributor list is updated with each release.
 
 ## Trademark notice
 

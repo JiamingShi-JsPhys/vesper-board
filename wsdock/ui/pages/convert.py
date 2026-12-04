@@ -11,8 +11,8 @@ import logging
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QTimer, Signal, Qt
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QThread, QTimer, Signal, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QMessageBox,
     QPushButton, QVBoxLayout,
@@ -54,6 +54,23 @@ def _short(path: Path, keep: int = 44) -> str:
     return text if len(text) <= keep else "…" + text[-(keep - 1):]
 
 
+def _ghost(text: str, tip: str = "") -> QPushButton:
+    """行内小按钮：默认灰，悬停变浅底；删除类按钮由调用方自己接信号。"""
+    button = QPushButton(text)
+    button.setFont(theme.font(9))
+    button.setFixedHeight(24)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    if tip:
+        button.setToolTip(tip)
+    button.setStyleSheet(
+        "QPushButton { color: __MUTED__; background: transparent;"
+        " border: 1px solid transparent; border-radius: 12px; padding: 0 6px; }"
+        "QPushButton:hover { color: %s; background: __INK10__; }"
+        "QPushButton:disabled { color: __INK18__; background: transparent; }"
+        % theme.DANGER.name())
+    return button
+
+
 class _Worker(QThread):
     """一个后台线程跑完整个队列；进度按文件逐个发回界面。"""
 
@@ -77,6 +94,45 @@ class _Worker(QThread):
             self.failed.emit("%s: %s" % (type(exc).__name__, exc))
 
 
+class _FileRow(CardRow):
+    """队列里的一行：右侧的 × 只把文件移出列表，**不删磁盘文件**。"""
+
+    removed = Signal(object)
+
+    def __init__(self, path: Path, meta: str, note: str,
+                 note_color=None, can_remove: bool = True) -> None:
+        super().__init__(path.name, meta, note=note, note_color=note_color,
+                         interactive=False, elide=True)
+        button = _ghost("×", "从列表移除（不会删除原文件）")
+        button.setFixedWidth(26)
+        button.setEnabled(can_remove)
+        button.clicked.connect(lambda: self.removed.emit(path))
+        self.layout().addWidget(button)
+
+
+class _HistoryRow(CardRow):
+    """一条历史记录：点行打开输出目录，× 只删记录。"""
+
+    removed = Signal(str)
+
+    def __init__(self, record: dict) -> None:
+        failed = record.get("state") == "failed"
+        engine = record.get("engine") or ""
+        meta = "→ %s · %s%s" % (record.get("target") or "?",
+                                record.get("time") or "",
+                                (" · " + engine) if engine else "")
+        note = "失败" if failed else "完成"
+        super().__init__(str(record.get("name") or "?"), meta, note=note,
+                         note_color=(theme.DANGER if failed else theme.TEXT_MUTED),
+                         interactive=True, elide=True)
+        if failed and record.get("error"):
+            self.setToolTip(str(record["error"]))
+        button = _ghost("×", "删除这条记录（不会删除输出文件）")
+        button.setFixedWidth(26)
+        button.clicked.connect(lambda: self.removed.emit(str(record.get("id"))))
+        self.layout().addWidget(button)
+
+
 class ConvertPage(Page):
     def __init__(self, registry=None, settings: Settings | None = None,
                  parent=None) -> None:
@@ -85,8 +141,7 @@ class ConvertPage(Page):
         self._settings = settings or Settings.load()
         self._plugin_id = ""
         self._view_id = ""
-        self._tool: Path | None = None
-        self._version = ""
+        self._engine = None
         self._files: list[Path] = []
         self._state: dict[Path, str] = {}
         self._note: dict[Path, str] = {}
@@ -95,10 +150,12 @@ class ConvertPage(Page):
         self._closed = False
         self._targets: list[tuple[str, str]] = list(FALLBACK_TARGETS)
         self._probed = None          # 上次探测用的 explicit 路径，避免每次导航都跑进程
+        self._history: list[dict] = convert_service.history.load()
 
         self._add_btn = self.add_action("添加文件", self._pick_files)
         self._start_btn = self.add_action("开始", self._start_all)
         self._stop_btn = self.add_action("停止", self._stop_all)
+        self._clear_btn = self.add_action("清空列表", self._clear_files)
         self._stop_btn.setEnabled(False)
 
         self._build()
@@ -154,12 +211,35 @@ class ConvertPage(Page):
         self._count_label = _muted("0 个", 8)
         head.addWidget(self._count_label)
         head.addStretch(1)
+        head.addWidget(_muted("× 只移出列表，不删原文件", 7.5))
         self.body.addLayout(head)
         self._list_box = QVBoxLayout()
         self._list_box.setSpacing(8)
         self.body.addLayout(self._list_box)
+
+        history_head = QHBoxLayout()
+        history_head.setSpacing(8)
+        history_head.addWidget(_label("历史记录", 8.5, weight=QFont.Weight.DemiBold))
+        self._history_count = _muted("", 8)
+        history_head.addWidget(self._history_count)
+        history_head.addStretch(1)
+        self._history_clear = _ghost("清空", "清空历史记录（不删除已转换的文件）")
+        self._history_clear.setFixedHeight(24)
+        self._history_clear.setStyleSheet(
+            "QPushButton { color: __MUTED__; background: transparent;"
+            " border: 1px solid __INK18__; border-radius: 12px; padding: 0 10px; }"
+            "QPushButton:hover { color: __TEXT__; background: __INK10__; }"
+            "QPushButton:disabled { color: __INK18__; border-color: __INK12__; }")
+        self._history_clear.clicked.connect(self._clear_history)
+        history_head.addWidget(self._history_clear)
+        self.body.addLayout(history_head)
+        self._history_box = QVBoxLayout()
+        self._history_box.setSpacing(8)
+        self.body.addLayout(self._history_box)
+
         self.body.addStretch(1)
         self._render_list()
+        self._render_history()
         self._refresh_header()
 
     def _out_dir(self) -> Path:
@@ -186,6 +266,17 @@ class ConvertPage(Page):
         self._stop_btn.setEnabled(busy)
         self._target.setEnabled(not busy)
         self._add_btn.setEnabled(not busy)
+        self._clear_btn.setEnabled(bool(self._files) and not busy)
+        self._history_clear.setEnabled(bool(self._history) and not busy)
+        if not busy:
+            self._idle_subtitle()
+
+    def _idle_subtitle(self) -> None:
+        engine = self._engine
+        if engine is None:
+            self.subtitle.setText("")
+            return
+        self.subtitle.setText("%s · %s" % (engine.label, engine.detail))
 
     def _render_list(self) -> None:
         _drop_layout(self._list_box)
@@ -193,6 +284,7 @@ class ConvertPage(Page):
         if not self._files:
             self._list_box.addWidget(EmptyState("还没有添加文件", ""))
             return
+        can_remove = self._worker is None
         for path in self._files:
             state = self._state.get(path, "wait")
             note = self._note.get(path, "")
@@ -205,12 +297,98 @@ class ConvertPage(Page):
             label = _STATE.get(state, state)
             if note:
                 label = "%s：%s" % (label, note)
-            row = CardRow(
-                path.name, _size(size), note=label,
+            row = _FileRow(
+                path, _size(size), label,
                 note_color=(theme.DANGER if state == "failed"
                             else theme.TEXT_MUTED),
-                interactive=False)
+                can_remove=can_remove)
+            row.removed.connect(self._remove_file)
             self._list_box.addWidget(row)
+
+    def _render_history(self) -> None:
+        _drop_layout(self._history_box)
+        self._history_count.setText("%d 条" % len(self._history)
+                                    if self._history else "")
+        self._history_clear.setEnabled(bool(self._history)
+                                       and self._worker is None)
+        if not self._history:
+            self._history_box.addWidget(
+                EmptyState("还没有转换记录", "转换完成或失败后，这里会留一条记录"))
+            return
+        for record in self._history:
+            row = _HistoryRow(record)
+            row.removed.connect(self._remove_history)
+            row.clicked.connect(lambda r=record: self._open_record(r))
+            self._history_box.addWidget(row)
+
+    # ---------------------------------------------------------------- 删除
+    def _remove_file(self, path) -> None:
+        """把一个文件移出队列。只动列表，不动磁盘。"""
+        if self._worker is not None:
+            return
+        try:
+            target = Path(path)
+        except TypeError:
+            return
+        if target not in self._files:
+            return
+        self._files.remove(target)
+        self._state.pop(target, None)
+        self._note.pop(target, None)
+        self._render_list()
+        self._refresh_header()
+
+    def _clear_files(self) -> None:
+        if self._worker is not None or not self._files:
+            return
+        box = QMessageBox(
+            QMessageBox.Icon.Question, "清空列表",
+            "把 %d 个文件移出转换列表？\n\n原文件和已经转换好的结果都不会被删除。"
+            % len(self._files), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        yes = box.addButton("清空", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not yes:
+            return
+        self._files.clear()
+        self._state.clear()
+        self._note.clear()
+        self._render_list()
+        self._refresh_header()
+
+    def _remove_history(self, entry_id: str) -> None:
+        self._history = convert_service.history.remove(entry_id)
+        self._render_history()
+
+    def _clear_history(self) -> None:
+        if not self._history:
+            return
+        box = QMessageBox(
+            QMessageBox.Icon.Question, "清空历史记录",
+            "删除全部 %d 条转换记录？\n\n只删除记录，已经转换好的文件会保留在输出目录里。"
+            % len(self._history), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        yes = box.addButton("清空", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not yes:
+            return
+        self._history = convert_service.history.clear()
+        self._render_history()
+
+    def _open_record(self, record: dict) -> None:
+        """点历史行：打开输出目录；输出被移走时退回源文件所在目录。"""
+        candidates = [Path(item).parent for item in record.get("outputs") or []]
+        candidates.append(Path(str(record.get("source") or "")).parent)
+        for folder in candidates:
+            try:
+                if folder.is_dir():
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+                    return
+            except OSError:
+                continue
+        self._warn_plain("找不到输出位置", "这条记录里的目录已经不在了。")
 
     # ---------------------------------------------------------------- 插件
     def set_plugin(self, plugin_id: str, view_id: str = "") -> None:
@@ -250,24 +428,19 @@ class ConvertPage(Page):
             # 中途抛异常时若没复位，之后用户改格式就再也存不下来了，
             # 而且不会有任何报错。
             self._target.blockSignals(False)
-        self._detect_tool()
+        self._detect_engine()
 
-    def _detect_tool(self, force: bool = False) -> None:
+    def _detect_engine(self, force: bool = False) -> None:
         explicit = (self._settings.filee_path or "").strip()
-        if not force and self._tool is not None and self._probed == explicit:
+        if not force and self._engine is not None and self._probed == explicit:
             # 探测会真的起一个子进程（最长 10 秒）。每次切页面都跑一遍，
             # 等于把 UI 线程交给一个可能卡在杀软/网络盘上的程序。
             self._refresh_header()
             return
         self._probed = explicit
-        ids = self._runtime_ids()
-        tool, version = convert_service.find(explicit, ids)
-        if tool is None and explicit:
-            # 记着的路径可能被卸载/搬走了，退回自动查找，别把功能锁死。
-            # 只是本次降级用，**不回写设置**：用户手动选的那条路径是他自己的
-            # 决定，不该被一次自动探测悄悄覆盖掉。
-            tool, version = convert_service.find("", ids)
-        self._tool, self._version = tool, version
+        # select() 内部已经处理了「指定的路径坏了就退回内置引擎」；
+        # 这里不再重复 find()，免得同一个 exe 被探测两遍。
+        self._engine = convert_service.select(explicit, self._runtime_ids())
         self._refresh_header()
         self._render_list()
 
@@ -308,11 +481,11 @@ class ConvertPage(Page):
         return None
 
     def _start_blocked(self) -> None:
-        """没有转换程序：正常路径是装插件时已经下好，这里只剩失败后的补救。"""
+        """两个引擎都不可用：内置引擎加载失败（缺 Qt 组件），也没有 Filee。"""
         box = QMessageBox(
-            QMessageBox.Icon.Information, translate("转换程序还没准备好"),
-            translate("「文件转换」需要 Filee，但它现在不可用。\n\n"
-                      "可以现在重新下载并配置，或者到插件中心卸载后重装这个插件。"),
+            QMessageBox.Icon.Information, translate("转换引擎不可用"),
+            translate("内置转换引擎没能加载，也没找到可用的 Filee。\n\n"
+                      "可以先重新准备 Filee，或者到插件中心重装「文件转换」插件。"),
             parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         retry = box.addButton(translate("重新准备"),
@@ -323,7 +496,7 @@ class ConvertPage(Page):
             return
         requirement = self._missing_requirement()
         if requirement is None:
-            # 清单里没有可执行的依赖声明（老版本插件）：只能让用户重装。
+            # 清单里没有可执行的依赖声明（内置引擎已接管，正常不会走到这里）。
             self._warn_plain(translate("没法自动准备"),
                              translate("这个插件没有声明可自动下载的依赖，"
                                        "请到插件中心卸载后重新安装。"))
@@ -333,8 +506,8 @@ class ConvertPage(Page):
         if path is None:
             # 取消或已经失败：prepare_requirement 自己说明过原因，别追问第二次。
             return
-        self._detect_tool(force=True)
-        if self._tool is None:
+        self._detect_engine(force=True)
+        if self._engine is None or not self._engine.available():
             # 文件到位了却没过探测（被杀软隔离、架构不对、半截下载）。不给
             # 这一条的话，用户点完「重新准备」还是什么都发生不了。
             log.warning("依赖 %s 已准备但仍未通过探测：%s", requirement.id, path)
@@ -382,7 +555,7 @@ class ConvertPage(Page):
         # 会造出第二个 worker，随后旧 finished 把新的当成自己收掉。
         if self._worker is not None:
             return
-        if self._tool is None:
+        if self._engine is None or not self._engine.available():
             self._start_blocked()
             return
         if not self._files:
@@ -408,7 +581,7 @@ class ConvertPage(Page):
         self._cancel.clear()
         jobs = [convert_service.Job(source=p, target=str(target))
                 for p in self._files]
-        worker = _Worker(self._tool, jobs, out_dir, self._cancel, self)
+        worker = _Worker(self._engine, jobs, out_dir, self._cancel, self)
         worker.one_started.connect(self._on_one_started)
         worker.one_done.connect(self._on_one)
         worker.failed.connect(self._on_failed)
@@ -447,6 +620,14 @@ class ConvertPage(Page):
         error = str(result.get("error") or "")
         if error:
             self._note[source] = error
+        if state in ("done", "failed"):
+            # 只记完成/失败；「已取消」不算一次转换，不该占一条历史。
+            outputs = [str(item) for item in result.get("outputs") or []]
+            engine = self._engine.label if self._engine is not None else ""
+            self._history = convert_service.history.add(
+                source, str(self._target.currentData() or ""),
+                outputs=outputs, state=state, error=error, engine=engine)
+            self._render_history()
         done = sum(1 for value in self._state.values() if value in _FINISHED)
         self.subtitle.setText("%d / %d" % (min(done, len(self._files)),
                                            len(self._files)))

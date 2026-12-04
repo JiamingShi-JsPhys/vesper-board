@@ -3,6 +3,44 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.0-beta.7] — 2026-12-04
+
+转换不再依赖外部程序：Filee 的日常格式用一个 Python 引擎重写了；转换页补上
+「删除已添加文件」和「历史记录」；安装包会先读本机版本，再就地覆盖升级。
+
+### 新增
+
+- **内置 Python 转换引擎**（`wsdock/convert/native.py`）：图片互转、图片/文档
+  转 PDF、PDF 转图片、文本与 Office 文档转 PDF，全部在本进程里完成，不下载
+  任何东西、不弹子进程。覆盖范围：png/jpg/webp/bmp/gif/tif/ico、pdf、
+  txt/md/html/csv、docx/xlsx/pptx
+- **最小 OOXML 读写**（`wsdock/convert/ooxml.py`）：只拆 `word/document.xml`、
+  `xl/worksheets/*.xml`、`ppt/slides/*.xml` 和它们的 rels；写 `.docx` / `.xlsx`
+  时只生成打开所必需的部件。读之前先卡部件数量与单部件大小，压缩炸弹在这里
+  不成立
+- **引擎路由**（`wsdock/convert/engine.py`）：手动指定了 Filee 就全走 Filee；
+  否则内置引擎优先，只有它做不了的格式（音视频、复杂版式）才回退到 Filee，
+  两个都没有时给出「需要 Filee」的明确提示，而不是假装成功
+- **转换页删除**：每个排队文件右侧一个 ×，只移出列表、不删原文件；顶部新增
+  「清空列表」，清空前会说明这一点
+- **转换历史**：完成/失败各记一条（文件名、目标格式、时间、输出路径、所用
+  引擎），支持单条删除与清空；记录存在 `convert_history.json`，删记录不会删
+  输出文件，点记录可直接打开输出目录
+
+### 变更
+
+- 「文件转换」插件不再声明 `[[requires]] filee`：安装插件不再顺带下载 300 MB
+  的 .NET 运行时；已经装了 Filee 的机器仍会被自动识别并作为补充
+- 打包裁剪保留 `Qt6Pdf`（约 3 MB）：PDF→图片、PDF→DOCX 靠它渲染和取字
+- 转换页副标题显示当前引擎（内置 / 内置 + Filee / Filee）与版本，出问题时
+  能直接看出走的是哪条路
+
+### 修复
+
+- PDF 转 DOCX 遇到扫描件（没有文字层）时给出「可能是扫描件」的说明，不再
+  产出一个空文档
+- 输出同名文件时统一加 ` (1)`、` (2)` 序号，任何路径都不会覆盖已有文件
+
 ## [1.1.0-beta.6] — 2026-12-04
 
 登录续期与窗口层级修正：AMS 的会话不再靠隐藏浏览器去续，而是在 HTTP 层用

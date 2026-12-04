@@ -146,9 +146,11 @@ def _trim(root: Path) -> None:
     qmltooling = qt / "plugins" / "qmltooling"
     if qmltooling.is_dir():
         shutil.rmtree(qmltooling)
+    # Qt6Pdf* 不能删：1.1.0-beta.7 起「PDF→图片」「PDF→DOCX」由内置引擎
+    # 直接用 QPdfDocument 渲染与取文字，缺了它转换页会静默退化成「引擎不可用」。
     drop = (
         "Qt6Quick3D*", "Qt63D*", "Qt6Charts*", "Qt6DataVisualization*",
-        "Qt6Graphs*", "Qt6Multimedia*", "Qt6Pdf*", "Qt6Location*",
+        "Qt6Graphs*", "Qt6Multimedia*", "Qt6Location*",
         "Qt6Sql*", "Qt6QuickControls2*", "Qt6QuickTemplates2*",
         "Qt6QuickDialogs2*", "Qt6LabsStyleKit*", "Qt6ShaderTools*",
         "Qt6Designer*", "Qt6Help*", "Qt6Test*", "Qt6Bluetooth*", "Qt6Nfc*",

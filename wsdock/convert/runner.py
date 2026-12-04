@@ -231,10 +231,16 @@ def _json_of(text: str):
     return None
 
 
-def convert_one(tool: Path, job: Job, out_dir: Path, *,
+def convert_one(tool, job: Job, out_dir: Path, *,
                 timeout: float = DEFAULT_TIMEOUT, quality: int | None = None,
                 cancel=None) -> list[Path]:
-    """转一个文件，返回校验过的输出路径。"""
+    """转一个文件，返回校验过的输出路径。
+
+    `tool` 可以是 `filee-cli` 的路径（起子进程），也可以是一个引擎对象
+    （内置 Python 引擎）——后者自己保证输出落在 `out_dir` 里。
+    """
+    if hasattr(tool, "convert") and not isinstance(tool, (str, bytes, Path)):
+        return tool.convert(job, out_dir, quality=quality, cancel=cancel)
     source = Path(job.source)
     if not source.is_file():
         raise ConvertError("找不到这个文件：%s" % source.name)
@@ -330,7 +336,7 @@ def convert_one(tool: Path, job: Job, out_dir: Path, *,
     return checked
 
 
-def convert_many(tool: Path, jobs: Iterable[Job], out_dir: Path, *,
+def convert_many(tool, jobs: Iterable[Job], out_dir: Path, *,
                  timeout: float = DEFAULT_TIMEOUT,
                  cancel=None,
                  on_start: Callable[[Job], None] | None = None,

@@ -1,27 +1,18 @@
 id = "vesper.convert"
 name = "文件转换"
-version = "1.0.0"
+version = "1.1.0"
 api = 1
 kind = "inproc"
 entry = "plugin"
-description = "把文档、图片和媒体转成别的格式。"
+description = "把文档、图片和媒体转成别的格式。内置 Python 引擎，不需要额外下载。"
 activation = ["onStartup", "onView:convert"]
 
 [permissions]
 files = "read"
 
-# 转换本身由 Filee 完成，宿主只负责界面。装这个插件时宿主会把便携版下到
-# 用户目录（不写注册表、不要管理员权限），并把它登记成转换页的默认引擎。
-[[requires]]
-id = "filee"
-name = "Filee"
-provider = "github"
-repo = "KnifeLemon/Filee"
-asset = "Filee-*-win-Portable.zip"
-checksums = "Filee-*-SHA256SUMS.txt"
-exe = "filee-cli.exe"
-probe = ["version"]
-platforms = ["win"]
+# 1.1.0-beta.7 起转换由宿主的 Python 引擎完成（wsdock/convert/native.py），
+# 不再强制下载 Filee。装了 Filee 的机器仍会自动认出来，作为音视频、复杂版式
+# 的补充；这里故意不写 [[requires]]——写上去就等于「装插件先下 300 MB」。
 
 [[views]]
 id = "convert"
