@@ -39,6 +39,45 @@ def _within(folder: Path, target: Path) -> bool:
         return False
 
 
+def _is_link(path: Path) -> bool:
+    """符号链接，或 Windows 上不需要管理员权限就能建的目录 junction。
+
+    `is_symlink()` 对 junction 返回 False，只查它等于给「把读取引到别处」
+    留了一条路。取不到 `isjunction`（标准库被裁剪）时按不是链接处理，
+    后面的 `_within()` 仍会兜住指向目录之外的 junction。
+    """
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(os.path, "isjunction", None)
+        return bool(is_junction(path)) if is_junction is not None else False
+    except OSError:
+        # 查不动就当是链接：这里的所有判断都应该 fail-closed。
+        return True
+
+
+def _is_cache_name(name: str) -> bool:
+    """是不是字节码缓存目录。
+
+    用 casefold 而不是精确比较：Windows 与默认的 macOS 文件系统不区分
+    大小写，importlib 去开 `__pycache__/x.pyc` 时，磁盘上的
+    `__PyCache__/x.PYC` 一样会被打开；判定却按字符串走就漏了。
+    """
+    return name.casefold() == "__pycache__"
+
+
+def _is_pyc_name(name: str) -> bool:
+    return name.casefold().endswith(".pyc")
+
+
+def _warn_walk_error(exc: OSError) -> None:
+    log.warning("遍历插件目录出错，跳过了一部分：%s", exc)
+
+
+def _reraise(exc: OSError) -> None:
+    raise exc
+
+
 def purge_bytecode(manifest: PluginManifest) -> int:
     """删掉插件目录里的 __pycache__ / *.pyc，返回删除的条目数。
 
@@ -46,46 +85,114 @@ def purge_bytecode(manifest: PluginManifest) -> int:
     .pyc 可以在 plugin.py 一字未改、哈希仍然通过的情况下执行任意代码
     （审计已复现）。加载前清掉，加载时再禁止写入，才能让「哈希通过」等于
     「真正被执行的代码就是被哈希的那份」。
+
+    遍历用 `os.walk` 而不是 `rglob`：`rglob` 会不会返回「指向目录的符号
+    链接」随标准库版本而变（3.12 和 3.13 的实现就不一样），不能把「有没有
+    残留字节码」押在这上面。
     """
     if manifest.path is None:
         return 0
     folder = Path(manifest.path)
-    if not folder.is_dir():
+    if not folder.is_dir() or _is_link(folder):
+        # 插件目录本身是链接时，「在目录内」会以链接目标为基准：在这儿清理
+        # 等于顺着攻击者指定的路径删别人的缓存。`_has_bytecode` 会拒绝这种
+        # 插件，这里一个字节都不该动。
         return 0
     removed = 0
-    for cache in list(folder.rglob("__pycache__")):
-        if not cache.is_dir() or not _within(folder, cache):
-            continue
-        try:
-            shutil.rmtree(cache)
-            removed += 1
-        except OSError:
-            log.warning("清理字节码目录失败：%s", cache)
-    for item in list(folder.rglob("*.pyc")):
-        if not item.is_file() or not _within(folder, item):
-            continue
-        try:
-            item.unlink()
-            removed += 1
-        except OSError:
-            log.warning("清理字节码文件失败：%s", item)
+    for root, dirs, files in os.walk(folder, onerror=_warn_walk_error,
+                                     followlinks=False):
+        root_path = Path(root)
+        for name in list(dirs):
+            child = root_path / name
+            if not _is_cache_name(name):
+                # 不跟进去：walk 只认符号链接，Windows 的目录 junction 它照样
+                # 会穿过去；指向目录之外的子目录同理。
+                if _is_link(child) or not _within(folder, child):
+                    dirs.remove(name)
+                continue
+            dirs.remove(name)  # 这棵子树马上整个处理掉，不必再走进去
+            if _is_link(child):
+                # 只摘链接本身，绝不 rmtree：那会顺着链接把目标目录清空。
+                try:
+                    child.unlink()
+                    removed += 1
+                except OSError:
+                    # junction 在 Windows 上 unlink 会被拒；rmdir 只摘重解析点，
+                    # 同样不会碰到目标目录。
+                    try:
+                        os.rmdir(child)
+                        removed += 1
+                    except OSError:
+                        log.warning("清理字节码目录链接失败：%s", child)
+                continue
+            if not _within(folder, child):
+                log.warning("字节码目录不在插件目录内，跳过：%s", child)
+                continue
+            try:
+                shutil.rmtree(child)
+                removed += 1
+            except OSError:
+                log.warning("清理字节码目录失败：%s", child)
+        for name in files:
+            if not _is_pyc_name(name):
+                continue
+            item = root_path / name
+            if item.is_symlink():
+                try:
+                    item.unlink()
+                    removed += 1
+                except OSError:
+                    log.warning("清理字节码文件链接失败：%s", item)
+                continue
+            if not _within(folder, item):
+                continue
+            try:
+                item.unlink()
+                removed += 1
+            except OSError:
+                log.warning("清理字节码文件失败：%s", item)
     return removed
 
 
 def _has_bytecode(folder: Path) -> bool:
     """目录里是否存在会被 importlib 优先执行的字节码。
 
-    `rglob` 默认不递归进符号链接目录，但 importlib 的 `get_code()` 是拿
-    `cache_from_source()` 拼路径后**直接 open**，会顺着链接走进去。所以
-    「指向插件目录之外的 __pycache__」必须按残留字节码处理 —— 不是「不是
-    我们的，跳过」，而是「这个目录结构可疑，拒绝加载」。
+    importlib 的 `get_code()` 是拿 `cache_from_source()` 拼路径后**直接
+    open**，会顺着符号链接走进去；而 `rglob` 对链接目录的处理各版本不一，
+    「看不见」不等于「不会执行」。所以这里自己走目录树：`__pycache__`、
+    `*.pyc` 一律按残留处理；符号链接 / junction / 指向目录之外的子目录
+    按「结构可疑」拒绝加载。走不动就 fail-closed，别默认干净。
     """
-    if any(item.is_file() for item in folder.rglob("*.pyc")):
+    if not folder.is_dir():
+        return False
+    if _is_link(folder):
+        # 插件目录本身是链接：哈希会以链接目标为准，卸载/清理也会跟过去。
+        log.warning("插件目录本身是符号链接/junction，拒绝加载：%s", folder)
         return True
-    for cache in folder.rglob("__pycache__"):
-        if cache.is_dir() and not _within(folder, cache):
-            log.warning("字节码目录指向插件目录之外，按残留字节码处理：%s", cache)
-            return True
+    try:
+        for root, dirs, files in os.walk(folder, onerror=_reraise,
+                                         followlinks=False):
+            root_path = Path(root)
+            for name in files:
+                if _is_pyc_name(name):
+                    return True
+            for name in dirs:
+                child = root_path / name
+                if _is_cache_name(name):
+                    log.warning("插件目录里有残留的字节码目录：%s", child)
+                    return True
+                if _is_link(child):
+                    log.warning("插件目录里有符号链接/junction，按残留字节码处理：%s",
+                                child)
+                    return True
+                if not _within(folder, child):
+                    log.warning("插件目录里的子目录指向目录之外，按残留字节码处理：%s",
+                                child)
+                    return True
+    except (OSError, RuntimeError) as exc:
+        # 3.12 的 resolve() 遇链接环抛 RuntimeError（3.13 才统一成 OSError）。
+        log.warning("扫描插件目录失败，按存在字节码处理：%s: %s", folder, exc)
+        return True
     return False
 
 
@@ -127,7 +234,7 @@ def _digest_folder(folder: Path) -> dict[str, str]:
         if not item.is_file():
             continue
         parts = item.relative_to(folder).parts
-        if "__pycache__" in parts or item.suffix == ".pyc":
+        if any(_is_cache_name(part) for part in parts) or _is_pyc_name(item.name):
             continue
         try:
             out["/".join(parts)] = hashlib.sha256(item.read_bytes()).hexdigest()
@@ -141,6 +248,12 @@ def record(manifest: PluginManifest) -> bool:
     if manifest.path is None:
         return False
     purge_bytecode(manifest)
+    if _has_bytecode(Path(manifest.path)):
+        # 清不掉就别登记：登记完也过不了 verify，等于给用户一个「装好了却
+        # 永远加载不起来」的插件，还看不出原因。
+        log.warning("插件目录里还有清不掉的字节码或可疑链接，拒绝登记：%s",
+                    manifest.id)
+        return False
     digests = _digest_folder(Path(manifest.path))
     if not digests:
         return False

@@ -25,6 +25,9 @@ def data(tmp_path, monkeypatch):
 
 
 def _manifest(**kw) -> PluginManifest:
+    # 插件目录要显式给：`path` 默认 None，完整性相关的函数会直接返回「没问题」，
+    # 少了它那些用例就变成永远为真的空断言。
+    path = kw.pop("path", None)
     raw = {
         "id": "demo.plugin",
         "name": "演示",
@@ -35,7 +38,7 @@ def _manifest(**kw) -> PluginManifest:
         "commands": [{"id": "go", "title": "走"}],
     }
     raw.update(kw)
-    return parse(raw)
+    return parse(raw, path)
 
 
 # ------------------------------------------------------------------ 清单
@@ -847,7 +850,7 @@ def test_integrity_record_reports_write_failure(data, monkeypatch):
     folder = data / "plugin"
     folder.mkdir()
     (folder / "plugin.py").write_text("x = 1\n", encoding="utf-8")
-    manifest = _manifest(id="demo.p", entry="plugin")
+    manifest = _manifest(id="demo.p", entry="plugin", path=folder)
 
     def boom(*a, **k):
         raise OSError("disk full")
@@ -859,8 +862,9 @@ def test_integrity_record_reports_write_failure(data, monkeypatch):
 def test_integrity_rejects_symlinked_pycache(data):
     """指向插件目录之外的 __pycache__ 必须按残留字节码处理。
 
-    importlib 会顺着链接打开里面的 .pyc，而 rglob 默认不递归进符号链接目录，
-    所以「看不见」不等于「不会执行」。
+    importlib 会顺着链接打开里面的 .pyc；而 `rglob` 会不会返回链接目录，
+    各版本标准库并不一致（3.12 返回，3.13 的新实现按 recurse_symlinks
+    剪枝）。所以「看不见」不等于「不会执行」，实现不能依赖 rglob。
     """
     import os
 
@@ -873,16 +877,100 @@ def test_integrity_rejects_symlinked_pycache(data):
     folder = data / "plugin"
     folder.mkdir()
     (folder / "plugin.py").write_text("x = 1\n", encoding="utf-8")
+    nested = folder / "pkg"
+    nested.mkdir()
     try:
         os.symlink(outside / "__pycache__", folder / "__pycache__",
+                   target_is_directory=True)
+        os.symlink(outside / "__pycache__", nested / "__pycache__",
                    target_is_directory=True)
     except (OSError, NotImplementedError, AttributeError):
         pytest.skip("这个平台不允许创建目录符号链接")
 
-    from dataclasses import replace
-    manifest = replace(_manifest(id="demo.p", entry="plugin"), path=folder)
+    manifest = _manifest(id="demo.p", entry="plugin", path=folder)
     assert integrity.has_bytecode(manifest) is True
     assert integrity.verify(manifest) is False
+
+    # 清理只摘链接本身：顺着链接 rmtree 会清空插件目录之外的东西。
+    assert integrity.purge_bytecode(manifest) == 2
+    assert not (folder / "__pycache__").exists()
+    assert not (nested / "__pycache__").exists()
+    assert (outside / "__pycache__" / "plugin.cpython-312.pyc").exists()
+    assert integrity.has_bytecode(manifest) is False
+
+
+def test_integrity_treats_directory_junction_as_link(data, monkeypatch):
+    """Windows 的目录 junction 不是 is_symlink，也不能被当成普通目录放过。
+
+    这里不真的建 junction（要 mklink，测试环境未必允许），只把判定函数
+    指向一个普通子目录，验证「被判成链接」之后的处理路径。
+    """
+    import os as _os
+
+    from wsdock.hub import integrity
+
+    folder = data / "plugin"
+    (folder / "pkg").mkdir(parents=True)
+    (folder / "plugin.py").write_text("x = 1\n", encoding="utf-8")
+    real = _os.path.isjunction
+    monkeypatch.setattr(_os.path, "isjunction",
+                        lambda p: Path(p).name == "pkg" or real(p))
+    manifest = _manifest(id="demo.p", entry="plugin", path=folder)
+
+    assert integrity.has_bytecode(manifest) is True
+    assert integrity.verify(manifest) is False
+
+
+def test_integrity_purge_clears_nested_bytecode(data):
+    """清理要钻进子目录：包里的 __pycache__ 同样会被 importlib 优先加载。"""
+    from wsdock.hub import integrity
+
+    folder = data / "plugin"
+    cache = folder / "pkg" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "mod.cpython-312.pyc").write_bytes(b"\0")
+    (folder / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    (folder / "plugin.py").write_text("x = 1\n", encoding="utf-8")
+    manifest = _manifest(id="demo.p", entry="plugin", path=folder)
+
+    assert integrity.has_bytecode(manifest) is True
+    assert integrity.purge_bytecode(manifest) == 1
+    assert not cache.exists()
+    assert integrity.has_bytecode(manifest) is False
+
+
+def test_integrity_sees_case_variant_bytecode(data):
+    """Windows 与默认的 macOS 不区分大小写：`__PyCache__/*.PYC` 一样会被执行。"""
+    from wsdock.hub import integrity
+
+    folder = data / "plugin"
+    cache = folder / "__PyCache__"
+    cache.mkdir(parents=True)
+    (cache / "plugin.cpython-312.PYC").write_bytes(b"\0")
+    (folder / "plugin.py").write_text("x = 1\n", encoding="utf-8")
+    manifest = _manifest(id="demo.p", entry="plugin", path=folder)
+
+    assert integrity.has_bytecode(manifest) is True
+    assert integrity.purge_bytecode(manifest) == 1
+    assert not cache.exists()
+    assert integrity.has_bytecode(manifest) is False
+
+
+def test_integrity_record_refuses_when_bytecode_survives_purge(data, monkeypatch):
+    """清不掉就别登记：否则「装好了」和「永远加载不起来」会同时成立。"""
+    from wsdock.hub import integrity
+
+    folder = data / "plugin"
+    folder.mkdir()
+    (folder / "plugin.py").write_text("x = 1\n", encoding="utf-8")
+    cache = folder / "__pycache__"
+    cache.mkdir()
+    (cache / "plugin.cpython-312.pyc").write_bytes(b"\0")
+    manifest = _manifest(id="demo.p", entry="plugin", path=folder)
+    monkeypatch.setattr(integrity, "purge_bytecode", lambda m: 0)
+
+    assert integrity.record(manifest) is False
+    assert integrity.known("demo.p") is False
 
 
 def test_plugin_store_rejects_reserved_namespace(data):

@@ -116,17 +116,22 @@ def load_module(manifest: PluginManifest) -> ModuleType:
     # 不必把全部代码塞进一个 plugin.py。
     folder = manifest.path or Path()
     module_name = entry or "plugin"
+    spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
+    # 清掉旧的 __pycache__，并在 exec 期间禁止写字节码：Python 会优先加载
+    # 一个 UNCHECKED_HASH 的 .pyc，那样一致性校验就只校验了一份没被执行的源码。
+    integrity.purge_bytecode(manifest)
+    if integrity.has_bytecode(manifest):
+        # 清不掉就不能往下走：`exec` 会顺着 importlib 的路径查找读走那份字节码。
+        # registry 调用前已经查过一次，这里补的是「清理失败」和「校验之后又被
+        # 塞进来」这两种情况。
+        raise ManifestError("插件目录里还有清不掉的字节码缓存，拒绝执行")
     base = folder / module_name.replace(".", "/")
     file = base.with_suffix(".py") if base.suffix != ".py" else base
     package = base / "__init__.py"
     if package.is_file():
-        spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
-        integrity.purge_bytecode(manifest)
         spec = importlib.util.spec_from_file_location(
             spec_name, package, submodule_search_locations=[str(base)])
     elif file.is_file():
-        spec_name = "wsdock_plugin_" + manifest.id.replace(".", "_").replace("-", "_")
-        integrity.purge_bytecode(manifest)
         spec = importlib.util.spec_from_file_location(spec_name, file)
     else:
         raise ManifestError("找不到入口文件 %s（或 %s）" % (file, package))

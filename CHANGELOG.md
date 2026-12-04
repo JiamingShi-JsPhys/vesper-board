@@ -3,6 +3,23 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 修复
+
+- **CI 从 beta.6 起一直是红的**（`test_integrity_rejects_symlinked_pycache`）：
+  用例构造插件清单时漏传了插件目录，`has_bytecode()` 见 `path is None` 直接
+  返回「没有字节码」，这条断言从写下那天起就没成立过。Windows（管理员）和
+  Linux 的 runner 能建目录符号链接，所以只有 CI 撞上；没权限的机器一直安静跳过
+- 插件字节码扫描不再依赖 `Path.rglob()` 是否返回符号链接目录（3.12 与 3.13
+  的实现就不一样，不能押注）：改成自己遍历目录树，
+  `__pycache__`、`*.pyc`、符号链接、目录 junction、指向插件目录之外的子目录
+  一律按残留字节码拒绝加载；清理时只摘链接本身、不跟进去 `rmtree`；登记时
+  清不掉就拒绝登记，免得出现「装好了却永远加载不起来」
+- 字节码判定改成大小写无关：Windows 与默认的 macOS 文件系统不区分大小写，
+  `__PyCache__/plugin.cpython-312.PYC` 照样会被 importlib 打开，按字符串精确
+  比较会漏过去。插件目录本身是链接时一律拒绝，避免清理和哈希以链接目标为准
+
 ## [1.1.0-beta.7] — 2026-12-04
 
 转换不再依赖外部程序：Filee 的日常格式用一个 Python 引擎重写了；转换页补上
