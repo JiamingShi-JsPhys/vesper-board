@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-04T00:00:00Z",
+  "source": {
+    "name": "Westlake Drawer",
+    "repository": "westlake-drawer/notes-index",
+    "site": "https://westlake-drawer.github.io"
+  },
+  "entries": [
+    {
+      "id": "notes/physics/quantum-mechanics",
+      "title": "Quantum Mechanics",
+      "description": "Lecture notes for quantum mechanics.",
+      "kind": "notes",
+      "group": "Course Notes",
+      "subject": "Physics",
+      "course": "Quantum Mechanics",
+      "term": "2025-fall",
+      "noteSet": "jietexue",
+      "repo": "JieteXue/quantum-mechanics-notes",
+      "path": "notes/physics/quantum-mechanics/2025-fall/jietexue/index.md",
+      "url": "/notes/physics/quantum-mechanics/"
+    },
+    {
+      "id": "notes/math/linear-algebra",
+      "title": "Linear Algebra",
+      "description": "Vectors, matrices and eigenvalues.",
+      "kind": "notes",
+      "group": "Course Notes",
+      "subject": "Mathematics",
+      "course": "Linear Algebra",
+      "repo": "example/linear-algebra-notes",
+      "path": "notes/math/linear-algebra/index.md",
+      "url": "/notes/math/linear-algebra/"
+    },
+    {
+      "id": "tools/git",
+      "title": "Git Handbook",
+      "description": "A practical Git reference.",
+      "kind": "tool",
+      "group": "Tools",
+      "subject": "Computer Science",
+      "course": "Tools",
+      "repo": "example/git-handbook",
+      "path": "tools/git/index.md",
+      "url": "/tools/git/"
+    }
+  ],
+  "subjects": [
+    {"slug": "physics", "label": "Physics", "labelZh": "物理学"},
+    {"slug": "mathematics", "label": "Mathematics", "labelZh": "数学"}
+  ],
+  "learningPaths": [
+    {
+      "id": "quantum",
+      "title": "Quantum Mechanics",
+      "titleZh": "量子力学",
+      "summary": "A recommended path into quantum mechanics.",
+      "keywords": ["quantum", "physics", "量子"],
+      "steps": [
+        {"url": "/notes/math/linear-algebra/", "why": "Linear algebra first"},
+        {"url": "/notes/physics/quantum-mechanics/", "why": "Then quantum mechanics"}
+      ]
+    }
+  ]
+}

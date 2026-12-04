@@ -42,6 +42,12 @@ Name: "autostart"; Description: "Start with Windows"; GroupDescription: "Startup
 Source: "..\dist\VesperBoard\*"; DestDir: "{app}"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; 覆盖安装时先清掉旧的 _internal：PyInstaller 的依赖集合会随版本变化，
+; 上一次安装留下的模块（例如旧版的 brotlicffi）会被新版本导入并直接崩溃。
+; 这里只删程序目录，用户数据在 %LOCALAPPDATA%\VesperBoard，不受影响。
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon

@@ -1,0 +1,28 @@
+id = "westlake.drawer"
+name = "西湖 Drawer 知识库"
+version = "0.5.0"
+api = 1
+kind = "inproc"
+entry = "westlake_drawer"
+
+description = "Westlake Drawer 的课程、笔记与学习路径：搜索、分类、作者/Star，可本地编译 PDF。"
+activation = ["onStartup", "onView:catalog"]
+
+[permissions]
+network = ["westlake-drawer.github.io", "github.com",
+           "raw.githubusercontent.com"]
+auth = []
+write = []
+files = "none"
+
+[[views]]
+id = "catalog"
+title = "知识库"
+icon = "book-open"
+order = 70
+kind = "list"
+
+[[commands]]
+id = "refresh"
+title = "刷新 Drawer 索引"
+keys = ["ctrl+shift+d"]

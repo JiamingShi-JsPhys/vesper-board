@@ -9,21 +9,25 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import threading
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QKeySequence,
-                          QLinearGradient, QPainter, QRadialGradient, QShortcut)
+                          QLinearGradient, QPainter, QRadialGradient,
+                          QShortcut)
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
+    QScrollArea, QSplitter, QStackedWidget, QTextBrowser, QVBoxLayout,
+    QWidget,
 )
 
 from .. import archive, campus, i18n, paths
-from ..hub import catalog, importer, integrity, runtime
+from ..hub import catalog, importer, integrity, runtime, texbuild
 from ..hub.api import host_allowed
 from ..hub.loader import discover, user_plugin_dir
 from ..hub.store import PluginStore
@@ -806,6 +810,7 @@ class PluginsPage(Page):
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.exec()
 
+    # ------------------------------------------------------------ 插件卡片
     def _catalog_card(self, manifest) -> QFrame:
         """未安装的插件：整张卡只有一个动作——「＋」装它。"""
         card = QFrame()
@@ -970,13 +975,81 @@ def _load_failure(registry, plugin_id: str) -> str:
     return ""
 
 
+def _plugin_url_allowed(url: str, allowed: tuple[str, ...]) -> bool:
+    """插件给出的链接要同时满足：https、标准 443、无 userinfo、域名在清单里。"""
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    try:
+        if parsed.port not in (None, 443):
+            return False
+    except ValueError:
+        return False
+    return host_allowed(parsed.hostname or "", allowed)
+
+
+class _TexWorker(QThread):
+    """后台下载源码并编译；界面线程只负责显示状态和取消。"""
+
+    status = Signal(str)
+    done = Signal(bool, str, list)
+
+    def __init__(self, repo: str, target: Path, parent=None) -> None:
+        super().__init__(parent)
+        self._repo = repo
+        self._target = Path(target)
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        try:
+            files = texbuild.build(self._repo, self._target,
+                                   status=self.status.emit, cancel=self._cancel)
+            self.done.emit(True, "", [str(path) for path in files])
+        except texbuild.Cancelled:
+            self.done.emit(False, "已取消", [])
+        except Exception as exc:        # noqa: BLE001 - 错误原样带回界面
+            self.done.emit(False, str(exc) or type(exc).__name__, [])
+
+
 class PluginHostPage(Page):
-    """插件声明的视图：把 read_view() 返回的 items 渲染成卡片。"""
+    """插件视图：搜索 + 分类 + 左列表 / 右详情。"""
+
+    notice = Signal(str)
 
     def __init__(self, registry=None, parent=None) -> None:
         super().__init__("插件", "", parent)
         self.registry = registry
         self.rows: list = []
+        self._items: list[dict] = []
+        self._filtered: list[dict] = []
+        self._selected_key = None
+        self._cards: dict[int, CardRow] = {}
+        self._combos: dict[str, QComboBox] = {}
+        self._facets: list[dict] = []
+        self._allowed: tuple[str, ...] = ()
+        self._search: QLineEdit | None = None
+        self._count = None
+        self._plugin_id = ""
+        self._plugin_name = ""
+        self._tex_worker = None
+        self._tex_button = None
+        self._tex_dialog = None
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(180)
+        self._filter_timer.timeout.connect(self._apply_filter)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._stop_tex)
+
+    def _stop_tex(self) -> None:
+        worker = self._tex_worker
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+            worker.wait(15_000)
 
     @staticmethod
     def _open_external(url: str) -> None:
@@ -984,9 +1057,19 @@ class PluginHostPage(Page):
             # 卡片看起来能点、点了却什么都不发生，是最难自己排查的一种失败。
             log.warning("打不开插件给出的链接：%s", url)
 
+    # ------------------------------------------------------------- 入口
     def show_plugin(self, plugin_id: str, name: str = "") -> None:
         self.clear()
         self.rows = []
+        self._items = []
+        self._filtered = []
+        self._cards = {}
+        self._combos = {}
+        self._search = None
+        self._count = None
+        self._selected_key = None
+        self._plugin_id = plugin_id
+        self._plugin_name = name or plugin_id
         self.title.setText(name or plugin_id)
         self.subtitle.setText("")
 
@@ -1026,25 +1109,465 @@ class PluginHostPage(Page):
             self.body.addWidget(EmptyState(payload.get("empty") or "没有内容", ""))
             self.body.addStretch(1)
             return
-        for item in items:
-            url = str(item.get("url") or "")
-            external = False
-            if url.startswith("https://") and self.registry is not None:
-                manifest = next((m for m in self.registry.manifests()
-                                 if m.id == plugin_id), None)
-                allowed = ((tuple(manifest.permissions.network)
-                            + tuple(manifest.permissions.auth))
-                           if manifest is not None else ())
-                external = host_allowed(urlsplit(url).hostname or "", allowed)
-            row = CardRow(str(item.get("title", "")),
-                          str(item.get("subtitle", "")),
-                          str(item.get("badge", "")),
-                          interactive=external)
-            if external:
-                row.clicked.connect(lambda u=url: self._open_external(u))
+
+        manifest = None
+        if self.registry is not None:
+            manifest = next((m for m in self.registry.manifests()
+                             if m.id == plugin_id), None)
+        self._allowed = ((tuple(manifest.permissions.network)
+                          + tuple(manifest.permissions.auth))
+                         if manifest is not None else ())
+        self._items = list(items)
+        self._facets = list(payload.get("facets") or [])
+        self.subtitle.setText(str(payload.get("subtitle") or ""))
+
+        self._build_toolbar(payload)
+        self._build_split()
+        self._apply_filter()
+        self._show_placeholder()
+
+    # ------------------------------------------------------------- 搜索/分类
+    def _build_toolbar(self, payload: dict) -> None:
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        search = QLineEdit()
+        search.setFont(theme.font(8.5))
+        search.setFixedHeight(30)
+        search.setClearButtonEnabled(True)
+        search.setPlaceholderText(
+            translate(str(payload.get("search") or "搜索…")))
+        search.setStyleSheet(
+            "QLineEdit { color: %s; background: %s; border: 1px solid %s;"
+            " border-radius: 9px; padding: 0 10px; }"
+            "QLineEdit:focus { border-color: %s; }"
+            % (theme.TEXT.name(), theme.ink(8), theme.ink(18),
+               theme.ACCENT.name()))
+        search.textChanged.connect(self._queue_filter)
+        toolbar.addWidget(search, 1)
+        self._search = search
+
+        for facet in self._facets[:2]:
+            facet_id = str(facet.get("id") or "")
+            if not facet_id:
+                continue
+            combo = QComboBox()
+            combo.setFont(theme.font(8))
+            combo.setFixedHeight(30)
+            combo.setStyleSheet(
+                "QComboBox { color: %s; background: %s; border: 1px solid %s;"
+                " border-radius: 9px; padding: 0 8px; }"
+                "QComboBox::drop-down { border: none; width: 18px; }"
+                % (theme.TEXT.name(), theme.ink(8), theme.ink(18)))
+            label = translate(str(facet.get("label") or facet_id))
+            toolbar.addWidget(_muted(label, 8))
+            combo.addItem(translate("全部"), "")
+            for option in facet.get("options") or []:
+                value = str(option.get("value") or "")
+                combo.addItem(translate(str(option.get("label") or value)), value)
+            combo.currentIndexChanged.connect(self._apply_filter)
+            toolbar.addWidget(combo)
+            self._combos[facet_id] = combo
+
+        self._count = _muted("", 8)
+        toolbar.addWidget(self._count)
+        refresh = QPushButton(translate("刷新"))
+        refresh.setFont(theme.font(8))
+        refresh.setFixedHeight(30)
+        refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh.setToolTip(translate(
+            "重新读取列表；作者/Star 会在后台抓取完成后出现"))
+        refresh.setStyleSheet(
+            "QPushButton { color: %s; background: %s; border: 1px solid %s;"
+            " border-radius: 9px; padding: 0 12px; }"
+            "QPushButton:hover { background: %s; }"
+            % (theme.TEXT.name(), theme.ink(8), theme.ink(18),
+               theme.ink(12)))
+        refresh.clicked.connect(self._reload_view)
+        toolbar.addWidget(refresh)
+        self.body.addLayout(toolbar)
+
+    # ------------------------------------------------------------- 分栏
+    def _build_split(self) -> None:
+        # 页面本身不再整体滚动：左右两栏各管各的滚动。
+        self.scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(0)
+        splitter.setStyleSheet(
+            "QSplitter::handle { background: transparent; }")
+
+        self.list_scroll = QScrollArea()
+        self.list_scroll.setWidgetResizable(True)
+        self.list_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.list_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_scroll.setStyleSheet(theme.render_qss(theme.SCROLL_QSS))
+        self.list_scroll.viewport().setAutoFillBackground(False)
+        self.list_scroll.viewport().setStyleSheet("background: transparent;")
+        self.list_content = QWidget()
+        self.list_content.setStyleSheet("background: transparent;")
+        self.list_body = QVBoxLayout(self.list_content)
+        self.list_body.setContentsMargins(0, 0, 8, 8)
+        self.list_body.setSpacing(10)
+        self.list_scroll.setMinimumWidth(500)
+        self.list_scroll.setWidget(self.list_content)
+        splitter.addWidget(self.list_scroll)
+
+        self.detail_scroll = QScrollArea()
+        self.detail_scroll.setWidgetResizable(True)
+        self.detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.detail_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.detail_scroll.setStyleSheet(theme.render_qss(theme.SCROLL_QSS))
+        self.detail_scroll.viewport().setAutoFillBackground(False)
+        self.detail_scroll.viewport().setStyleSheet("background: transparent;")
+        self.detail_content = QWidget()
+        self.detail_content.setStyleSheet("background: transparent;")
+        self.detail_body = QVBoxLayout(self.detail_content)
+        self.detail_body.setContentsMargins(6, 0, 8, 8)
+        self.detail_body.setSpacing(10)
+        self.detail_scroll.setMinimumWidth(300)
+        self.detail_scroll.setWidget(self.detail_content)
+        splitter.addWidget(self.detail_scroll)
+
+        splitter.setStretchFactor(0, 6)
+        splitter.setStretchFactor(1, 5)
+        splitter.setSizes([520, 360])
+        self.body.addWidget(splitter, 1)
+
+    def _reload_view(self) -> None:
+        if self._plugin_id:
+            self.show_plugin(self._plugin_id, self._plugin_name)
+
+    def _queue_filter(self) -> None:
+        if self._search is not None:
+            self._filter_timer.start()
+
+    @staticmethod
+    def _haystack(item: dict) -> str:
+        parts = [item.get("title"), item.get("subtitle"),
+                 item.get("note"), item.get("badge"), item.get("url"),
+                 item.get("search")]
+        detail = item.get("detail") or {}
+        parts.append(detail.get("description"))
+        for pair in detail.get("fields") or []:
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                parts.extend(pair)
+        for link in detail.get("links") or []:
+            if isinstance(link, dict):
+                parts.append(link.get("label"))
+        parts.extend((item.get("facets") or {}).values())
+        return " ".join(str(part) for part in parts if part).casefold()
+
+    def _apply_filter(self, *_args) -> None:
+        if self._search is None:
+            return
+        text = self._search.text().strip().casefold()
+        chosen = {facet_id: str(combo.currentData() or "")
+                  for facet_id, combo in self._combos.items()}
+        filtered = []
+        for item in self._items:
+            facets = item.get("facets") or {}
+            if any(value and str(facets.get(facet_id) or "") != value
+                   for facet_id, value in chosen.items()):
+                continue
+            if text and text not in self._haystack(item):
+                continue
+            filtered.append(item)
+        self._filtered = filtered
+        if self._count is not None:
+            self._count.setText(translate("共 %d 项") % len(filtered))
+        self._render_list()
+        if (self._selected_key is not None
+                and all(id(item) != self._selected_key for item in filtered)):
+            self._show_placeholder()
+
+    def _render_list(self) -> None:
+        _drop_layout(self.list_body)
+        self.rows = []
+        self._cards = {}
+        if not self._filtered:
+            self.list_body.addWidget(EmptyState(
+                translate("没有匹配的资料"),
+                translate("换个关键词或分类试试")))
+            self.list_body.addStretch(1)
+            return
+        for item in self._filtered:
+            note = str(item.get("note") or "")
+            if item.get("badge"):
+                note = translate(str(item["badge"]))
+                if item.get("stars") is not None:
+                    try:
+                        note += " · ★ %d" % int(item["stars"])
+                    except (TypeError, ValueError):
+                        pass
+            row = CardRow(str(item.get("title") or ""),
+                          str(item.get("subtitle") or ""),
+                          note,
+                          interactive=True, chevron=True, elide=True)
+            row.clicked.connect(lambda i=item, r=row: self._select(i, r))
+            if self._selected_key == id(item):
+                row.set_selected(True)
             self.rows.append(row)
-            self.body.addWidget(row)
-        self.body.addStretch(1)
+            self._cards[id(item)] = row
+            self.list_body.addWidget(row)
+        self.list_body.addStretch(1)
+
+    def _select(self, item: dict, row: CardRow) -> None:
+        previous = self._cards.get(self._selected_key)
+        if previous is not None and previous is not row:
+            try:
+                previous.set_selected(False)
+            except RuntimeError:
+                pass
+        self._selected_key = id(item)
+        try:
+            row.set_selected(True)
+        except RuntimeError:
+            pass
+        self._render_detail(item)
+
+    # ------------------------------------------------------------- 详情
+    def _show_placeholder(self) -> None:
+        _drop_layout(self.detail_body)
+        self.detail_body.addWidget(EmptyState(
+            translate("从左边选一条资料"),
+            translate("点开后显示仓库、作者、Star 和下载入口")))
+        self.detail_body.addStretch(1)
+        self._selected_key = None
+
+    def _render_detail(self, item: dict) -> None:
+        _drop_layout(self.detail_body)
+        detail = item.get("detail") or {}
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        for link in detail.get("links") or []:
+            if not isinstance(link, dict):
+                continue
+            url = str(link.get("url") or "")
+            if not _plugin_url_allowed(url, self._allowed):
+                continue
+            label = str(link.get("label") or url)
+            button = QPushButton(translate(label))
+            button.setFont(theme.font(8))
+            button.setFixedHeight(28)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(
+                "QPushButton { color: %s; background: %s;"
+                " border: 1px solid %s; border-radius: 14px; padding: 0 12px; }"
+                "QPushButton:hover { background: %s; }"
+                % (theme.ACCENT.name(), theme.ink(8), theme.ink(18),
+                   theme.ink(12)))
+            button.clicked.connect(
+                lambda _=False, target=url: self._open_external(target))
+            top.addWidget(button)
+        top.addStretch(1)
+        self.detail_body.addLayout(top)
+
+        title = _label(str(item.get("title") or ""), 13,
+                       weight=QFont.Weight.DemiBold)
+        title.setWordWrap(True)
+        self.detail_body.addWidget(title)
+
+        meta = _muted(str(item.get("subtitle") or ""), 8.5)
+        meta.setWordWrap(True)
+        self.detail_body.addWidget(meta)
+
+        description = str(detail.get("description") or "")
+        if description:
+            body = _label(description, 9)
+            body.setWordWrap(True)
+            self.detail_body.addWidget(body)
+
+        fields = []
+        for pair in detail.get("fields") or []:
+            if (isinstance(pair, (list, tuple)) and len(pair) == 2
+                    and str(pair[1] or "").strip()):
+                fields.append((str(pair[0]), str(pair[1])))
+        if fields:
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(14)
+            grid.setVerticalSpacing(7)
+            grid.setColumnStretch(1, 1)
+            for index, (key, value) in enumerate(fields):
+                key_label = _muted(translate(key), 8)
+                key_label.setFixedWidth(46)
+                key_label.setAlignment(
+                    Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+                value_label = _label(value, 8.5)
+                value_label.setWordWrap(True)
+                value_label.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse)
+                grid.addWidget(key_label, index, 0)
+                grid.addWidget(value_label, index, 1)
+            self.detail_body.addLayout(grid)
+
+        notice = str(detail.get("notice") or "")
+        if notice:
+            hint = _muted(translate(notice), 8)
+            hint.setWordWrap(True)
+            self.detail_body.addWidget(hint)
+
+        tabs = [tab for tab in detail.get("tabs") or []
+                if isinstance(tab, dict) and str(tab.get("markdown") or "").strip()]
+        if tabs:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            browser = QTextBrowser()
+            browser.setOpenExternalLinks(True)
+            browser.setReadOnly(True)
+            browser.setMinimumHeight(260)
+            browser.setStyleSheet(
+                "QTextBrowser { color: %s; background: %s;"
+                " border: 1px solid %s; border-radius: 10px; padding: 8px; }"
+                % (theme.TEXT.name(), theme.ink(4), theme.ink(12)))
+            buttons = []
+
+            def show(tab, button):
+                browser.setMarkdown(str(tab.get("markdown") or ""))
+                browser.verticalScrollBar().setValue(0)
+                for other in buttons:
+                    other.setChecked(other is button)
+
+            for tab in tabs:
+                button = QPushButton(translate(str(tab.get("label") or "")))
+                button.setCheckable(True)
+                button.setFont(theme.font(8))
+                button.setFixedHeight(26)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.setStyleSheet(
+                    "QPushButton { color: %s; background: transparent;"
+                    " border: 1px solid transparent; border-radius: 8px;"
+                    " padding: 0 10px; }"
+                    "QPushButton:hover { background: %s; }"
+                    "QPushButton:checked { color: %s; background: %s;"
+                    " border-color: %s; }"
+                    % (theme.TEXT_MUTED.name(), theme.ink(8),
+                       theme.ACCENT.name(), theme.ink(10),
+                       theme.ink(18)))
+                button.clicked.connect(
+                    lambda _=False, t=tab, b=button: show(t, b))
+                buttons.append(button)
+                row.addWidget(button)
+            row.addStretch(1)
+            self.detail_body.addLayout(row)
+            self.detail_body.addWidget(browser)
+            buttons[0].setChecked(True)
+            browser.setMarkdown(str(tabs[0]["markdown"]))
+
+        spec = detail.get("compile")
+        if (isinstance(spec, dict)
+                and texbuild.repo_name(str(spec.get("repo") or ""))):
+            row = QHBoxLayout()
+            button = QPushButton(translate("编译 PDF"))
+            button.setFont(theme.font(8))
+            button.setFixedHeight(28)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(translate(
+                "下载仓库里的 LaTeX 源码并在本机编译；需要 TeX Live（xelatex）"))
+            button.setStyleSheet(
+                "QPushButton { color: #FFFFFF; background: %s; border: none;"
+                " border-radius: 14px; padding: 0 16px; }"
+                "QPushButton:hover { background: %s; }"
+                "QPushButton:disabled { color: %s; background: %s; }"
+                % (theme.ACCENT.name(), theme.accent_hover(),
+                   theme.ink(45), theme.ink(18)))
+            button.clicked.connect(
+                lambda _=False, s=spec, b=button: self._start_compile(s, b))
+            row.addWidget(button)
+            row.addStretch(1)
+            self.detail_body.addLayout(row)
+
+        self.detail_body.addStretch(1)
+        self.detail_scroll.verticalScrollBar().setValue(0)
+
+    # ------------------------------------------------------------ 编译 PDF
+    def _start_compile(self, spec: dict, button: QPushButton) -> None:
+        if self._tex_worker is not None and self._tex_worker.isRunning():
+            self.notice.emit(translate("正在编译上一个 PDF，请稍等"))
+            return
+        if shutil.which("xelatex") is None:
+            self.notice.emit(translate(
+                "本机没有 xelatex，无法编译。请先安装 TeX Live 或 MacTeX。"))
+            return
+        folder = QFileDialog.getExistingDirectory(
+            self, translate("选择保存 PDF 的文件夹"), str(paths.download_dir()))
+        if not folder:
+            return
+        dialog, label = self._open_compile_dialog(spec)
+        worker = _TexWorker(str(spec.get("repo") or ""), Path(folder), self)
+        self._tex_worker = worker
+        self._tex_button = button
+        worker.status.connect(label.setText)
+        worker.done.connect(self._on_tex_done)
+        worker.finished.connect(worker.deleteLater)
+        button.setEnabled(False)
+        worker.start()
+        dialog.show()
+
+    def _open_compile_dialog(self, spec: dict):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(
+            translate("编译 PDF · %s") % str(spec.get("name") or "notes"))
+        dialog.setMinimumWidth(460)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        label = QLabel(translate("正在准备…"))
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        bar = QProgressBar(dialog)
+        bar.setRange(0, 0)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(6)
+        layout.addWidget(bar)
+        tip = QLabel(translate("编译可能要几分钟，期间可以继续用其它页面。"))
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: %s;" % theme.ink(55))
+        layout.addWidget(tip)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton(translate("取消"))
+        cancel.setFixedHeight(28)
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel.clicked.connect(self._cancel_compile)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        dialog.rejected.connect(self._cancel_compile)
+        self._tex_dialog = dialog
+        return dialog, label
+
+    def _cancel_compile(self) -> None:
+        worker = self._tex_worker
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+
+    def _on_tex_done(self, ok: bool, message: str, files: list) -> None:
+        dialog, self._tex_dialog = self._tex_dialog, None
+        if dialog is not None:
+            try:
+                dialog.accept()
+                dialog.deleteLater()
+            except RuntimeError:
+                pass
+        button, self._tex_button = self._tex_button, None
+        if button is not None:
+            try:
+                button.setEnabled(True)
+            except RuntimeError:
+                pass
+        self._tex_worker = None
+        if ok:
+            folder = str(Path(files[0]).parent) if files else ""
+            self.notice.emit(translate("已保存 %d 个 PDF 到 %s")
+                             % (len(files), folder))
+        else:
+            self.notice.emit(translate("编译失败：%s") % (message or "未知原因"))
 
 
 # -------------------------------------------------------------------- 窗口
@@ -1122,6 +1645,7 @@ class Shell(QWidget):
         self.settings_page.logged_out.connect(lambda _mode: self._request_refresh())
         self.settings_page.export_requested.connect(self.export_requested.emit)
         self.plugin_page = PluginHostPage(self.registry)
+        self.plugin_page.notice.connect(self.toast)
         self.convert = ConvertPage(self.registry, self._settings)
 
         for page in (self.today, self.courses, self.assignments, self.messages,
