@@ -28,16 +28,8 @@ _EN = {
     "本周没有安排": "Nothing this week",
     "统一身份认证": "Single sign-on",
     "文件转换": "File converter", "导入…": "Import…", "导入": "Import",
-    "把文档、图片和媒体转成别的格式。":
-        "Convert documents, images and media between formats.",
-    "把文档、图片和媒体转成别的格式。内置 Python 引擎，不需要额外下载。":
-        "Convert documents, images and media between formats. "
-        "The built-in Python engine needs no extra download.",
     "清空列表": "Clear list", "清空": "Clear", "历史记录": "History",
     "还没有转换记录": "No conversions yet",
-    "转换完成或失败后，这里会留一条记录":
-        "Finished and failed conversions show up here.",
-    "× 只移出列表，不删原文件": "× only removes it from the list",
     "清空历史记录": "Clear history",
     "删除这条记录（不会删除输出文件）":
         "Delete this record (the output file stays)",

@@ -794,19 +794,12 @@ class PluginsPage(Page):
         layout.setContentsMargins(12, 10, 10, 10)
         layout.setSpacing(8)
 
-        text = QVBoxLayout()
-        text.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(_label(manifest.name, 9, weight=QFont.Weight.DemiBold))
         top.addWidget(_muted(manifest.version, 8))
         top.addStretch(1)
-        text.addLayout(top)
-        if manifest.description:
-            desc = _muted(manifest.description, 8)
-            desc.setWordWrap(True)
-            text.addWidget(desc)
-        layout.addLayout(text, 1)
+        layout.addLayout(top, 1)
 
         plus = QPushButton("＋")
         plus.setFixedSize(26, 26)
@@ -871,10 +864,9 @@ class PluginsPage(Page):
             top.addWidget(btn)
         layout.addLayout(top)
 
-        if manifest.description:
-            desc = _muted(manifest.description, 8)
-            desc.setWordWrap(True)
-            layout.addWidget(desc)
+        # 插件卡只留「名字 + 版本 + 动作」。manifest.description 仍然保留在
+        # 清单里（日志和排错要靠它），但不再铺到界面上：一行功能说明在这个
+        # 尺寸的卡片里只会让人多读一次。
         problem = self._load_error(manifest.id)
         if problem:
             # 卡片看起来正常、插件却从没被加载过，是最容易让人以为「程序坏了」

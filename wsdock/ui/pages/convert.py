@@ -211,7 +211,6 @@ class ConvertPage(Page):
         self._count_label = _muted("0 个", 8)
         head.addWidget(self._count_label)
         head.addStretch(1)
-        head.addWidget(_muted("× 只移出列表，不删原文件", 7.5))
         self.body.addLayout(head)
         self._list_box = QVBoxLayout()
         self._list_box.setSpacing(8)
@@ -268,15 +267,10 @@ class ConvertPage(Page):
         self._add_btn.setEnabled(not busy)
         self._clear_btn.setEnabled(bool(self._files) and not busy)
         self._history_clear.setEnabled(bool(self._history) and not busy)
+        # 空闲时副标题留空：引擎名与版本只在历史记录里出现一次就够，
+        # 常驻一行「内置引擎 · pyfilee 1.0.0」属于没人看的说明文字。
         if not busy:
-            self._idle_subtitle()
-
-    def _idle_subtitle(self) -> None:
-        engine = self._engine
-        if engine is None:
             self.subtitle.setText("")
-            return
-        self.subtitle.setText("%s · %s" % (engine.label, engine.detail))
 
     def _render_list(self) -> None:
         _drop_layout(self._list_box)
@@ -312,8 +306,7 @@ class ConvertPage(Page):
         self._history_clear.setEnabled(bool(self._history)
                                        and self._worker is None)
         if not self._history:
-            self._history_box.addWidget(
-                EmptyState("还没有转换记录", "转换完成或失败后，这里会留一条记录"))
+            self._history_box.addWidget(EmptyState("还没有转换记录", ""))
             return
         for record in self._history:
             row = _HistoryRow(record)
