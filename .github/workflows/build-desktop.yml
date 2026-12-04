@@ -16,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # macOS 的免费 runner 经常抢不到（"not acquired by Runner of type
+        # hosted"），每次 push 都会留一个红叉，而它只在发版时有用：tag 之外
+        # 只跑 Windows / Linux，打 tag 时再把 macOS 加回来。
+        os: ${{ fromJSON(github.ref_type == 'tag' && '["ubuntu-24.04", "windows-latest", "macos-latest"]' || '["ubuntu-24.04", "windows-latest"]') }}
     steps:
       # Actions 固定到提交 SHA：标签可以被移动，SHA 不能（供应链审计 P2）。
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -54,7 +57,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-latest]
+        # 同 test：macOS 只在 tag（发版）时打包，平时不陪跑免费 runner 队列。
+        os: ${{ fromJSON(github.ref_type == 'tag' && '["windows-latest", "ubuntu-24.04", "macos-latest"]' || '["windows-latest", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0

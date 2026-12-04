@@ -20,6 +20,12 @@
   `__PyCache__/plugin.cpython-312.PYC` 照样会被 importlib 打开，按字符串精确
   比较会漏过去。插件目录本身是链接时一律拒绝，避免清理和哈希以链接目标为准
 
+### 变更
+
+- CI 的 macOS 任务只在打 tag 时跑：免费 macOS runner 经常抢不到（`The job was
+  not acquired by Runner of type hosted`），每次 push 都白留一个红叉；测试与
+  打包在 tag 上仍然覆盖 macOS，平时只跑 Windows / Linux
+
 ## [1.1.0-beta.7] — 2026-12-04
 
 转换不再依赖外部程序：Filee 的日常格式用一个 Python 引擎重写了；转换页补上
