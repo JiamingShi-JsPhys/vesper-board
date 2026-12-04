@@ -73,8 +73,34 @@ def test_sections_and_no_nested_sidebar(page):
 
     assert page.stack.count() == len(SECTIONS)
     assert [b.text() for b in page._segments.buttons()] == list(SECTIONS)
+    # 形象不再是独立一段：选择器搬进了「常规」。
+    assert "形象" not in SECTIONS
+    assert "character" not in page._pages
     # 不再嵌入旧设置页，也就没有第二层左栏
     assert not hasattr(page, "embedded")
+
+
+def test_appearance_is_one_block_with_character_picker_inside(page):
+    """外观只一张卡：球相关的项相邻，窗口相关的项相邻；语言另起一块。"""
+    from wsdock.ui.pages.settings import SettingsGroup, SettingsRow
+
+    # 按布局取，而不是 findChildren：后者是对象创建顺序，不一定等于视觉顺序。
+    box = page._pages["general"].layout()
+    groups = [box.itemAt(i).widget() for i in range(box.count())
+              if isinstance(box.itemAt(i).widget(), SettingsGroup)]
+    assert [g.title for g in groups] == ["外观", "语言"]
+
+    look = groups[0]
+    # 形象网格是这一卡的第一项，不能沉到设置行后面。
+    assert look.rows.itemAt(0).widget().isAncestorOf(page.skin)
+    rows = [look.rows.itemAt(i).widget() for i in range(look.rows.count())]
+    titles = [row.title for row in rows if isinstance(row, SettingsRow)]
+    assert titles == ["自定义形象", "大小", "人物背后的柔光", "右上角状态点",
+                      "角标内容", "悬浮球层级", "显示悬浮球", "字号", "主题"]
+
+    # 语言是独立板块，不在外观卡里。
+    assert not look.card.isAncestorOf(page.language)
+    assert look.card.isAncestorOf(page.theme_box)
 
 
 def test_switch_toggles_setting_and_emits_changed(page):
@@ -115,12 +141,15 @@ def test_ball_can_be_hidden_independently(page):
 
 def test_show_section_jumps_to_account(page):
     page.show_section("account")
-    assert page.stack.currentIndex() == 2
-    assert page._segments.button(2).isChecked()
+    assert page.stack.currentIndex() == 1
+    assert page._segments.button(1).isChecked()
 
     page.show_section("advanced")
-    assert page.stack.currentIndex() == 4
-    assert page._segments.button(4).isChecked()
+    assert page.stack.currentIndex() == 3
+    assert page._segments.button(3).isChecked()
+
+    page.show_section("character")           # 这一段已经删了，回常规而不是崩
+    assert page.current_section() == "general"
 
     page.show_section("no-such-section")     # 不认识就回常规，不崩
     assert page.stack.currentIndex() == 0

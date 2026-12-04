@@ -21,6 +21,8 @@ import threading
 from urllib.parse import urlsplit
 
 import requests
+from urllib3.exceptions import LocationParseError
+from urllib3.util import parse_url
 
 _DEDUPE_LOCK = threading.RLock()
 
@@ -92,16 +94,29 @@ def require_public_host(host: str, port: int = 443) -> None:
 def origin(url: str) -> tuple[str, str, int | None]:
     """(scheme, host, port)；缺省端口按 scheme 补上。
 
-    端口畸形（``https://host:abc/``）时返回空主机——调用方按「不同来源」处理，
-    而不是让 ValueError 冒到刷新流程里。
+    **必须用 urllib3 的解析器**：``urlsplit()`` 和 requests 实际使用的解析器
+    对反斜杠的处理不同。``https://evil.example\\@canvas.edu/x`` 在 urlsplit
+    里 host 是 ``canvas.edu``（反斜杠被当成 userinfo 的一部分），requests 却
+    连到 ``evil.example``——同源判断若用 urlsplit，带凭据的请求就会发错主机。
+
+    解析失败（端口畸形、IPv6 括号不闭合等）返回空主机；调用方按「不同来源」
+    fail-closed 处理，而不是让 ValueError 冒到刷新流程里。
     """
-    parts = urlsplit(url)
-    scheme = (parts.scheme or "").lower()
     try:
-        port = parts.port
-        host = (parts.hostname or "").lower()
-    except ValueError:
+        parts = parse_url(url)
+    except (LocationParseError, ValueError):
+        try:
+            scheme = (urlsplit(url).scheme or "").lower()
+        except ValueError:
+            scheme = ""
         return scheme, "", None
+    scheme = (parts.scheme or "").lower()
+    host = (parts.host or "").lower()
+    # Canvas 地址从不带 userinfo；带 userinfo 的 URL 在不同解析器之间最容易
+    # 出现「host 看起来是 A、实际连的是 B」，直接判为不同来源。
+    if parts.auth is not None:
+        return scheme, "", None
+    port = parts.port
     if port is None:
         port = 443 if scheme == "https" else 80 if scheme == "http" else None
     return scheme, host, port

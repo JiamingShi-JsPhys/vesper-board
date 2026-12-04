@@ -197,6 +197,7 @@ _TABLE: dict[str, tuple[str, str]] = {
     "set.import_skin": ("导入形象…", "Import a character…"),
     "set.import_bad": ("这个文件夹里没有 idle.png（待机图）。请按格式说明准备好七张 PNG 再选文件夹。",
                        "That folder has no idle.png. Prepare the seven PNGs first."),
+    "set.import_failed": ("导入失败：%s", "Import failed: %s"),
     "set.import_hint": ("自定义形象会复制到：%s（每个子文件夹是一套形象，至少要有 idle.png）",
                         "Imported characters are copied to: %s (one folder per character, idle.png required)"),
     "set.lang_system": ("跟随系统", "System"),

@@ -5,5 +5,9 @@
 #   python -m piptools compile --generate-hashes -o requirements.lock requirements.txt
 PySide6==6.12.1
 requests==2.34.2
+# 直接 import（wsdock/net.py 用 urllib3.util.parse_url 做与 requests 一致的
+# 同源解析）；它本来就是 requests 的传递依赖，这里显式声明，免得哪天 requests
+# 换了底座就断。
+urllib3==2.8.0
 # 数据落盘加密（AES-256-GCM）；密钥由 DPAPI / 钥匙串封装
 cryptography==51.0.0

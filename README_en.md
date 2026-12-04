@@ -49,7 +49,7 @@ It is not a plugin for WeCom or iWestlake — those clients do not expose a thir
 
 - **Assignments**: grouped into overdue / today / tomorrow / next 7 days / later, collapsible, with duplicate course names merged. Entries Canvas marks `submission_types: ["none"]` go to "reminder only" and do not inflate the count.
 - **Submit**: pick multiple files → confirm → Canvas's three-step upload. Submitted work moves to "Submitted · N" and the button becomes "Resubmit" (which really does submit again).
-- **Details**: the teacher's description, attachments and course files, openable or downloadable to `~/Downloads/VesperBoard/`.
+- **Details**: the teacher's description, attachments and course files, openable or downloadable to `~/Downloads/VesperBoard/`. When Canvas provides availability dates, they are shown in local time as "Available …" (unlock) and "Submit until …" (lock).
 - **Archive**: right-click an assignment you are exempt from; it leaves the list and the badge, and can be restored.
 - **Timetable**: today plus the next seven days; room names are cleaned to `E13-207`; the current class is highlighted.
   A day without classes says "No classes today" rather than pretending the sync failed, and

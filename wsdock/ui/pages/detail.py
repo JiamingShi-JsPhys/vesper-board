@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...models import Assignment, AssignmentDetail
+from ...timefmt import to_local
 from .. import theme
 from ..kit import _label, _muted, _hline
 from ..widgets import DropArea, ElidedLabel
@@ -129,7 +130,9 @@ class DetailPanel(DropArea):
     def __init__(self, assignment: Assignment, detail: AssignmentDetail | None = None,
                  parent=None) -> None:
         super().__init__(parent)
-        self.assignment = assignment
+        # 详情接口里的 assignment 可能带着比列表更新的 unlock_at；重渲染时
+        # 不能因为列表快照旧就把它丢掉。
+        self.assignment = detail.assignment if detail is not None else assignment
         self.detail = detail
         self._files: list[str] = []
         self._file_rows: list[_FileRow] = []
@@ -169,6 +172,19 @@ class DetailPanel(DropArea):
         self.meta_label = _muted(self._meta_text(), 8.5)
         self.meta_label.setWordWrap(True)
         root.addWidget(self.meta_label)
+        # Canvas 的「Available from」(unlock_at) 单独一行：它可以晚于截止时间，
+        # 塞进上面那行会把「课程 · 截止 …」挤成一长串。
+        self.available_label = _muted("", 8.5)
+        self.available_label.setWordWrap(True)
+        self.available_label.setVisible(False)
+        root.addWidget(self.available_label)
+        # Canvas 的 lock_at（「Available until」）常常比 due 晚几天，这才是
+        # 学生真正能交作业的最后时刻；与截止时间相同的时候不重复显示。
+        self.until_label = _muted("", 8.5)
+        self.until_label.setWordWrap(True)
+        self.until_label.setVisible(False)
+        root.addWidget(self.until_label)
+        self._refresh_meta()
         root.addWidget(_hline())
 
         # 正文/文件/选文件区单独滚动，底部操作条固定在面板底部。
@@ -195,17 +211,39 @@ class DetailPanel(DropArea):
     # ------------------------------------------------------------- 内容
     def _meta_text(self) -> str:
         bits = [self.assignment.course_name]
-        if self.assignment.due_at:
-            bits.append("截止 %s" % self.assignment.due_at.strftime("%m-%d %H:%M"))
+        due = to_local(self.assignment.due_at)
+        if due:
+            bits.append("截止 %s" % due.strftime("%m-%d %H:%M"))
         else:
             bits.append("无截止时间")
         return " · ".join(x for x in bits if x)
+
+    def _refresh_meta(self) -> None:
+        self.meta_label.setText(self._meta_text())
+        available = to_local(self.assignment.available_at)
+        self.available_label.setText(
+            "开放 %s" % available.strftime("%m-%d %H:%M")
+            if available is not None else "")
+        self.available_label.setVisible(available is not None)
+
+        due = to_local(self.assignment.due_at)
+        until = to_local(self.assignment.available_until)
+        # 与截止时间是同一刻（Canvas 常把两者设成一样）就不再多写一行。
+        # 只把「晚不到一分钟」视为重复：until 比 due 早时要照常显示，
+        # 那才是真正更严格的关闭时间。
+        redundant = (
+            due is not None and until is not None
+            and 0 <= (until - due).total_seconds() < 60)
+        self.until_label.setText(
+            "可提交至 %s" % until.strftime("%m-%d %H:%M")
+            if until is not None and not redundant else "")
+        self.until_label.setVisible(until is not None and not redundant)
 
     def set_detail(self, detail: AssignmentDetail) -> None:
         self.detail = detail
         self.assignment = detail.assignment
         self.title_label.setText(detail.assignment.title)
-        self.meta_label.setText(self._meta_text())
+        self._refresh_meta()
         self._files.clear()
         self._file_rows.clear()
         self._render()
@@ -214,7 +252,7 @@ class DetailPanel(DropArea):
         self.assignment = assignment
         self.detail = None
         self.title_label.setText(assignment.title)
-        self.meta_label.setText(self._meta_text())
+        self._refresh_meta()
         self._render()
 
     def _render(self) -> None:

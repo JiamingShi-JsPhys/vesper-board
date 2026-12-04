@@ -99,7 +99,8 @@ clean cel shading, light from upper-left, no cast shadow,
 ## 六、程序侧的约定
 
 - 形象放在 `assets/pet/<皮肤名>/`（例如 `assets/pet/xiaoxi/`），
-  只要目录里有 `idle.png` 就算一个可用皮肤，设置页的「形象」下拉会自动列出来
+  只要目录里有 `idle.png` 就算一个可用皮肤，设置页「常规 → 外观」的形象卡片
+  会自动列出来
 - 皮肤目录里缺哪张就退回 `idle`；一张都没有就退回矢量圆球（`西` 字那个）
 - 状态优先级（`wsdock/ui/ball.py: current_state`）：
   `syncing > class > urgent > error > hover > done > idle`

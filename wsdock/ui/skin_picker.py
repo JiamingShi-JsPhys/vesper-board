@@ -17,7 +17,7 @@ from ..skins import all_characters
 from . import theme
 
 CARD_W = 66
-CARD_H = 96
+CARD_H = 88
 PAD = 8
 PER_ROW = 6
 
@@ -175,6 +175,9 @@ class SkinPicker(QWidget):
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setHorizontalSpacing(8)
         self._grid.setVerticalSpacing(8)
+        # 卡片按 66px 固定宽度左对齐：最后一列吃掉多余宽度，否则网格会把
+        # 一张卡片的宽度均摊成一大片空白（设置页里会看到卡片彼此隔很远）。
+        self._grid.setColumnStretch(PER_ROW, 1)
         self.reload()
 
     def reload(self) -> None:

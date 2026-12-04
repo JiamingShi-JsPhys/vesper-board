@@ -22,6 +22,24 @@ def test_origin_rejects_malformed_port():
     assert not same_origin("https://host:abc/x", "https://host/x")
 
 
+def test_same_origin_uses_transport_parser():
+    """urlsplit 与 requests 对反斜杠的解析不同，同源判断必须跟传输层一致。
+
+    ``https://evil.example\\@canvas.example.edu/x`` 在 urlsplit 里 host 是
+    canvas.example.edu（反斜杠算进 userinfo），requests 实际连的是
+    evil.example。若按 urlsplit 判同源，Bearer token 会发给 evil.example。
+    """
+    assert not same_origin(
+        "https://evil.example\\@canvas.example.edu/x",
+        "https://canvas.example.edu")
+    assert not same_origin(
+        "https://canvas.example.edu.evil.example\\@canvas.example.edu/x",
+        "https://canvas.example.edu")
+    assert not same_origin(
+        "https://canvas.example.edu@evil.example/x",
+        "https://canvas.example.edu")
+
+
 def test_in_domain_is_suffix_not_substring():
     assert in_domain("canvas.westlake.edu.cn", "westlake.edu.cn")
     assert in_domain(".westlake.edu.cn", "westlake.edu.cn")

@@ -608,3 +608,36 @@ inproc 插件与宿主同进程，`gc` / `__closure__` / `inspect` 都能挖到�
   补 `ticket` 参数名与 `\bST-[A-Za-z0-9-]{10,}\b`
 
 两处各补一条回归测试（`tests/test_sso.py`、`tests/test_redact.py`），全量 406 passed / 1 skipped。
+
+### 2026-12-04 上传路径复核（wrasse，1.1.0-beta.7 重发）
+
+这一轮改的是 Canvas 提交：同源上传要带会话 cookie 与 CSRF，等于把「凭据发往
+哪个主机」的判断从下载路径扩到了上传路径，改完重新审了一遍。
+
+**静态扫描**
+
+- `wrasse audit . --mode standard --focus all --include-tests`：149 个文件，0 findings，
+  `complete: true`、`skipped: []`；`--focus privacy` 单独再跑，同样 0
+- 首次 scan 唯一的命中是 `deps/undeclared-import`——`wsdock/net.py` 直接
+  `from urllib3.util import parse_url`，而清单里只有 `requests`。虽然 urllib3 一直
+  是 requests 的传递依赖，仍按「直接 import 就要直接声明」补进 `requirements.txt`
+  与锁文件的 `# via` 注释（版本 `2.8.0` 与锁文件一致，哈希不变）
+- 扫描器有效性反测：语法合法的探针（`log.info("... password=%s", password)`）
+  被正确命中 `log/sensitive-field`，确认 0 findings 不是规则引擎静默失效
+
+**人工复核（扫描器声明不覆盖的运行时行为）**
+
+- 上传地址来自 Canvas 响应，按不可信输入处理：跨域仍走 `_require_public_https()`
+  （https、443、无 userinfo、解析到公网、逐跳校验重定向）；同源分支用 `self.base`
+  **重建** authority，只取 path 与 query，不把对端给的主机名交给 requests
+- 同源判断 `same_origin()` 改用 `urllib3.util.parse_url`（与 requests 同一解析器），
+  `userinfo` 非空、解析失败一律判为不同源；`_request()` 与 `_next_link()` 统一
+  `urljoin` 后再判，`Link: <@evil.example/...>`、反斜杠、`canvas.edu.evil.example`
+  这类伪装地址都有回归测试
+- 上传响应 `Location` 用 `urljoin(upload_url, loc)`，跟随时检查 401、`>=400` 与
+  最终 URL 的 `/login`；跨域回调不携带登录凭据
+- 新增测试不打印、也不落盘任何令牌：`test_canvas.py` 断言 Authorization 为空、
+  cookie 只含会话项，CSRF 从首页 meta 真正取得
+
+全量 462 passed / 1 skipped。报告：`audit/wrasse-2026-12-04-beta7-r3.json`、
+`audit/wrasse-report-2026-12-04-r3.html`。

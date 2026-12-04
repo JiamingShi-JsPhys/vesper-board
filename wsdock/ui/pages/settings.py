@@ -7,7 +7,9 @@
 * 每个分组是一张 18px 玻璃卡片，行高统一 48px；
 * 左侧标题 + 说明，右侧控件右对齐；
 * 开关统一用 iOS 式 Switch，按钮统一胶囊；
-* 页面本身不整体滚动，控制项按一屏排布。
+* 「常规」里的外观只有一张卡：先悬浮球（形象、大小、柔光、角标、层级），
+  再主窗口（字号、主题），同类的项挨在一起；语言单独一张卡。
+  导入的形象会多占一行，所以内容超出时允许纵向滚动。
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from ...settings import Settings
 from ...version import VERSION, version_line
 from .. import theme
 from ..kit import Page, _hline, _label, _muted
+from ..localize import translate
 from ..updates import (
     RELEASES_URL, _ConnectionCheck, _UpdateCheck, safe_release_url,
 )
@@ -47,9 +50,9 @@ except Exception:                       # pragma: no cover - env dependent
     clear_web_sessions = None           # type: ignore[assignment]
     WEB_LOGIN = False
 
-SECTIONS = ("常规", "形象", "账号", "作业", "高级")
+SECTIONS = ("常规", "账号", "作业", "高级")
 # 显示文案与内部键分开：改「常规」这类文案不会把持久化/跳转用的键一起改坏。
-SECTION_KEYS = ("general", "character", "account", "assign", "advanced")
+SECTION_KEYS = ("general", "account", "assign", "advanced")
 _RUNNING_CHECKS: set = set()
 
 
@@ -215,6 +218,7 @@ class SettingsRow(QWidget):
 
     def __init__(self, title: str, control: QWidget | None, parent=None) -> None:
         super().__init__(parent)
+        self.title = title       # 布局顺序的断言用；渲染走的仍是下面那个 label
         self.setMinimumHeight(48)
         row = QHBoxLayout(self)
         row.setContentsMargins(16, 8, 16, 8)
@@ -233,9 +237,10 @@ class SettingsGroup(QWidget):
 
     def __init__(self, title: str = "", parent=None) -> None:
         super().__init__(parent)
+        self.title = title       # 同 SettingsRow：给测试断言分组顺序用
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(4)
         if title:
             layout.addWidget(_label(title, 8.5, weight=QFont.Weight.DemiBold))
         self.card = QFrame()
@@ -260,7 +265,7 @@ class SettingsGroup(QWidget):
         holder = QWidget()
         holder.setStyleSheet("background: transparent;")
         box = QVBoxLayout(holder)
-        box.setContentsMargins(16, 12, 16, 12)
+        box.setContentsMargins(16, 8, 16, 8)
         box.addWidget(widget)
         self.rows.addWidget(holder)
 
@@ -275,12 +280,14 @@ class SettingsPage(Page):
     def __init__(self, settings: Settings | None = None, parent=None) -> None:
         super().__init__("", "", parent)
         self.settings = settings or Settings.load()
-        # 设置页不再写第二遍「设置」标题，也不整体滚动。
+        # 设置页不再写第二遍「设置」标题；内容放不下时才纵向滚动。
         self.title.hide()
         self.subtitle.hide()
         self.layout().setContentsMargins(26, 8, 22, 16)
         self.layout().setSpacing(10)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # 合并后的常规页比原来高：导入几个形象就会多出一行卡片，
+        # 内容放不下时让它滚，而不是被裁掉半行。
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self._check_thread = None
@@ -296,7 +303,6 @@ class SettingsPage(Page):
         self.body.addWidget(self.stack, 1)
         self._pages = {
             "general": self._build_general(),
-            "character": self._build_character(),
             "account": self._build_account(),
             "assign": self._build_assignments(),
             "advanced": self._build_advanced(),
@@ -341,8 +347,8 @@ class SettingsPage(Page):
         self.stack.setCurrentIndex(index)
 
     def show_section(self, key: str) -> None:
-        """外部入口（点侧栏头像）直接跳到某一段：general / character /
-        account / assign / advanced。"""
+        """外部入口（点侧栏头像）直接跳到某一段：general / account /
+        assign / advanced。"""
         index = SECTION_KEYS.index(key) if key in SECTION_KEYS else 0
         button = self._segments.button(index)
         if button is not None:
@@ -361,19 +367,39 @@ class SettingsPage(Page):
         page.setStyleSheet("background: transparent;")
         box = QVBoxLayout(page)
         box.setContentsMargins(0, 0, 8, 0)
-        box.setSpacing(16)
+        box.setSpacing(12)
         return page, box
 
     def _build_general(self) -> QWidget:
         page, box = self._make_page()
 
+        # 「外观」合并成一张卡：上半都是悬浮球（形象、大小、柔光、状态点、
+        # 角标、层级、显示与否），下半是主窗口（字号、主题）。同类相邻，
+        # 不再拆成两张卡，免得「大小」和「字号」隔着分组标题对望。
         look = SettingsGroup("外观")
-        self.font_size = _Segmented([
-            ("小", "small"), ("中", "medium"), ("大", "large"),
+        self._build_ball_rows(look)
+        self._build_window_rows(look)
+        box.addWidget(look)
+
+        language = SettingsGroup("语言")
+        self.language = _combo([
+            (t("set.lang_system"), "system"),
+            ("中文", "zh"),
+            ("English", "en"),
         ])
-        self.font_size.set_value(getattr(self.settings, "font_size", "small"))
-        self.font_size.changed.connect(self._on_font_size)
-        look.add(SettingsRow("字号", self.font_size))
+        self.language.currentIndexChanged.connect(self._on_language)
+        language.add(SettingsRow("界面语言", self.language))
+        box.addWidget(language)
+        box.addStretch(1)
+        return page
+
+    def _build_ball_rows(self, look: SettingsGroup) -> None:
+        """悬浮球自己的那一组：形象 → 大小 → 光效 → 角标 → 层级/显示。"""
+        self.skin = SkinPicker(getattr(self.settings, "pet_skin", "") or "")
+        self.skin.changed.connect(self._on_skin)
+        look.add_block(self.skin)
+        self.import_btn = _pill("导入形象…", self._import_skin)
+        look.add(SettingsRow("自定义形象", self.import_btn))
 
         size_box = QWidget()
         size_row = QHBoxLayout(size_box)
@@ -408,49 +434,34 @@ class SettingsPage(Page):
         ])
         self.badge_mode.currentIndexChanged.connect(self._on_badge_mode)
         look.add(SettingsRow("角标内容", self.badge_mode))
-        box.addWidget(look)
 
-        window = SettingsGroup("窗口与外观")
         self.level = _combo([
             (t("level.top"), "top"),
             (t("level.normal"), "normal"),
             (t("level.desktop"), "desktop"),
         ])
         self.level.currentIndexChanged.connect(self._on_level)
-        window.add(SettingsRow("悬浮球层级", self.level))
+        look.add(SettingsRow("悬浮球层级", self.level))
         self.ball_switch = Switch()
         self.ball_switch.toggled.connect(self._on_show_ball)
-        window.add(SettingsRow("显示悬浮球", self.ball_switch))
-        self.language = _combo([
-            (t("set.lang_system"), "system"),
-            ("中文", "zh"),
-            ("English", "en"),
+        look.add(SettingsRow("显示悬浮球", self.ball_switch))
+
+    def _build_window_rows(self, look: SettingsGroup) -> None:
+        """主窗口自己的外观，紧跟在悬浮球那组后面（同一张卡）。"""
+        self.font_size = _Segmented([
+            ("小", "small"), ("中", "medium"), ("大", "large"),
         ])
-        self.language.currentIndexChanged.connect(self._on_language)
-        window.add(SettingsRow("语言", self.language))
+        self.font_size.set_value(getattr(self.settings, "font_size", "small"))
+        self.font_size.changed.connect(self._on_font_size)
+        look.add(SettingsRow("字号", self.font_size))
+
         self.theme_box = _combo([
             (t("theme.system"), "system"),
             (t("theme.light"), "light"),
             (t("theme.dark"), "dark"),
         ])
         self.theme_box.currentIndexChanged.connect(self._on_theme)
-        window.add(SettingsRow("主题", self.theme_box))
-        box.addWidget(window)
-        box.addStretch(1)
-        return page
-
-    # ------------------------------------------------------------- 形象页
-    def _build_character(self) -> QWidget:
-        page, box = self._make_page()
-        group = SettingsGroup("形象")
-        self.skin = SkinPicker(getattr(self.settings, "pet_skin", "") or "")
-        self.skin.changed.connect(self._on_skin)
-        group.add_block(self.skin)
-        self.import_btn = _pill("导入形象…", self._import_skin)
-        group.add(SettingsRow("自定义形象", self.import_btn))
-        box.addWidget(group)
-        box.addStretch(1)
-        return page
+        look.add(SettingsRow("主题", self.theme_box))
 
     # ------------------------------------------------------------- 账号页
     def _build_account(self) -> QWidget:
@@ -797,7 +808,7 @@ class SettingsPage(Page):
         try:
             set_autostart(bool(on))
         except OSError as exc:
-            self._set_account_msg("开机自启动设置失败：%s" % exc, False)
+            self._warn("开机自启动设置失败：%s" % exc)
         self._persist()
 
     def _on_embedded(self, on: bool) -> None:
@@ -972,7 +983,7 @@ class SettingsPage(Page):
             return
         src = Path(folder)
         if not (src / "idle.png").exists():
-            self._set_account_msg("这个文件夹里没有 idle.png，不能作为形象。", False)
+            self._warn(t("set.import_bad"))
             return
         name = re.sub(r"[^0-9A-Za-z_\-一-鿿]", "_", src.name) or "skin"
         dst = paths.pet_user_dir() / name
@@ -983,9 +994,16 @@ class SettingsPage(Page):
         try:
             shutil.copytree(src, dst, symlinks=True)
         except OSError as exc:
-            self._set_account_msg("导入失败：%s" % exc, False)
+            self._warn(t("set.import_failed") % exc)
             return
         key = "user/" + dst.name
         self.skin.reload()
         self.skin.set_current(key)
         self._on_skin(key)
+
+    def _warn(self, text: str) -> None:
+        """设置页自己的提示：不写账号页那条提示带，它不在当前这一段，看不见。"""
+        box = QMessageBox(QMessageBox.Icon.Warning, t("set.title"),
+                          translate(text), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.exec()

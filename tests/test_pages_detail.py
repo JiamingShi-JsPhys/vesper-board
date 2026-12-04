@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -69,6 +69,72 @@ def test_detail_without_files_still_renders(app):
 
     panel = DetailPanel(_assignment(), _detail(with_files=False))
     assert any("老师没有写说明" not in text for text in _texts(panel))
+    panel.deleteLater()
+
+
+def test_detail_shows_available_date(app, monkeypatch):
+    """Canvas 的 Available from（unlock_at）要出现在详情里，哪怕晚于截止。"""
+    from wsdock.ui.pages.detail import DetailPanel
+
+    # 固定按 UTC+8 显示，避免测试机时区不同导致断言失效；也确保详情走的是
+    # to_local，而不是直接对 UTC 时间 strftime。
+    def cst(dt):
+        if dt is None:
+            return None
+        return dt.astimezone(timezone(timedelta(hours=8))).replace(tzinfo=None)
+
+    monkeypatch.setattr("wsdock.ui.pages.detail.to_local", cst)
+
+    assignment = _assignment()
+    assignment.due_at = datetime(2026, 12, 15, 15, 59, tzinfo=timezone.utc)
+    assignment.available_at = datetime(2026, 12, 20, 0, 30, tzinfo=timezone.utc)
+    assignment.available_until = datetime(2026, 12, 26, 15, 59, tzinfo=timezone.utc)
+    panel = DetailPanel(assignment, _detail(assignment))
+
+    texts = _texts(panel)
+    assert any("开放 12-20 08:30" in text for text in texts)
+    assert any("截止 12-15 23:59" in text for text in texts)
+    assert any("可提交至 12-26 23:59" in text for text in texts)
+    assert not panel.available_label.isHidden()
+    assert not panel.until_label.isHidden()
+    panel.deleteLater()
+
+
+def test_detail_hides_until_date_when_it_equals_due(app):
+    from wsdock.ui.pages.detail import DetailPanel
+
+    assignment = _assignment()
+    assignment.due_at = datetime(2026, 12, 26, 15, 59, tzinfo=timezone.utc)
+    assignment.available_until = datetime(2026, 12, 26, 15, 59, tzinfo=timezone.utc)
+    panel = DetailPanel(assignment, _detail(assignment))
+
+    assert panel.until_label.isHidden()
+    assert not any("可提交至" in text for text in _texts(panel))
+    panel.deleteLater()
+
+
+def test_detail_uses_available_date_from_loaded_detail(app):
+    """列表快照没有 unlock_at、详情接口有时，重渲染不能把它丢掉。"""
+    from wsdock.ui.pages.detail import DetailPanel
+
+    listed = _assignment()
+    loaded = _assignment()
+    loaded.available_at = datetime(2026, 12, 21, 9, 0)
+    detail = AssignmentDetail(assignment=loaded, description="说明")
+    panel = DetailPanel(listed, detail)
+
+    assert not panel.available_label.isHidden()
+    assert "12-21 09:00" in panel.available_label.text()
+    panel.deleteLater()
+
+
+def test_detail_hides_available_date_when_missing(app):
+    from wsdock.ui.pages.detail import DetailPanel
+
+    panel = DetailPanel(_assignment(), _detail())
+    assert panel.available_label.isHidden()
+    assert panel.until_label.isHidden()
+    assert not any("开放" in text for text in _texts(panel))
     panel.deleteLater()
 
 

@@ -209,5 +209,7 @@ def test_avatar_opens_account_settings(shell, app):
     QTest.mouseClick(shell.sidebar.user_box, Qt.MouseButton.LeftButton)
     app.processEvents()
     assert shell.stack.currentWidget() is shell.settings_page
-    assert shell.settings_page.stack.currentIndex() == 2   # 常规/形象/账号
-    assert shell.settings_page._segments.button(2).isChecked()
+    # 常规 / 账号 / 作业 / 高级：形象已经并进常规，段数少了一段。
+    assert shell.settings_page.current_section() == "account"
+    assert shell.settings_page.stack.currentIndex() == 1
+    assert shell.settings_page._segments.button(1).isChecked()

@@ -10,6 +10,7 @@ import os
 import re
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 from html.parser import HTMLParser
 import time
 from urllib.parse import unquote, urljoin, urlsplit
@@ -40,6 +41,8 @@ _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # 对象存储下载的硬上限；附件元数据给了更小的大小时以元数据为准。
 MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+# 上传大文件可能很慢；单独给它一个宽松的超时，而不是沿用接口的 20 秒。
+UPLOAD_TIMEOUT = 300
 _ALLOWED_PORTS = (None, 443)
 
 
@@ -48,43 +51,49 @@ def _public_ip(value: str) -> bool:
     return public_ip(value)
 
 
-def _resolve_public(host: str, port: int = 443) -> None:
+def _resolve_public(host: str, port: int = 443, action: str = "下载") -> None:
     """解析主机并要求所有 A/AAAA 记录都是公网地址。
 
     这挡的是「附件服务器把桌面应用引向内网 HTTPS 服务」的客户端 SSRF。
     仍然存在 DNS rebinding 的时间窗（校验与连接各解析一次）；要彻底消除，
     需要把连接固定到已校验的 IP 并自己做 TLS SNI——那属于后续独立进程
     下载器的范围。这里先把绝大多数静态指向挡住。
+
+    只用于**非 Canvas 来源**的地址。Canvas 自己可能部署在校内、域名解析到
+    10.x/172.x，那是正常用法而不是 SSRF，调用方会先用 ``_trusted()`` 排除。
     """
     try:
         resolve_public(host, port)
     except UnsafeAddress as exc:
-        raise CanvasError("下载地址%s：%s" % (exc.reason, exc.host)) from exc
+        raise CanvasError("%s地址%s：%s" % (action, exc.reason, exc.host)) from exc
 
 
-def _require_public_https(url: str) -> None:
-    """下载/上传目标必须是 https、443、无 userinfo、解析到公网地址。"""
-    parsed = urlsplit(url)
+def _require_public_https(url: str, action: str = "下载") -> None:
+    """非 Canvas 来源的下载/上传目标：https、443、无 userinfo、解析到公网。"""
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise CanvasError("%s地址不合法" % action) from exc
     if (parsed.scheme or "").lower() != "https":
-        raise CanvasError("下载被重定向到非 https 地址，已拒绝")
+        raise CanvasError("%s地址非 https，已拒绝" % action)
     if parsed.username is not None or parsed.password is not None:
-        raise CanvasError("下载地址不允许携带用户名/密码")
+        raise CanvasError("%s地址不允许携带用户名/密码" % action)
     try:
         port = parsed.port
     except ValueError as exc:
-        raise CanvasError("下载地址端口不合法") from exc
+        raise CanvasError("%s地址端口不合法" % action) from exc
     if port not in _ALLOWED_PORTS:
-        raise CanvasError("下载地址只允许标准 https 端口")
+        raise CanvasError("%s地址只允许标准 https 端口" % action)
     host = (parsed.hostname or "").lower()
     if not host:
-        raise CanvasError("下载地址缺少主机名")
+        raise CanvasError("%s地址缺少主机名" % action)
     try:
         ipaddress.ip_address(host)
     except ValueError:
-        _resolve_public(host, 443)
+        _resolve_public(host, 443, action)
     else:
         if not _public_ip(host):
-            raise CanvasError("下载地址指向非公网地址，已拒绝：%s" % host)
+            raise CanvasError("%s地址指向非公网地址，已拒绝：%s" % (action, host))
 
 
 def _error_text(resp: requests.Response) -> str:
@@ -284,11 +293,15 @@ class CanvasClient:
                 headers.setdefault("X-CSRF-Token", self.csrf)
                 kwargs["headers"] = headers
 
-        url = path if path.startswith("http") else f"{self.base}{path}"
-        if path.startswith("http") and not self._trusted(url):
-            # 分页 Link、重定向目标都算输入；跨来源一律不带凭据。
+        # 不能只对「以 http 开头」的字符串做同源检查：分页 Link 可能是
+        # `@evil.example/x` 这样的相对值，字符串拼接会把 Canvas 主机名变成
+        # userinfo（requests 实际连 evil.example）。先按 URL 规则解析，再判来源。
+        try:
+            url = urljoin(self.base + "/", path)
+        except ValueError as exc:
+            raise CanvasError("Canvas 请求地址不合法") from exc
+        if not self._trusted(url):
             raise CanvasError("拒绝向 Canvas 之外的地址发送登录凭据")
-
         timeout = kwargs.pop("timeout", self.timeout)
         attempt = 0
         redirects = 0
@@ -416,7 +429,12 @@ class CanvasClient:
             if 'rel="next"' in part:
                 m = re.search(r"<([^>]+)>", part)
                 if m:
-                    return m.group(1)
+                    target = m.group(1).strip()
+                    # Canvas 给的是绝对 URL；根相对路径也接受。`@evil`、
+                    # `evil.example\\@canvas` 这类值一律不跟，避免把主机名
+                    # 拼成 userinfo 或被接长。
+                    if target.startswith("/") or target.lower().startswith("https://"):
+                        return target
         return None
 
     # ------------------------------------------------------------------ calls
@@ -490,6 +508,8 @@ class CanvasClient:
                         quiz=bool(a.get("quiz_id")),
                         discussion=bool(a.get("discussion_topic")),
                         submitted_at=_parse_time(sub.get("submitted_at")),
+                        available_at=_parse_time(a.get("unlock_at")),
+                        available_until=_parse_time(a.get("lock_at")),
                     ))
                 return items
 
@@ -637,6 +657,15 @@ class CanvasClient:
             f"/api/v1/courses/{assignment.course_id}/assignments/{assignment.id}"
         )
         description_html = data.get("description") or ""
+        # 列表接口与详情接口都可能带 unlock_at / lock_at，以详情为准
+        # （列表可能是旧缓存）。
+        changes = {}
+        if "unlock_at" in data:
+            changes["available_at"] = _parse_time(data.get("unlock_at"))
+        if "lock_at" in data:
+            changes["available_until"] = _parse_time(data.get("lock_at"))
+        if changes:
+            assignment = replace(assignment, **changes)
         detail = AssignmentDetail(
             assignment=assignment,
             description=html_to_text(description_html)[:chars],
@@ -786,6 +815,54 @@ class CanvasClient:
         return target
 
     # ----------------------------------------------------------------- submit
+    def _post_upload(self, url: str, params: dict[str, Any], path: Path,
+                     ctype: str, file_param: str) -> requests.Response:
+        """第二步：把文件 POST 到 Canvas 返回的 upload_url。
+
+        上传地址有两种，鉴权方式完全不同：
+
+        * **对象存储**（S3 等）：靠 URL 自带签名，走不带任何凭据的
+          `TransferSession`，还要校验它解析到公网——Canvas 的响应也是输入。
+        * **Canvas 本地存储**：地址就在 Canvas 自己身上，需要会话 cookie 和
+          CSRF；校内 Canvas 常解析到 10.x/172.x，按公网校验会把正常上传
+          全部拒掉（用户看到的正是「下载地址指向非公网地址」）。这里按
+          来源放行，凭据只发回 Canvas 本身。
+        """
+        if self._trusted(url):
+            # 只保留路径与查询，authority 一律用 self.base 重建。即使某个
+            # 解析器对反斜杠/userinfo 的理解和 requests 不同，凭据也只会
+            # 发往用户配置的 Canvas 主机。
+            parts = urlsplit(url)
+            url = self.base + (parts.path or "/") + (
+                ("?" + parts.query) if parts.query else "")
+            self._ensure_csrf()
+            headers = {}
+            if self.csrf:
+                headers["X-CSRF-Token"] = self.csrf
+            with path.open("rb") as fh:
+                return self._active_session().post(
+                    url,
+                    data=params,
+                    files={file_param: (path.name, fh, ctype)},
+                    headers=headers,
+                    timeout=UPLOAD_TIMEOUT,
+                    allow_redirects=False,
+                )
+
+        _require_public_https(url, "上传")
+        transfer = TransferSession(USER_AGENT)
+        try:
+            with path.open("rb") as fh:
+                return transfer.post(
+                    url,
+                    data=params,
+                    files={file_param: (path.name, fh, ctype)},
+                    timeout=UPLOAD_TIMEOUT,
+                    allow_redirects=False,
+                )
+        finally:
+            transfer.close()
+
     def _upload_one(self, assignment: Assignment, path: Path) -> int:
         size = path.stat().st_size
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
@@ -807,25 +884,22 @@ class CanvasClient:
         file_param = info.get("file_param") or "file"
         if not upload_url:
             raise CanvasError("Canvas 未返回上传地址")
-        if not str(upload_url).lower().startswith("https://"):
-            raise CanvasError("Canvas 返回的上传地址不是 https，已拒绝")
-        # Canvas 的响应也是输入：上传地址不能把应用引向内网/本机。
-        _require_public_https(str(upload_url))
-
-        # 上传地址可能在对象存储上。用干净的 Session：不带 Authorization，
-        # 也不带 Canvas 的会话 cookie——Instructure 的文档同样要求第二步不要带令牌。
-        transfer = TransferSession(USER_AGENT)
+        # Canvas 本地存储可能给相对地址；补成绝对地址后再判来源。
         try:
-            with path.open("rb") as fh:
-                up = transfer.post(
-                    upload_url,
-                    data=params,
-                    files={file_param: (path.name, fh, ctype)},
-                    timeout=300,
-                    allow_redirects=False,
-                )
-        finally:
-            transfer.close()
+            upload_url = urljoin(self.base + "/", str(upload_url))
+        except ValueError as exc:
+            raise CanvasError("Canvas 返回的上传地址不合法") from exc
+        if not upload_url.lower().startswith("https://"):
+            raise CanvasError("Canvas 返回的上传地址不是 https，已拒绝")
+
+        up = self._post_upload(upload_url, params, path, ctype, file_param)
+        trusted = self._trusted(upload_url)
+
+        if up.status_code == 401:
+            if trusted:
+                raise CanvasError("登录已失效，请在设置里重新登录 Canvas")
+            # 对象存储的 401 是签名/权限问题，不是 Canvas 会话过期。
+            raise CanvasError("对象存储拒绝了上传（签名可能已过期），请重试")
 
         file_id = None
         if up.status_code in (200, 201):
@@ -840,11 +914,22 @@ class CanvasClient:
             # 这一步必须带着登录 cookie 跟过去，附件才会被标记成可用；
             # 只从 URL 里抠出 id 而不访问它，提交时会报
             # "No valid file ids given"。
-            url = loc if loc.startswith("http") else f"{self.base}{loc}"
+            # 用 urljoin 而不是字符串拼接：Location 是相对地址时，拼接可能把
+            # 主机名「接长」成 canvas.example.edu.evil.example。
+            url = urljoin(upload_url, loc)
             if not self._trusted(url):
                 raise CanvasError(
                     "上传成功后 Canvas 返回了外部回调地址，已拒绝携带登录凭据访问")
+            if urlsplit(url).path.rstrip("/").endswith("/login"):
+                raise CanvasError("登录已失效，请在设置里重新登录 Canvas")
             follow = self._request("GET", url, timeout=120)
+            final_url = getattr(follow, "url", "") or url
+            if follow.status_code == 401:
+                raise CanvasError("登录已失效，请在设置里重新登录 Canvas")
+            if follow.status_code >= 400:
+                raise CanvasError("上传确认失败：%s" % _error_text(follow))
+            if urlsplit(final_url).path.rstrip("/").endswith("/login"):
+                raise CanvasError("登录已失效，请在设置里重新登录 Canvas")
             # 这个响应可能是 text/html 的 Content-Type 但正文其实是 JSON，
             # 所以不看头，直接试着解析。
             try:
@@ -857,7 +942,7 @@ class CanvasClient:
                     file_id = int(m.group(1))
 
         if file_id is None:
-            raise CanvasError(f"文件上传失败：HTTP {up.status_code}")
+            raise CanvasError("文件上传失败：%s" % _error_text(up))
         return int(file_id)
 
     def _submission_now(self, assignment: Assignment) -> dict | None:

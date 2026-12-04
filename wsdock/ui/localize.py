@@ -79,7 +79,7 @@ _EN = {
     "账号设置": "Account settings", "账号、外观、提醒、更新": "Account, appearance, reminders, updates",
     "账号": "Account", "常规": "General", "形象": "Character", "高级": "Advanced",
     "主题": "Theme", "语言": "Language", "外观": "Appearance",
-    "窗口与外观": "Window & appearance", "大小": "Size", "字号": "Text size",
+    "界面语言": "Interface language", "大小": "Size", "字号": "Text size",
     "小": "Small", "中": "Medium", "大": "Large",
     "人物背后的柔光": "Glow behind character", "右上角状态点": "Status dot",
     "角标内容": "Badge content", "悬浮球层级": "Ball layer",
@@ -192,8 +192,6 @@ _EN = {
         "Third-party plugins are off by default; enabling requires confirming they run as you.",
     "已安装 = 随包插件 + 用户目录里的插件。":
         "Installed = bundled plugins + plugins in the user folder.",
-    "这个文件夹里没有 idle.png，不能作为形象。":
-        "This folder has no idle.png, so it cannot be used as a character.",
     "自定义形象": "Custom character", "导入形象…": "Import character…",
     "这个环境缺少 WebEngine，登录窗打不开。":
         "WebEngine is missing; the login window cannot open.",
@@ -284,6 +282,8 @@ _PATTERNS = (
     (re.compile(r"^晚星看板 · (.+)$"), _fmt("Vesper Board · %s")),
     (re.compile(r"^当前 (.+)$"), _fmt("Current %s")),
     (re.compile(r"^截止 (.+)$"), _fmt("Due %s")),
+    (re.compile(r"^开放 (.+)$"), _fmt("Available %s")),
+    (re.compile(r"^可提交至 (.+)$"), _fmt("Submit until %s")),
     (re.compile(r"^(.+) · 截止 (.+)$"), _fmt("%s · Due %s")),
     (re.compile(r"^提交 (\d+) 个文件$"), _fmt("Submit %s files")),
     (re.compile(r"^明天 · (.+)$"), _fmt("Tomorrow · %s")),

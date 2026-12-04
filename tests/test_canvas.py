@@ -52,6 +52,28 @@ def test_next_link_parses_rel_next():
     assert CanvasClient._next_link('') is None
 
 
+def test_next_link_ignores_host_extension_values():
+    # 相对值拼在 base 后面会变成 https://canvas.example.edu@evil.example
+    assert CanvasClient._next_link('<@evil.example/api?page=2>; rel="next"') is None
+    assert CanvasClient._next_link(
+        '<.evil.example\\@canvas.example.edu/x>; rel="next"') is None
+
+
+def test_request_relative_path_cannot_extend_host(monkeypatch):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    seen = {}
+
+    def fake_request(session_self, method, url, **kwargs):
+        seen["url"] = url
+        return resp(200, {})
+
+    monkeypatch.setattr(requests.Session, "request", fake_request)
+    client._request("GET", "@evil.example/api?page=2")
+
+    assert seen["url"].startswith("https://canvas.example.edu/")
+    assert "evil.example" not in seen["url"].split("://", 1)[1].split("/", 1)[0]
+
+
 def test_assignments_include_submitted_and_sort_by_due():
     client = CanvasClient("https://canvas.example.edu", "tok")
     now = datetime.now(timezone.utc)
@@ -330,6 +352,53 @@ def test_assignment_detail_resolves_attachments():
     assert detail.attachments[0].size_text == "2 KB"
 
 
+def test_assignment_detail_reads_available_date():
+    """作业详情要带上 Canvas 的 unlock_at / lock_at（Available from / until）。"""
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    assignment = Assignment(99, 7, "物理", "实验报告", None, "", False, False, ["online_upload"])
+
+    def fake_get_json(path, params=None):
+        if path.endswith("/assignments/99"):
+            return {"description": "", "unlock_at": "2026-12-20T08:30:00Z",
+                    "lock_at": "2026-12-26T15:59:00Z",
+                    "due_at": "2026-12-15T23:59:00Z"}
+        raise AssertionError("unexpected " + path)
+
+    with patch.object(CanvasClient, "_get_json", side_effect=fake_get_json), \
+            patch.object(CanvasClient, "_paginate", return_value=[]):
+        detail = client.assignment_detail(assignment)
+
+    assert detail.assignment.available_at is not None
+    assert detail.assignment.available_at.strftime("%Y-%m-%d %H:%M") == "2026-12-20 08:30"
+    assert detail.assignment.available_until is not None
+    assert detail.assignment.available_until > detail.assignment.available_at
+    # 不要就地改调用方传进来的对象：列表里的快照可以继续用。
+    assert assignment.available_at is None
+    assert assignment.available_until is None
+
+
+def test_assignments_parse_available_date():
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    now = datetime.now(timezone.utc)
+    courses = [{"id": 1, "name": "微积分 II"}]
+    rows = [{
+        "id": 11, "name": "限时开放", "due_at": (now + timedelta(days=1)).isoformat(),
+        "unlock_at": (now + timedelta(days=2)).isoformat(),
+        "lock_at": (now + timedelta(days=4)).isoformat(),
+        "submission_types": ["online_upload"],
+        "submission": {"workflow_state": "unsubmitted"},
+    }]
+
+    with patch.object(CanvasClient, "courses", return_value=courses), \
+         patch.object(CanvasClient, "_paginate", return_value=rows):
+        items = client.assignments()
+
+    assert items[0].available_at is not None
+    assert items[0].available_until is not None
+    assert items[0].available_at > items[0].due_at
+    assert items[0].available_until > items[0].available_at
+
+
 def test_missing_file_is_skipped_not_fatal():
     client = CanvasClient("https://canvas.example.edu", "tok")
     assignment = Assignment(99, 7, "物理", "实验报告", None, "", False, False, ["online_upload"])
@@ -394,6 +463,145 @@ def test_upload_uses_credential_free_session(tmp_path):
 
     assert seen["authorization"] is None, "上传不应带 Bearer token"
     assert seen["cookies"] == [], "上传不应带 Canvas 会话 cookie"
+
+
+def test_upload_to_canvas_local_storage_keeps_credentials(tmp_path):
+    """本校 Canvas 用本地存储时，upload_url 就在 Canvas 自己身上。
+
+    校内域名常解析到 10.x/172.x，按「公网地址」校验会把所有上传拒掉。
+    同源上传必须带会话 cookie 与 CSRF，否则 /files/:id 不认。
+    """
+    client = CanvasClient("https://canvas.westlake.edu.cn",
+                          cookies={"_canvas_session": "SESS"})
+    work = tmp_path / "习题.pdf"
+    work.write_bytes(b"%PDF-1.4")
+    assignment = Assignment(99, 7, "物理", "习题", None, "", False, False,
+                            ["online_upload"])
+
+    def fake_request(method, path, **kwargs):
+        if path == "/":
+            return resp(200, text='<meta name="csrf-token" content="csrf-token">')
+        if path.endswith("/files"):
+            return resp(200, {
+                "upload_url": "/files/123",
+                "upload_params": {"authenticity_token": "upload-token"},
+            })
+        if path.endswith("/create_success"):
+            return resp(200, {"id": 555})
+        if path.endswith("/submissions"):
+            return resp(201, {"id": 1})
+        raise AssertionError(path)
+
+    seen = {}
+
+    def fake_post(session_self, url, **kwargs):
+        seen["url"] = url
+        seen["cookies"] = [(c.name, c.value) for c in session_self.cookies]
+        seen["headers"] = dict(kwargs.get("headers") or {})
+        seen["data"] = dict(kwargs.get("data") or {})
+        seen["files"] = kwargs.get("files") or {}
+        seen["authorization"] = session_self.headers.get("Authorization")
+        return resp(302, headers={"Location": "/files/123/create_success"})
+
+    with patch.object(CanvasClient, "_request", side_effect=fake_request), \
+         patch("requests.Session.post", fake_post), \
+         patch("wsdock.canvas._require_public_https",
+               side_effect=AssertionError("同源上传不应做公网地址校验")):
+        client.submit_file(assignment, work)
+
+    assert seen["url"] == "https://canvas.westlake.edu.cn/files/123"
+    assert ("_canvas_session", "SESS") in seen["cookies"]
+    assert seen["authorization"] is None
+    # CSRF 必须从首页真正取到（上面没有预置 client.csrf）
+    assert seen["headers"].get("X-CSRF-Token") == "csrf-token"
+    assert seen["data"]["authenticity_token"] == "upload-token"
+    assert "file" in seen["files"]
+
+
+def test_upload_rejects_userinfo_disguised_as_canvas(tmp_path):
+    """反斜杠 + userinfo 会让 urlsplit 误以为 host 是 Canvas。
+
+    requests 实际连的是 evil.example；这种地址必须在发出任何请求前拒绝。
+    """
+    client = CanvasClient("https://canvas.example.edu", "TOPSECRET")
+    work = tmp_path / "a.txt"
+    work.write_text("x")
+    assignment = Assignment(1, 1, "c", "t", None, "", False, False, ["online_upload"])
+
+    def fake_request(method, path, **kwargs):
+        return resp(200, {
+            "upload_url": "https://evil.example\\@canvas.example.edu/files/1",
+            "upload_params": {},
+        })
+
+    with patch.object(CanvasClient, "_request", side_effect=fake_request), \
+         patch("requests.Session.post",
+               side_effect=AssertionError("不应向伪装地址发出请求")):
+        with pytest.raises(CanvasError, match="用户名/密码"):
+            client.submit_file(assignment, work)
+
+
+def test_upload_to_lookalike_host_gets_no_credentials(tmp_path):
+    """后缀相似的域名不是 Canvas，必须走无凭据通道。"""
+    client = CanvasClient("https://canvas.example.edu", "TOPSECRET",
+                          cookies={"_canvas_session": "SESS"})
+    work = tmp_path / "a.txt"
+    work.write_text("x")
+    assignment = Assignment(1, 1, "c", "t", None, "", False, False, ["online_upload"])
+    seen = {}
+
+    def fake_request(method, path, **kwargs):
+        if path.endswith("/files"):
+            return resp(200, {
+                "upload_url": "https://canvas.example.edu.evil.example/files/1",
+                "upload_params": {},
+            })
+        if path.endswith("/submissions"):
+            return resp(201, {"id": 1})
+        raise AssertionError(path)
+
+    def fake_post(session_self, url, **kwargs):
+        seen["authorization"] = session_self.headers.get("Authorization")
+        seen["cookies"] = list(session_self.cookies)
+        return resp(200, {"id": 555})
+
+    with patch.object(CanvasClient, "_request", side_effect=fake_request), \
+         patch("wsdock.canvas.TransferSession.post", fake_post):
+        client.submit_file(assignment, work)
+
+    assert seen["authorization"] is None
+    assert seen["cookies"] == []
+
+
+def test_upload_401_reports_expired_canvas_login(tmp_path):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x")
+    assignment = Assignment(1, 1, "c", "t", None, "", False, False, ["online_upload"])
+
+    def fake_request(method, path, **kwargs):
+        return resp(200, {"upload_url": "/files/1", "upload_params": {}})
+
+    with patch.object(CanvasClient, "_request", side_effect=fake_request), \
+         patch("requests.Session.post", return_value=resp(401)):
+        with pytest.raises(CanvasError, match="登录已失效"):
+            client.submit_file(assignment, work)
+
+
+def test_upload_redirect_to_login_reports_expired_session(tmp_path):
+    client = CanvasClient("https://canvas.example.edu", "tok")
+    work = tmp_path / "a.txt"
+    work.write_text("x")
+    assignment = Assignment(1, 1, "c", "t", None, "", False, False, ["online_upload"])
+
+    def fake_request(method, path, **kwargs):
+        return resp(200, {"upload_url": "/files/1", "upload_params": {}})
+
+    with patch.object(CanvasClient, "_request", side_effect=fake_request), \
+         patch("requests.Session.post",
+               return_value=resp(302, headers={"Location": "/login"})):
+        with pytest.raises(CanvasError, match="登录已失效"):
+            client.submit_file(assignment, work)
 
 
 def test_upload_rejects_external_location_callback(tmp_path):

@@ -33,6 +33,10 @@ REQUIRED = (
     "_internal/PySide6/resources/qtwebengine_resources.pak",
     "_internal/PySide6/resources/icudtl.dat",
     "_internal/assets/pet/mascot/idle.png",
+    # 1.1.0-beta.7 起「PDF→图片」「PDF→DOCX」用 QPdfDocument 渲染与取字，
+    # 缺了它转换页会静默退化成「引擎不可用」。
+    "_internal/PySide6/Qt6Pdf.dll",
+    "_internal/PySide6/QtPdf.pyd",
 )
 
 # 这轮裁剪掉的东西：如果又被打回来，说明 spec 的 _trim 失效了。
@@ -40,7 +44,6 @@ TRIMMED = (
     "_internal/PySide6/qml",
     "_internal/PySide6/Qt6Quick3D.dll",
     "_internal/PySide6/Qt6Charts.dll",
-    "_internal/PySide6/Qt6Pdf.dll",
     "_internal/PySide6/Qt6Multimedia.dll",
     "_internal/PySide6/plugins/qmltooling",
 )

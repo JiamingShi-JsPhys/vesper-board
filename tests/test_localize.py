@@ -25,6 +25,8 @@ def test_translate_static_and_dynamic():
     assert translate("待交 3 项 · 最近 1 天") == "3 to submit · soonest in 1 days"
     assert translate("第 2 节") == "Period 2"
     assert translate("还有 15 分钟") == "15 min left"
+    assert translate("开放 12-10 08:00") == "Available 12-10 08:00"
+    assert translate("可提交至 12-20 08:00") == "Submit until 12-20 08:00"
     assert translate("Classical Mechanics") == "Classical Mechanics"
 
 

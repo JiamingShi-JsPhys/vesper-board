@@ -23,6 +23,13 @@ class Assignment:
     quiz: bool = False
     discussion: bool = False
     submitted_at: datetime | None = None
+    # Canvas 的 unlock_at（「Available from」）。可以晚于 due_at：有些老师先把
+    # 作业放出来占位，到某个时间点才允许提交。列表接口就带这个字段，详情里
+    # 也会再取一次，避免某一处漏给。
+    available_at: datetime | None = None
+    # Canvas 的 lock_at（「Available until」）：过了这个时间就不能再交。
+    # 通常晚于 due_at（宽限期），也可能与 due_at 相同。
+    available_until: datetime | None = None
 
     @property
     def is_submitted(self) -> bool:
