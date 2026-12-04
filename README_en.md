@@ -52,6 +52,8 @@ It is not a plugin for WeCom or iWestlake — those clients do not expose a thir
 - **Details**: the teacher's description, attachments and course files, openable or downloadable to `~/Downloads/VesperBoard/`.
 - **Archive**: right-click an assignment you are exempt from; it leaves the list and the badge, and can be restored.
 - **Timetable**: today plus the next seven days; room names are cleaned to `E13-207`; the current class is highlighted.
+  A day without classes says "No classes today" rather than pretending the sync failed, and
+  "next class" looks into next week once this week has nothing left.
 - **Grades and messages**: grades merged per course with the individual items behind them; Canvas announcements and AMS notices share one tab with per-item read state and a sidebar dot.
 - **Reminders**: before class, two hours before a deadline, silenced during quiet hours; you can also pick an exact time per assignment.
 - **Daily brief and badge**: the first refresh of the day reports classes, open assignments and the nearest one; the badge shows the count or the time left (`-2h` = two hours overdue).

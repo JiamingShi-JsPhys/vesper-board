@@ -158,6 +158,20 @@ class AmsClient:
             end = today + timedelta(days=1)
         return self.lessons(monday, end)
 
+    def ahead(self, days: int = 7) -> list[Lesson]:
+        """今天起 ``days`` 天内还没开始的课，用来回答「下一节是什么时候」。
+
+        每周课表只覆盖周一到周日：周五傍晚问「下一节」，答案在下周一，
+        而那时 week() 里已经没有未来了。这里按需多问一次。
+
+        不把这段并进 week()：课表页按「距周一多少天」分桶，多出来的下周
+        课程会被画进本周的格子里，周视图就错了。
+        """
+        today = date.today()
+        now = datetime.now()
+        items = self.lessons(today, today + timedelta(days=days))
+        return [l for l in items if l.start and l.start >= now]
+
     def notices(self) -> list[Notice]:
         payload = self._get("/api/v1/notice-view/get-all-notice", {})
         data = (payload or {}).get("data") or {}

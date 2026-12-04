@@ -129,6 +129,10 @@ class Snapshot:
     lessons: list[Lesson] = field(default_factory=list)
     lessons_tomorrow: list[Lesson] = field(default_factory=list)
     lessons_week: list[Lesson] = field(default_factory=list)
+    # 本周已经没有更晚的课时，往后 7 天里最近的那几节。「下一节」要用它，
+    # 否则周五傍晚只能答「明天没课」，而答案其实在下周一。默认空表：
+    # 没填这份数据的调用方，行为与以前完全一致。
+    lessons_ahead: list[Lesson] = field(default_factory=list)
     grades: list[CourseGrade] = field(default_factory=list)
     notices: list[Notice] = field(default_factory=list)
     updated_at: Optional[datetime] = None

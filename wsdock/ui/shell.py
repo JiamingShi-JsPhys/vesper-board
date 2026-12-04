@@ -31,7 +31,7 @@ from ..models import Snapshot
 from ..version import APP_VERSION
 from . import theme
 from .kit import (CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
-                  _label, _muted, _score_text, brand_pixmap)
+                  _label, _muted, _score_text, ams_hint, brand_pixmap)
 from .localize import localize_widget, translate
 from .pages.assignments import AssignmentsPage
 from .pages.convert import ConvertPage
@@ -487,30 +487,53 @@ class TodayPage(Page):
         lessons = sorted((l for l in snap.lessons if l.start),
                          key=lambda l: l.start or datetime.max)
         upcoming = [l for l in lessons if l.end is None or l.end >= now]
-        nxt = upcoming[0] if upcoming else None
+        tomorrow = sorted((l for l in snap.lessons_tomorrow if l.start),
+                          key=lambda l: l.start or datetime.max)
+        # 「今天」「明天」都空了不代表没课可上：周五傍晚的下一节在下周一。
+        # 这份数据由 worker 按需补拉（Snapshot.lessons_ahead）。
+        ahead = sorted((l for l in snap.lessons_ahead if l.start),
+                       key=lambda l: l.start or datetime.max)
+
+        nxt, source = None, ""
+        if upcoming:
+            nxt, source = upcoming[0], "today"
+        elif tomorrow:
+            nxt, source = tomorrow[0], "tomorrow"
+        elif ahead:
+            nxt, source = ahead[0], "ahead"
+
         if nxt is not None:
             self.next_time.setText(nxt.start.strftime("%H:%M"))
             self.next_name.setText(nxt.title)
             bit = " · ".join(x for x in (nxt.location, nxt.teacher) if x)
-            mins = int((nxt.start - now).total_seconds() // 60)
-            tail = "还有 %d 分钟" % mins if mins > 0 else "正在进行"
-            self.next_meta.setText(" · ".join(x for x in (bit, tail) if x))
-        else:
-            tomorrow = sorted((l for l in snap.lessons_tomorrow if l.start),
-                              key=lambda l: l.start or datetime.max)
-            if tomorrow:
-                first = tomorrow[0]
-                self.next_time.setText(first.start.strftime("%H:%M"))
-                self.next_name.setText(first.title)
-                bit = " · ".join(x for x in (first.location, first.teacher) if x)
-                self.next_meta.setText("明天 · " + bit if bit else "明天")
+            if source == "today":
+                mins = int((nxt.start - now).total_seconds() // 60)
+                tail = "还有 %d 分钟" % mins if mins > 0 else "正在进行"
+                self.next_meta.setText(" · ".join(x for x in (bit, tail) if x))
             else:
-                self.next_time.setText("—")
+                when = ("明天" if source == "tomorrow"
+                        else "周%s" % "一二三四五六日"[nxt.start.weekday()])
+                self.next_meta.setText(" · ".join(x for x in (when, bit) if x))
+        else:
+            self.next_time.setText("—")
+            if lessons or snap.ams_ok:
                 self.next_name.setText("今天没有课了")
                 self.next_meta.setText("课表里没有明天的安排")
+            else:
+                # 具体原因（没登录 / 掉登录 / 网络）留给左边课表栏说一次，
+                # 这里只说「还没有」——同一句话在屏幕上出现两遍就成了噪音。
+                self.next_name.setText("还没有课表")
+                self.next_meta.setText("")
 
         if not lessons:
-            self.lessons_box.addWidget(_muted("课表还没同步", 8.5))
+            # 三种「空」要长得不一样：没登录、登录失效、今天真的没课。
+            # 以前一律写「课表还没同步」，于是每个没课的日子都像登录坏了
+            # ——用户明明在线，却被提示没同步。
+            self.lessons_box.addWidget(_muted(
+                "今天没有课" if snap.ams_ok else ams_hint(snap.ams_error), 8.5))
+        elif not snap.ams_ok:
+            # 有课程但这一轮没拉到：上面是上一轮的数据，不标出来会被当成实时。
+            self.lessons_box.addWidget(_muted("显示的是上次同步的课表", 8.5))
         for lesson in lessons:
             card = CardRow(
                 lesson.title,

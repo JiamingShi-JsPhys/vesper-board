@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from wsdock.models import Notice
 from wsdock.worker import notice_sort_key
@@ -67,8 +67,17 @@ def test_collect_merges_canvas_and_ams_in_parallel(monkeypatch):
 
 
 # --------------------------------------------------------- AMS 静默续期
-class _FakeWorker:
-    """只带 _collect_ams 用到的三个属性：日志、失效信号、上一份课表。"""
+from wsdock.worker import Worker as _WorkerBase  # noqa: E402
+class _FakeWorker(_WorkerBase):
+    """只带 _collect_ams 用到的属性：日志、失效信号、上一份课表。
+
+    继承真的 Worker、但用 __new__ 跳过 QThread.__init__：测试不需要线程，
+    却要能用到 _ahead_lessons 这些实例方法，否则每个新方法都要在假对象上
+    再复制一遍签名。
+    """
+
+    def __new__(cls):
+        return _WorkerBase.__new__(cls)
 
     def __init__(self) -> None:
         self.logs: list[str] = []
@@ -81,11 +90,13 @@ class _FakeWorker:
 _SETTINGS = type("S", (), {"ams_url": "https://ams.westlake.edu.cn"})()
 
 
-def _patch_ams(monkeypatch, *, weeks, renew_result, saved, stored=None):
+def _patch_ams(monkeypatch, *, weeks, renew_result, saved, stored=None,
+               ahead=(), ahead_error=None):
     """AmsClient 按 weeks 序列依次抛错/返回；renew_ams 返回固定结果。
 
     ``stored`` 是盘上的旧会话，默认 ``{"SESSION": "old"}``；传 ``{}``
-    模拟「什么都没存」，用来走「启动即续期」那条分支。
+    模拟「什么都没存」，用来走「启动即续期」那条分支。``ahead`` 是
+    「往后看七天」那次请求的返回，``ahead_error`` 让它抛错。
     """
     from wsdock import worker as worker_mod
 
@@ -101,6 +112,11 @@ def _patch_ams(monkeypatch, *, weeks, renew_result, saved, stored=None):
             if isinstance(item, Exception):
                 raise item
             return item
+
+        def ahead(self):
+            if ahead_error is not None:
+                raise ahead_error
+            return list(ahead)
 
         def notices(self):
             return []
@@ -121,9 +137,14 @@ def test_collect_ams_renews_and_clears_stale_error(monkeypatch):
     from wsdock import worker as worker_mod
     from wsdock.ams import AmsError
 
+    from wsdock.models import Lesson
+
+    now = datetime.now()
+    week = [Lesson(title="本周的课", start=now + timedelta(hours=1),
+                   end=now + timedelta(hours=2))]
     saved: list[dict] = []
     _patch_ams(monkeypatch,
-               weeks=[AmsError("登录已失效（返回的不是 JSON）"), "WEEK"],
+               weeks=[AmsError("登录已失效（返回的不是 JSON）"), week],
                renew_result={"SESSION": "new"},
                saved=saved)
 
@@ -132,7 +153,9 @@ def test_collect_ams_renews_and_clears_stale_error(monkeypatch):
 
     assert result["ok"] is True
     assert result["error"] == ""
-    assert result["week"] == "WEEK"
+    assert [l.title for l in result["week"]] == ["本周的课"]
+    # 本周还有课没上完，就不该再问「下一节」——那是白白多一次请求。
+    assert not any("下一节" in m for m in fake.logs)
     assert saved == [{"SESSION": "new"}]
     assert fake.expired == []
     assert any("自动续期" in m for m in fake.logs)
@@ -142,14 +165,20 @@ def test_collect_ams_renews_when_nothing_saved(monkeypatch):
     """盘上没有 AMS 会话时先换票，别一上来就让用户去登录。"""
     from wsdock import worker as worker_mod
 
+    from wsdock.models import Lesson
+
+    now = datetime.now()
+    week = [Lesson(title="本周的课", start=now + timedelta(hours=1),
+                   end=now + timedelta(hours=2))]
     saved: list[dict] = []
-    _patch_ams(monkeypatch, weeks=["WEEK"], renew_result={"SESSION": "new"},
+    _patch_ams(monkeypatch, weeks=[week], renew_result={"SESSION": "new"},
                saved=saved, stored={})
 
     fake = _FakeWorker()
     result = worker_mod.Worker._collect_ams(fake, _SETTINGS)
 
-    assert result["ok"] is True and result["week"] == "WEEK"
+    assert result["ok"] is True
+    assert [l.title for l in result["week"]] == ["本周的课"]
     assert saved == [{"SESSION": "new"}]
 
 
@@ -169,3 +198,62 @@ def test_collect_ams_signals_relogin_only_after_renew_fails(monkeypatch):
     assert fake.expired == ["ams"]
     assert saved == []                          # 没换到就别往盘上写
     assert result["ok"] is False
+
+
+def test_collect_ams_looks_ahead_when_week_is_empty(monkeypatch):
+    """本周没有更晚的课：要再问一次「下一节」，否则周五傍晚只能答明天没课。"""
+    from wsdock import worker as worker_mod
+    from wsdock.models import Lesson
+
+    now = datetime.now()
+    next_monday = Lesson(title="下周一的课", start=now + timedelta(days=3),
+                         end=now + timedelta(days=3, minutes=90))
+    saved: list[dict] = []
+    _patch_ams(monkeypatch, weeks=[[]], renew_result={}, saved=saved,
+               ahead=[next_monday])
+
+    fake = _FakeWorker()
+    result = worker_mod.Worker._collect_ams(fake, _SETTINGS)
+
+    assert result["ok"] is True
+    assert [l.title for l in result["ahead"]] == ["下周一的课"]
+
+
+def test_collect_ams_ahead_failure_keeps_snapshot_ok(monkeypatch):
+    """「下一节」只是补充信息：它失败不能把整轮刷新标成失败。"""
+    from wsdock import worker as worker_mod
+    from wsdock.ams import AmsError
+
+    saved: list[dict] = []
+    _patch_ams(monkeypatch, weeks=[[]], renew_result={}, saved=saved,
+               ahead_error=AmsError("网络不通：timed out"))
+
+    fake = _FakeWorker()
+    result = worker_mod.Worker._collect_ams(fake, _SETTINGS)
+
+    assert result["ok"] is True and result["error"] == ""
+    assert result["ahead"] == []
+    assert any("下一节" in m for m in fake.logs)
+
+
+def test_ahead_lessons_is_cached_between_polls():
+    """半小时内反复轮询不该重复请求「下一节」。"""
+    from wsdock import worker as worker_mod
+    from wsdock.models import Lesson
+
+    calls = []
+
+    class _Client:
+        def ahead(self):
+            calls.append(1)
+            start = datetime.now() + timedelta(days=3)
+            return [Lesson(title="下周一的课", start=start,
+                           end=start + timedelta(minutes=90))]
+
+    fake = _FakeWorker()
+    fake._ahead = None
+    first = worker_mod.Worker._ahead_lessons(fake, _Client(), [])
+    second = worker_mod.Worker._ahead_lessons(fake, _Client(), [])
+
+    assert len(calls) == 1
+    assert first == second

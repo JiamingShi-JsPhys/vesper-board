@@ -34,6 +34,27 @@ def _muted(text: str, size: float = 8.5) -> QLabel:
     return _label(text, size, theme.TEXT_MUTED)
 
 
+def ams_hint(error: str) -> str:
+    """把 worker 的 AMS 失败原因收敛成一句能指导下一步的话。
+
+    worker 的原文是给日志看的（可能带 URL、超时细节），界面上只需要分清
+    「没登录」「掉登录」「网络不通」。认不出来就退回原文案，别硬编。
+
+    放在这里是因为「今天」页和课表页都要用：两处对「空课表」的解释必须
+    一致，否则同一件事会出现两种说法。
+    """
+    text = (error or "").strip()
+    if not text:
+        return "课表还没同步"
+    if "尚未登录" in text:
+        return "还没有登录 AMS"
+    if "登录已失效" in text:
+        return "AMS 登录已失效，请重新登录"
+    if "网络不通" in text or "超时" in text:
+        return "网络不通，课表还没同步"
+    return "课表还没同步"
+
+
 def _hline() -> QFrame:
     line = QFrame()
     line.setFixedHeight(1)

@@ -181,6 +181,7 @@ class Worker(QThread):
             snap.lessons_tomorrow = [l for l in week if l.start and l.start.date() == tomorrow]
         snap.ams_ok = ams["ok"]
         snap.ams_error = ams["error"]
+        snap.lessons_ahead = ams.get("ahead") or []
 
         snap.notices = canvas["notices"] + ams["notices"]
         snap.notices.sort(key=notice_sort_key, reverse=True)
@@ -223,7 +224,8 @@ class Worker(QThread):
         return result
 
     def _collect_ams(self, settings: Settings) -> dict:
-        result = {"week": None, "ok": False, "error": "", "notices": [], "client": None}
+        result = {"week": None, "ok": False, "error": "", "notices": [],
+                  "client": None, "ahead": []}
         ams_cookies = session_store.load_ams_cookies()
         renewed = False
         if not ams_cookies:
@@ -291,7 +293,34 @@ class Worker(QThread):
                 result["notices"] = ams.notices()
             except AmsError as exc:
                 self.log.emit(f"AMS 通知: {exc}")
+            result["ahead"] = self._ahead_lessons(ams, week)
         return result
+
+    def _ahead_lessons(self, client, week) -> list:
+        """本周已经没有更晚的课时，再往后看一眼「下一节」。
+
+        以前 Today 页只看到「今天」和「明天」：周五傍晚就只剩一句「课表里
+        没有明天的安排」，而真正的下一节课在下周一。这里只在本周确实没有
+        未开始的课时才多发一次请求，且结果缓存半小时——半小时里这个答案
+        不会变，没必要每轮轮询都问一遍。
+        """
+        now = datetime.now()
+        if any(l.end is None or l.end >= now for l in week):
+            return []
+        cached = getattr(self, "_ahead", None)
+        if cached is not None:
+            stamp, items = cached
+            if (now - stamp).total_seconds() < 1800 and all(
+                    l.start is None or l.start >= now for l in items):
+                return items
+        try:
+            items = client.ahead()
+        except AmsError as exc:
+            # 「下一节」只是锦上添花：拉不到就留空，别把整轮刷新拖成失败。
+            self.log.emit(f"AMS 下一节: {exc}")
+            return []
+        self._ahead = (now, items)
+        return items
 
     def _client(self, settings: Settings):
         cookies = session_store.load_cookies()

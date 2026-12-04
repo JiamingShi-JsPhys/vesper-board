@@ -133,6 +133,11 @@ _EN = {
     "本周没有安排": "Nothing this week",
     "本周 %d 项 · 今天 %d 项": "%d items this week · %d today",
     "课表还没同步": "Timetable not synced",
+    "还没有课表": "No timetable yet",
+    "还没有登录 AMS": "AMS is not connected",
+    "AMS 登录已失效，请重新登录": "AMS session expired — please sign in again",
+    "网络不通，课表还没同步": "Network unreachable — timetable not synced",
+    "显示的是上次同步的课表": "Showing the last synced timetable",
     "课表里没有明天的安排": "No classes tomorrow",
     "今天没有课": "No classes today", "今天没有课了": "No more classes today",
     "今天没课": "No classes today", "今天没有更多课": "No more classes today",
@@ -223,6 +228,14 @@ def _weekday(match: re.Match) -> str:
     return "%s/%s · %s" % (match.group(1), match.group(2), day)
 
 
+def _weekday_meta(match: re.Match) -> str:
+    """"周一 · E13-207" → "Mon · E13-207"（下一节卡片用）。"""
+    day = _WEEKDAYS.get(match.group(1))
+    if day is None:
+        return match.group(0)
+    return "%s · %s" % (day, match.group(2))
+
+
 def _fmt(template: str):
     return lambda m: template % tuple(m.groups())
 
@@ -274,6 +287,7 @@ _PATTERNS = (
     (re.compile(r"^(.+) · 截止 (.+)$"), _fmt("%s · Due %s")),
     (re.compile(r"^提交 (\d+) 个文件$"), _fmt("Submit %s files")),
     (re.compile(r"^明天 · (.+)$"), _fmt("Tomorrow · %s")),
+    (re.compile(r"^周(.) · (.+)$"), _weekday_meta),
     (re.compile(r"^卸载 (.+)$"), _fmt("Uninstall %s")),
     (re.compile(r"^启用 (.+)$"), _fmt("Enable %s")),
     (re.compile(r"^安装 (.+)$"), _fmt("Install %s")),

@@ -28,7 +28,7 @@ from ... import vault
 from ...models import Lesson, Snapshot
 from ...timefmt import to_local
 from .. import theme
-from ..kit import Page, _label, _muted
+from ..kit import Page, _label, _muted, ams_hint
 from ..widgets import ElidedLabel, EmptyState
 
 WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -513,7 +513,12 @@ class AgendaPage(Page):
             note.setWordWrap(True)
             self.body.addWidget(note)
         if total == 0:
-            self.body.addWidget(EmptyState("本周没有安排", ""))
+            # 「拉不到课表」和「本周真的没安排」不是一回事：以前两种都写
+            # 「本周没有安排」，周五打开时看着一切正常，其实一节课都没拿到。
+            if self._snapshot is not None and not snap.ams_ok:
+                self.body.addWidget(EmptyState(ams_hint(snap.ams_error), ""))
+            else:
+                self.body.addWidget(EmptyState("本周没有安排", ""))
             self.body.addStretch(1)
             return
 

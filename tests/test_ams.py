@@ -187,3 +187,32 @@ def test_redirect_is_treated_as_expired_and_not_followed():
     else:                              # pragma: no cover
         raise AssertionError("should raise AmsError")
     assert seen.get("allow_redirects") is False
+
+
+def test_ahead_keeps_only_lessons_that_have_not_started(monkeypatch):
+    """「下一节」只认还没开始的课：今天上午那节不能顶到明天晚上。"""
+    from wsdock import ams as ams_mod
+
+    class _FixedNow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 20, 12, 0)
+
+    class _FixedToday(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 20)
+
+    monkeypatch.setattr(ams_mod, "datetime", _FixedNow)
+    monkeypatch.setattr(ams_mod, "date", _FixedToday)
+
+    client = AmsClient("https://ams.westlake.edu.cn", cookies={"SESSION": "x"})
+
+    def fake_get(path, params=None):
+        merged = sample_payload("2026-11-20", "上午的课", "08:00", "09:35")["data"]["schedule"]
+        merged.update(sample_payload("2026-11-23", "下周一的课", "08:00", "09:35")["data"]["schedule"])
+        return {"code": 0, "data": {"schedule": merged}}
+
+    client._get = fake_get                       # type: ignore[assignment]
+
+    assert [l.title for l in client.ahead()] == ["下周一的课"]
