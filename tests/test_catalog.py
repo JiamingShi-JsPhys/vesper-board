@@ -68,10 +68,9 @@ def test_install_leaves_nothing_besides_the_plugin(data):
 
 
 def test_convert_catalog_needs_no_external_runtime():
-    """转换插件内置 Python 引擎，不该再让「点＋」顺带下载 300 MB 的 Filee。
+    """转换插件内置 Python 引擎，不该再让「点＋」顺带下载几百 MB 的外部程序。
 
-    装了 Filee 的机器仍会自动认出来（`locate` 的兜底 id），但那是可选的补充，
-    不是安装前提。
+    已经手动配置过外部引擎的机器仍会把它作为补充，但那不是安装前提。
     """
     convert = next(m for m in catalog.available(set())
                    if m.id == "vesper.convert")

@@ -60,7 +60,7 @@ It is not a plugin for WeCom or iWestlake — those clients do not expose a thir
 - **Characters**: seven states (idle / hover / syncing / class / urgent / done / error), card picker, 64–200 px, plus importing your own — see [docs/custom-skin.md](docs/custom-skin.md).
 - **House emblems**: one emblem ball for each of Alpha / Beta / Gamma / Delta.
 - **Theme**: follow system / light / dark, applied instantly; glow and the corner dot are off by default.
-- **File conversion**: image↔image, images/documents→PDF, PDF→images, and text or Office→PDF all run locally on a built-in Python engine — no separate Filee download. Queued files can be removed one by one, and history entries can be deleted individually or cleared.
+- **File conversion**: image↔image, images/documents→PDF, PDF→images, and text or Office→PDF all run locally on a built-in Python engine — no separate external program to download. Queued files can be removed one by one, and history entries can be deleted individually or cleared.
 - **Also**: a 25-minute focus timer, `.ics` export, Chinese and English UI, start with Windows, tray menu, and a speech bubble.
 
 ## Where the data comes from

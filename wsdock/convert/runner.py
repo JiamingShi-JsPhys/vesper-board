@@ -236,7 +236,7 @@ def convert_one(tool, job: Job, out_dir: Path, *,
                 cancel=None) -> list[Path]:
     """转一个文件，返回校验过的输出路径。
 
-    `tool` 可以是 `filee-cli` 的路径（起子进程），也可以是一个引擎对象
+    `tool` 可以是外部引擎程序的路径（起子进程），也可以是一个引擎对象
     （内置 Python 引擎）——后者自己保证输出落在 `out_dir` 里。
     """
     if hasattr(tool, "convert") and not isinstance(tool, (str, bytes, Path)):
@@ -257,7 +257,7 @@ def convert_one(tool, job: Job, out_dir: Path, *,
             args += ["--quality", str(int(quality))]
         except (TypeError, ValueError) as exc:
             raise ConvertError("画质参数不合法：%r" % (quality,)) from exc
-    # 不加 --overwrite：Filee 默认给重名文件加序号，原始文件永远不会被盖掉。
+    # 不加 --overwrite：外部引擎默认给重名文件加序号，原始文件永远不会被盖掉。
 
     job_object = _JobObject()
     process = None
@@ -303,7 +303,7 @@ def convert_one(tool, job: Job, out_dir: Path, *,
             entry = item
             break
     if entry is None:
-        # 名字对不上就按第一条处理：Filee 会把路径规范化，硬要比字符串反而
+        # 名字对不上就按第一条处理：外部引擎会把路径规范化，硬要比字符串反而
         # 容易误伤。但至少留一条痕迹，别让「完成」指向另一个文件的产物。
         log.warning("返回结果里没有 %s 的条目，按第一条处理", source.name)
         entry = files[0]

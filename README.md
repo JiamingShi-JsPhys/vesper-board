@@ -59,7 +59,7 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 - **形象**：小西七种状态（idle / hover / syncing / class / urgent / done / error），卡片式切换，64–200 px 可调；支持导入自己的形象，格式见 [docs/custom-skin.md](docs/custom-skin.md)。
 - **院徽球**：Alpha / Beta / Gamma / Delta 四个书院各一个。
 - **主题**：跟随系统 / 浅色 / 深色，切换即时生效；光晕与右上角标点默认关闭。
-- **文件转换**：图片互转、图片/文档转 PDF、PDF 转图片、文本与 Office 转 PDF 都由内置 Python 引擎在本机完成，不用另外下载 Filee；队列里的文件可以逐个移除，转换历史可单条删除或清空。
+- **文件转换**：图片互转、图片/文档转 PDF、PDF 转图片、文本与 Office 转 PDF 都由内置 Python 引擎在本机完成，不用另外下载外部程序；队列里的文件可以逐个移除，转换历史可单条删除或清空。
 - **其它**：专注 25 分钟、导出 `.ics`、中英双语、开机自启、托盘菜单、气泡说话。
 
 ## 主窗口

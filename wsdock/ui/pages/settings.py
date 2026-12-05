@@ -630,6 +630,19 @@ class SettingsPage(Page):
         sync.add(SettingsRow("开机自动启动", self.autostart_switch))
         box.addWidget(sync)
 
+        convert = SettingsGroup(translate("文件转换"))
+        engine_box = QWidget()
+        engine_row = QHBoxLayout(engine_box)
+        engine_row.setContentsMargins(0, 0, 0, 0)
+        engine_row.setSpacing(8)
+        self.engine_state = _muted("", 8.5)
+        self.engine_state.setMinimumWidth(120)
+        engine_row.addWidget(self.engine_state)
+        engine_row.addWidget(_pill(translate("选择…"), self._pick_external_engine))
+        engine_row.addWidget(_pill(translate("清除"), self._clear_external_engine))
+        convert.add(SettingsRow(translate("外部引擎"), engine_box))
+        box.addWidget(convert)
+
         data = SettingsGroup("数据")
         export_btn = _pill("导出 .ics", lambda _checked=False: self.export_requested.emit())
         data.add(SettingsRow("导出课表", export_btn))
@@ -668,6 +681,7 @@ class SettingsPage(Page):
     # ------------------------------------------------------------- 刷新
     def refresh(self) -> None:
         s = self.settings
+        self._refresh_engine()
         self.skin.set_current(getattr(s, "pet_skin", "") or "")
         self.size_slider.blockSignals(True)
         self.size_slider.setValue(int(getattr(s, "pet_size", 92) or 92))
@@ -753,6 +767,34 @@ class SettingsPage(Page):
             self.settings.save()
         except OSError:
             pass
+
+    # ------------------------------------------------------- 外部转换引擎
+    def _pick_external_engine(self) -> None:
+        """选一个可执行文件作为可选的外部转换引擎；空 = 只用内置引擎。"""
+        current = (getattr(self.settings, "external_engine_path", "") or "").strip()
+        filters = ("可执行文件 (*.exe);;所有文件 (*)"
+                   if sys.platform.startswith("win") else "所有文件 (*)")
+        path, _selected = QFileDialog.getOpenFileName(
+            self, translate("选择外部引擎程序"), current or str(Path.home()), filters)
+        if not path:
+            return
+        self.settings.external_engine_path = path
+        self._persist()
+        self._refresh_engine()
+
+    def _clear_external_engine(self) -> None:
+        self.settings.external_engine_path = ""
+        self._persist()
+        self._refresh_engine()
+
+    def _refresh_engine(self) -> None:
+        path = (getattr(self.settings, "external_engine_path", "") or "").strip()
+        if path:
+            self.engine_state.setText(Path(path).name)
+            self.engine_state.setToolTip(path)
+        else:
+            self.engine_state.setText(translate("未指定（只用内置引擎）"))
+            self.engine_state.setToolTip("")
 
     def _on_font_size(self, value: str) -> None:
         # 真正的缩放由 Dock 统一改（改完要整窗重建），这里只落设置。

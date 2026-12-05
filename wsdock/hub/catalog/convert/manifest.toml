@@ -11,8 +11,8 @@ activation = ["onStartup", "onView:convert"]
 files = "read"
 
 # 1.1.0-beta.7 起转换由宿主的 Python 引擎完成（wsdock/convert/native.py），
-# 不再强制下载 Filee。装了 Filee 的机器仍会自动认出来，作为音视频、复杂版式
-# 的补充；这里故意不写 [[requires]]——写上去就等于「装插件先下 300 MB」。
+# 不再强制下载任何外部程序。外部引擎是可选项，需要时在「设置 → 高级」里指定；
+# 这里故意不写 [[requires]]——写上去就等于「装插件先下几百 MB」。
 
 [[views]]
 id = "convert"

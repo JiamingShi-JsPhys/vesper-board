@@ -208,18 +208,18 @@ OidcAuth(OidcConfig(
 ## 插件依赖的外部程序（`[[requires]]`）
 
 有些插件的活不在 Python 里，而在另一个程序里（转换页就是这样：宿主管队列和
-进度，`filee-cli` 负责转）。这类依赖写进清单，**由宿主统一准备**——插件自己
+进度，外部引擎程序负责转）。这类依赖写进清单，**由宿主统一准备**——插件自己
 不下载、不解压、不碰路径，用户也不会遇到「装完了还得自己去官网找 exe」。
 
 ```toml
 [[requires]]
-id = "filee"                      # 装到 <data>/runtime/filee/，全局唯一
-name = "Filee"
+id = "converter"                  # 装到 <data>/runtime/converter/，全局唯一
+name = "外部转换引擎"
 provider = "github"               # github | url
-repo = "KnifeLemon/Filee"         # 取 releases/latest
-asset = "Filee-*-win-Portable.zip"
-checksums = "Filee-*-SHA256SUMS.txt"
-exe = "filee-cli.exe"             # 压缩包内的相对路径，可带 * 或 **/
+repo = "OWNER/REPO"               # 取 releases/latest（示例名，换成真实仓库）
+asset = "converter-*-win-Portable.zip"
+checksums = "converter-*-SHA256SUMS.txt"
+exe = "converter-cli.exe"         # 压缩包内的相对路径，可带 * 或 **/
 probe = ["version"]               # 跑通并输出这段才算装好（默认就是 version）
 platforms = ["win"]
 exclude = ["*arm64*"]             # 可选：从 asset 的命中里剔掉
@@ -232,12 +232,14 @@ exclude = ["*arm64*"]             # 可选：从 asset 的命中里剔掉
 | `asset` / `checksums` | 资源名的 glob；`checksums` 指向发布者给的 SHA256 清单 |
 | `sha256` | 想钉死版本时直接写摘要，优先级高于 `checksums`（上游换包会立刻失败） |
 | `url` | `provider = "url"` 时用；只接受 https，且主机必须解析到公网 |
-| `exe` | 压缩包内的相对路径；`**/filee-cli.exe` 能抗住上游改目录结构 |
+| `exe` | 压缩包内的相对路径；`**/converter-cli.exe` 能抗住上游改目录结构 |
 | `probe` | 装完必须跑通并有输出，否则整目录回滚——「文件在」不等于「能用」 |
 | `exclude` | 名字更短的 arm64 包会赢过 x64，用它可以明确排除 |
 
 宿主的几条硬规矩：
 
+- **仓库地址本身不是信任根**。`repo` 只决定从哪里取包；摘要能挡住下载链路
+  被替换，但挡不住仓库自己换包。要钉死版本就用 `sha256`，它优先于 `checksums`。
 - **只走 https，逐跳校验**。下载的重定向由宿主自己跟：每一跳都要是 https 且
   主机属于 GitHub（`github.com` / `githubusercontent.com`）；`provider = "url"`
   走另一套，要求解析结果是公网地址（挡「把域名指到内网」的 SSRF）。

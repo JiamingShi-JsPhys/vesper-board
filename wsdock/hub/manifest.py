@@ -112,7 +112,7 @@ class Permissions:
 
 # ---------------------------------------------------------------- 外部程序
 # 有些插件只是宿主界面的一份声明，真正的活在另一个程序里（转换页就是：宿主
-# 负责队列和进度，`filee-cli` 负责转）。把「要什么、从哪拿、装好后哪个文件
+# 负责队列和进度，外部引擎程序负责转）。把「要什么、从哪拿、装好后哪个文件
 # 能用」写进清单，安装插件时由宿主统一准备——插件自己不下载、不解压、不碰
 # 路径，用户也就不会遇到「装完了还得自己去官网找 exe」。
 _ALLOWED_PROVIDERS = ("github", "url")
@@ -142,7 +142,7 @@ class Requirement:
     name: str
     provider: str = "github"
     repo: str = ""            # github：owner/name
-    asset: str = ""           # github：资源名 glob，如 Filee-*-win-Portable.zip
+    asset: str = ""           # github：资源名 glob，如 Tool-*-win-Portable.zip
     checksums: str = ""       # github：SHA256 清单资源名的 glob
     url: str = ""             # url：直接下载地址（只接受 https）
     sha256: str = ""          # url：固定摘要
@@ -161,7 +161,7 @@ def _relative_pattern(value, label: str) -> str:
     """压缩包内的路径：只允许相对写法，挡住 `..`、绝对路径和盘符。
 
     允许 ``*``：发布包把可执行文件放在哪一层由上游决定，清单写
-    ``**/filee-cli.exe`` 比写死 ``cli/filee-cli.exe`` 更抗变化。
+    ``**/tool-cli.exe`` 比写死 ``cli/tool-cli.exe`` 更抗变化。
     """
     text = str(value or "").strip().replace("\\", "/")
     if not text:
@@ -190,7 +190,7 @@ def _requirements(raw: dict, owner: str = "") -> tuple[Requirement, ...]:
         rid = str(item.get("id") or "").strip()
         if not _ID_RE.match(rid):
             raise ManifestError("requires 的 id 不合法：%r" % rid)
-        # Windows 会忽略路径末尾的点和空格：`filee.` 和 `filee` 是同一个目录。
+        # Windows 会忽略路径末尾的点和空格：`tool.` 和 `tool` 是同一个目录。
         # 允许这种 id 等于允许一个插件覆盖另一个插件的运行时。
         if rid != rid.rstrip(" ."):
             raise ManifestError("requires 的 id 不能以点或空格结尾：%r" % rid)

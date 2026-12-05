@@ -1,4 +1,4 @@
-"""转换子进程：用一个 .cmd 垫片模拟 filee-cli 的 `--json` 契约。
+"""转换子进程：用一个 .cmd 垫片模拟外部引擎的 `--json` 契约。
 
 Windows 专用：垫片靠 `%*` 转参数，其它平台走 `start_new_session` 分支，
 这套断言不适用。
@@ -65,11 +65,11 @@ ALWAYS_OK = "import sys\nsys.exit(0)\n"
 
 def _tool(tmp_path: Path, body: str) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    script = tmp_path / "fake_filee.py"
+    script = tmp_path / "fake_engine.py"
     script.write_text(body, encoding="utf-8")
-    shim = tmp_path / "fake_filee.cmd"
+    shim = tmp_path / "fake_engine.cmd"
     shim.write_bytes(
-        ('@echo off\r\n"%s" "%%~dp0fake_filee.py" %%*\r\n' % sys.executable)
+        ('@echo off\r\n"%s" "%%~dp0fake_engine.py" %%*\r\n' % sys.executable)
         .encode("mbcs"))
     return shim
 

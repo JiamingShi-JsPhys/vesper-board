@@ -42,8 +42,8 @@ from .manifest import Requirement
 log = logging.getLogger("wsdock.hub.runtime")
 
 BASE_NAME = "runtime"
-MAX_DOWNLOAD = 600 * 1024 * 1024          # 单包上限：Filee 171 MB，留足余量
-MAX_EXTRACT = 3 * 1024 * 1024 * 1024      # Filee 解压 355 MB
+MAX_DOWNLOAD = 600 * 1024 * 1024          # 单包上限：常见运行时包上百 MB，留足余量
+MAX_EXTRACT = 3 * 1024 * 1024 * 1024      # 解压后可能膨胀到数百 MB
 MAX_CHECKSUMS = 1024 * 1024               # 校验清单是纯文本，1 MB 给得很宽
 MAX_ENTRIES = 20_000
 MAX_REDIRECTS = 6
@@ -110,9 +110,17 @@ def record(req_id: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def executable(req_id: str) -> Path | None:
-    """已准备好的可执行文件；只查存在，不跑进程（调用方自己会探测）。"""
-    rel = str(record(req_id).get("exe") or "")
+def executable(req_id: str, owner: str = "") -> Path | None:
+    """已准备好的可执行文件；只查存在，不跑进程（调用方自己会探测）。
+
+    ``owner`` 非空时要求 ``installed.json`` 里的声明者与调用方一致：同一个
+    运行时目录可以被多个插件共享，但只有当初声明它的插件能把它交给宿主执行。
+    """
+    data = record(req_id)
+    if owner and str(data.get("owner") or "") != owner:
+        log.warning("运行时 %s 的声明者不是 %s，拒绝使用", req_id, owner)
+        return None
+    rel = str(data.get("exe") or "")
     if not rel:
         return None
     root = (base_dir() / req_id).resolve()
@@ -507,7 +515,7 @@ def _pick(pairs: list[tuple[str, str]], pattern: str,
           exclude: tuple[str, ...] = ()) -> str:
     """资源名按 glob 匹配，先剔掉 exclude，再在剩下的里面选。
 
-    glob 没有否定条件：`Filee-*-win-Portable.zip` 也会命中带 `arm64` 的那个。
+    glob 没有否定条件：`Tool-*-win-Portable.zip` 也会命中带 `arm64` 的那个。
     清单可以用 ``exclude`` 明确排除（比如 ``*arm64*``），而不用靠名字长短
     去猜架构；没有 exclude 时仍按名字最短优先——命中多个会留日志，真选错
     时能一眼看出来。

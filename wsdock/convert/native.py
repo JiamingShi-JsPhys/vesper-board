@@ -1,4 +1,4 @@
-"""Filee 的 Python 移植：转换在本进程里完成，不再依赖那个 .NET 可执行文件。
+"""内置转换引擎：转换在本进程里完成，不依赖任何外部可执行文件。
 
 覆盖范围（都只用 Python 标准库 + PySide6，不需要额外装东西）：
 
@@ -11,7 +11,7 @@
 
 刻意**不**做的事：音视频（mp3/mp4）、PDF 版式还原、Office 复杂排版。这些
 要么需要 ffmpeg 这类外部引擎，要么需要一整套排版实现；遇到时 `supports()`
-返回假，由宿主回退到用户自己装的 Filee，而不是给一个「看起来成功」的坏结果。
+返回假，由宿主回退到用户指定的外部引擎，而不是给一个「看起来成功」的坏结果。
 
 线程模型：所有函数都是同步的，由 `convert_many` 在工作线程里逐个调用。
 `cancel` 在每个文件、每一页之间检查一次，长文档也能及时停下。
@@ -36,8 +36,8 @@ from .runner import Cancelled, ConvertError
 
 log = logging.getLogger("wsdock.convert")
 
-LABEL = "内置 Python 引擎"
-VERSION = "pyfilee 1.0.0"
+LABEL = "内置引擎"
+VERSION = "1.0.0"
 
 IMAGE_EXTS = frozenset(
     {"png", "jpg", "jpeg", "jpe", "jfif", "webp", "bmp", "gif", "tif", "tiff", "ico"})
@@ -70,7 +70,7 @@ def supports(source: Path | str, target: str) -> bool:
 
 
 def formats(target: str) -> bool:
-    """有没有任意一种源能转成 target（对应 Filee 的 `formats <f>`）。"""
+    """有没有任意一种源能转成 target（对应外部引擎的 `formats <f>`）。"""
     tgt = str(target or "").lower().strip()
     return tgt in (IMAGE_TARGETS | {"pdf", "docx", "xlsx"})
 
@@ -82,7 +82,7 @@ def _tick(cancel) -> None:
 
 
 def _unique(path: Path) -> Path:
-    """同名文件不覆盖：加 (1)、(2)……和 Filee 的默认行为一致。"""
+    """同名文件不覆盖：加 (1)、(2)……和外部引擎的默认行为一致。"""
     if not path.exists():
         return path
     for index in range(1, 1000):

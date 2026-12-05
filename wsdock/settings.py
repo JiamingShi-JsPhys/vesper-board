@@ -113,7 +113,7 @@ class Settings:
     quiet_end: int = 7
     last_brief_day: str = ""   # YYYY-MM-DD，早报每天只发一次
     use_embedded_login: bool = True
-    filee_path: str = ""          # 用户手动指定的 filee-cli.exe；空 = 自动找
+    external_engine_path: str = ""   # 用户手动指定的外部引擎程序；空 = 只用内置引擎
     convert_dir: str = ""         # 上次选的文件转换输出目录
     convert_target: str = "pdf"   # 上次选的目标格式
 

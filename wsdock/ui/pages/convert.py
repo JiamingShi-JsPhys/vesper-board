@@ -268,7 +268,7 @@ class ConvertPage(Page):
         self._clear_btn.setEnabled(bool(self._files) and not busy)
         self._history_clear.setEnabled(bool(self._history) and not busy)
         # 空闲时副标题留空：引擎名与版本只在历史记录里出现一次就够，
-        # 常驻一行「内置引擎 · pyfilee 1.0.0」属于没人看的说明文字。
+        # 常驻一行「内置引擎 · 1.0.0」属于没人看的说明文字。
         if not busy:
             self.subtitle.setText("")
 
@@ -424,7 +424,7 @@ class ConvertPage(Page):
         self._detect_engine()
 
     def _detect_engine(self, force: bool = False) -> None:
-        explicit = (self._settings.filee_path or "").strip()
+        explicit = (self._settings.external_engine_path or "").strip()
         if not force and self._engine is not None and self._probed == explicit:
             # 探测会真的起一个子进程（最长 10 秒）。每次切页面都跑一遍，
             # 等于把 UI 线程交给一个可能卡在杀软/网络盘上的程序。
@@ -433,7 +433,8 @@ class ConvertPage(Page):
         self._probed = explicit
         # select() 内部已经处理了「指定的路径坏了就退回内置引擎」；
         # 这里不再重复 find()，免得同一个 exe 被探测两遍。
-        self._engine = convert_service.select(explicit, self._runtime_ids())
+        self._engine = convert_service.select(
+            explicit, self._runtime_ids(), owner=self._plugin_id or "")
         self._refresh_header()
         self._render_list()
 
@@ -452,7 +453,7 @@ class ConvertPage(Page):
         return ()
 
     def _runtime_ids(self) -> list[str]:
-        """交给查找流程的运行时 id：清单说了算，没声明时用默认名。"""
+        """交给查找流程的运行时 id：清单说了算，没声明时是空列表。"""
         return [r.id for r in self._requirements() if getattr(r, "id", "")]
 
     def _missing_requirement(self):
@@ -474,11 +475,12 @@ class ConvertPage(Page):
         return None
 
     def _start_blocked(self) -> None:
-        """两个引擎都不可用：内置引擎加载失败（缺 Qt 组件），也没有 Filee。"""
+        """两个引擎都不可用：内置引擎加载失败（缺 Qt 组件），也没有外部引擎。"""
         box = QMessageBox(
             QMessageBox.Icon.Information, translate("转换引擎不可用"),
-            translate("内置转换引擎没能加载，也没找到可用的 Filee。\n\n"
-                      "可以先重新准备 Filee，或者到插件中心重装「文件转换」插件。"),
+            translate("内置转换引擎没能加载，也没找到可用的外部引擎。\n\n"
+                      "可以在「设置 → 高级 → 文件转换」里选择外部引擎程序，"
+                      "或者到插件中心重装「文件转换」插件。"),
             parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         retry = box.addButton(translate("重新准备"),

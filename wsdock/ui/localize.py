@@ -48,7 +48,17 @@ _EN = {
     "转为": "Convert to", "输出到": "Output", "更改": "Change",
     "选择": "Choose", "选择文件": "Choose files",
     "选择输出目录": "Choose output folder",
-    "选择 filee-cli.exe": "Choose filee-cli.exe",
+    "选择外部引擎程序": "Choose external engine",
+    "外部引擎": "External engine",
+    "未指定（只用内置引擎）": "Not set (built-in engine only)",
+    "选择…": "Choose…", "清除": "Clear",
+    "内置转换引擎没能加载，也没找到可用的外部引擎。\n\n"
+    "可以在「设置 → 高级 → 文件转换」里选择外部引擎程序，"
+    "或者到插件中心重装「文件转换」插件。":
+        "The built-in conversion engine could not be loaded, and no external "
+        "engine is available.\n\nChoose an external engine under "
+        "Settings → Advanced → File conversion, or reinstall the File "
+        "conversion plugin from the plugin center.",
     "获取": "Get", "更换": "Change",
     "打不开浏览器": "Cannot open browser",
     "转换程序还没准备好": "Converter is not ready",
@@ -58,16 +68,11 @@ _EN = {
     "这个插件没有声明可自动下载的依赖，请到插件中心卸载后重新安装。":
         "This plugin does not declare a downloadable dependency. "
         "Uninstall it from the plugin center and install it again.",
-    "「文件转换」需要 Filee，但它现在不可用。\n\n"
-    "可以现在重新下载并配置，或者到插件中心卸载后重装这个插件。":
-        "File converter needs Filee, but it is not available.\n\n"
-        "You can download and set it up again now, or reinstall the plugin "
-        "from the plugin center.",
     "正在停下…": "Stopping…",
     "这个系统用不了": "Not available on this system",
     "选择插件包": "Choose plugin package", "导入插件": "Import plugin",
     "导入失败": "Import failed", "不需要额外权限": "No extra permissions",
-    "还没有添加文件": "No files yet", "没有找到 Filee": "Filee not found",
+    "还没有添加文件": "No files yet",
     "等待": "Waiting", "转换中": "Converting", "完成": "Done",
     "失败": "Failed", "已取消": "Cancelled",
     "消息": "Messages", "设置": "Settings", "插件": "Plugins", "插件中心": "Plugins",
