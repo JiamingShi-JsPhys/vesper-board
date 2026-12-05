@@ -117,7 +117,10 @@ def executable(req_id: str, owner: str = "") -> Path | None:
     运行时目录可以被多个插件共享，但只有当初声明它的插件能把它交给宿主执行。
     """
     data = record(req_id)
-    if owner and str(data.get("owner") or "") != owner:
+    recorded = str(data.get("owner") or "")
+    # 记录里没有 owner 的是早期版本留下的目录：按「无人认领」处理，谁先
+    # 声明谁接手（与 prepare 的规则一致）。不能因此把它判成「不可用」。
+    if owner and recorded and recorded != owner:
         log.warning("运行时 %s 的声明者不是 %s，拒绝使用", req_id, owner)
         return None
     rel = str(data.get("exe") or "")

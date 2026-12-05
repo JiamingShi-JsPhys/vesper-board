@@ -425,12 +425,15 @@ class ConvertPage(Page):
 
     def _detect_engine(self, force: bool = False) -> None:
         explicit = (self._settings.external_engine_path or "").strip()
-        if not force and self._engine is not None and self._probed == explicit:
+        # 缓存键必须带上插件 id：不同插件可以声明不同的运行时，只按路径缓存
+        # 会让切到另一个插件时继续用上一个插件的引擎。
+        key = (explicit, self._plugin_id or "")
+        if not force and self._engine is not None and self._probed == key:
             # 探测会真的起一个子进程（最长 10 秒）。每次切页面都跑一遍，
             # 等于把 UI 线程交给一个可能卡在杀软/网络盘上的程序。
             self._refresh_header()
             return
-        self._probed = explicit
+        self._probed = key
         # select() 内部已经处理了「指定的路径坏了就退回内置引擎」；
         # 这里不再重复 find()，免得同一个 exe 被探测两遍。
         self._engine = convert_service.select(
@@ -467,7 +470,9 @@ class ConvertPage(Page):
             if not requirement.applies():
                 continue
             try:
-                if runtime.executable(requirement.id) is not None:
+                if runtime.executable(
+                        requirement.id,
+                        owner=requirement.owner or (self._plugin_id or "")) is not None:
                     continue
             except Exception as exc:   # noqa: BLE001 - 记录坏了就当没装
                 log.warning("读运行时记录失败：%s", exc)
@@ -491,10 +496,12 @@ class ConvertPage(Page):
             return
         requirement = self._missing_requirement()
         if requirement is None:
-            # 清单里没有可执行的依赖声明（内置引擎已接管，正常不会走到这里）。
-            self._warn_plain(translate("没法自动准备"),
-                             translate("这个插件没有声明可自动下载的依赖，"
-                                       "请到插件中心卸载后重新安装。"))
+            # 清单里没有可执行的依赖声明。此时唯一可行的恢复路径是让用户
+            # 自己指定一个外部引擎，而不是叫去「重新准备」一个不存在的东西。
+            self._warn_plain(
+                translate("需要手动指定"),
+                translate("这个插件没有声明可自动下载的依赖。可以在"
+                          "「设置 → 高级 → 文件转换」里选择外部引擎程序。"))
             return
         from ..prepare import prepare_requirement
         path = prepare_requirement(self, requirement)

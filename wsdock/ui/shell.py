@@ -819,7 +819,9 @@ class PluginsPage(Page):
                 log.info("插件 %s 的依赖 %s 不适用于当前系统，跳过",
                          manifest.id, requirement.id)
                 continue
-            if runtime.executable(requirement.id) is not None:
+            if runtime.executable(
+                    requirement.id,
+                    owner=requirement.owner or manifest.id) is not None:
                 log.info("插件 %s 的依赖 %s 已就绪，跳过下载",
                          manifest.id, requirement.id)
                 continue

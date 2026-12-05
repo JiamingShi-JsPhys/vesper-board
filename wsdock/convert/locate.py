@@ -116,9 +116,14 @@ def find(explicit: str = "",
          runtime_ids: Iterable[str] = (),
          owner: str = "") -> tuple[Path | None, str]:
     """返回 (可执行文件, 版本串)。找不到时是 (None, "")。"""
+    explicit_path = Path(explicit).expanduser() if explicit else None
     for path in candidates(explicit, runtime_ids, owner):
         found = version(path)
         if found:
+            if explicit_path is not None and path != explicit_path:
+                # 用户指定的那个没通过探测，实际用的是插件运行时。路由层要
+                # 知道这件事，不能把「补位」当成「用户选择」。
+                log.warning("指定的外部引擎不可用，已改用其它来源：%s", explicit)
             return path, found
     if explicit:
         log.warning("指定的外部引擎路径不可用：%s", explicit)

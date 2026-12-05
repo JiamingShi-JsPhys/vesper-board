@@ -506,3 +506,15 @@ def test_executable_requires_declaring_owner(tmp_path, monkeypatch):
 
     assert runtime.executable("demo", owner="plugin.a") == exe
     assert runtime.executable("demo", owner="plugin.b") is None
+
+
+def test_executable_accepts_record_without_owner(tmp_path, monkeypatch):
+    """早期记录没有 owner：按「无人认领」处理，不该判成不可用。"""
+    exe = tmp_path / "demo" / "bin" / "tool.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(runtime, "base_dir", lambda: tmp_path)
+    monkeypatch.setattr(runtime, "record",
+                        lambda rid: {"exe": "bin/tool.exe"})
+
+    assert runtime.executable("demo", owner="plugin.a") == exe

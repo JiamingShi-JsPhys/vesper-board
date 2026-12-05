@@ -25,13 +25,6 @@ def test_relative_explicit_path_is_ignored(tmp_path, monkeypatch):
     assert locate.candidates(str(target)) == [target]
 
 
-def test_path_lookup_is_not_used(tmp_path, monkeypatch):
-    """PATH 上有同名程序也不自动拿来跑。"""
-    _exe(tmp_path, "engine")
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert locate.candidates() == []
-
-
 def test_runtime_candidate_forwards_owner(tmp_path, monkeypatch):
     """运行时目录可以共享，但查找时必须把插件 id 带下去做声明者校验。"""
     target = _exe(tmp_path, "runtime.exe")

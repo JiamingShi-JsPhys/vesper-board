@@ -69,6 +69,11 @@ _EN = {
         "This plugin does not declare a downloadable dependency. "
         "Uninstall it from the plugin center and install it again.",
     "正在停下…": "Stopping…",
+    "需要手动指定": "Choose it manually",
+    "这个插件没有声明可自动下载的依赖。可以在「设置 → 高级 → 文件转换」里选择外部引擎程序。":
+        "This plugin does not declare a downloadable dependency. Choose an "
+        "external engine under Settings → Advanced → File conversion.",
+    "请选择一个 .exe 程序。": "Choose a .exe program.",
     "这个系统用不了": "Not available on this system",
     "选择插件包": "Choose plugin package", "导入插件": "Import plugin",
     "导入失败": "Import failed", "不需要额外权限": "No extra permissions",

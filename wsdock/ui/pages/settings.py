@@ -25,7 +25,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressDialog, QPushButton,
-    QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QSizePolicy, QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ... import campus, paths, security, session as session_store, update_trust, vault
@@ -637,6 +637,9 @@ class SettingsPage(Page):
         engine_row.setSpacing(8)
         self.engine_state = _muted("", 8.5)
         self.engine_state.setMinimumWidth(120)
+        self.engine_state.setMaximumWidth(220)
+        self.engine_state.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                        QSizePolicy.Policy.Preferred)
         engine_row.addWidget(self.engine_state)
         engine_row.addWidget(_pill(translate("选择…"), self._pick_external_engine))
         engine_row.addWidget(_pill(translate("清除"), self._clear_external_engine))
@@ -772,11 +775,15 @@ class SettingsPage(Page):
     def _pick_external_engine(self) -> None:
         """选一个可执行文件作为可选的外部转换引擎；空 = 只用内置引擎。"""
         current = (getattr(self.settings, "external_engine_path", "") or "").strip()
-        filters = ("可执行文件 (*.exe);;所有文件 (*)"
+        filters = ("可执行文件 (*.exe)"
                    if sys.platform.startswith("win") else "所有文件 (*)")
         path, _selected = QFileDialog.getOpenFileName(
             self, translate("选择外部引擎程序"), current or str(Path.home()), filters)
         if not path:
+            return
+        if sys.platform.startswith("win") and Path(path).suffix.lower() != ".exe":
+            QMessageBox.warning(self, translate("外部引擎"),
+                                translate("请选择一个 .exe 程序。"))
             return
         self.settings.external_engine_path = path
         self._persist()
