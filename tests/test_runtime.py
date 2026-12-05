@@ -131,7 +131,9 @@ def test_prepare_installs_and_records(data, monkeypatch):
     assert path.is_file() and path.read_bytes() == b"MZ"
     assert path.parent.name == "tool"
     assert runtime.record("tool")["version"] == "2.5.0"
-    assert runtime.executable("tool") == path
+    # 记录里的声明者是 demo.convert；不报自己的身份就取不到文件（fail-closed）。
+    assert runtime.executable("tool", owner="demo.convert") == path
+    assert runtime.executable("tool") is None
     assert runtime.version_of("tool") == "2.5.0"
     # 下载的压缩包用完就删，不在用户目录里留 170 MB 垃圾。
     assert not list((runtime.base_dir() / ".cache").glob("*.zip"))
@@ -506,6 +508,8 @@ def test_executable_requires_declaring_owner(tmp_path, monkeypatch):
 
     assert runtime.executable("demo", owner="plugin.a") == exe
     assert runtime.executable("demo", owner="plugin.b") is None
+    # 有声明者的目录不再「谁都能用」：不报身份一样拒绝。
+    assert runtime.executable("demo") is None
 
 
 def test_executable_accepts_record_without_owner(tmp_path, monkeypatch):

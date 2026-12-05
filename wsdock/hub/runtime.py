@@ -113,16 +113,25 @@ def record(req_id: str) -> dict:
 def executable(req_id: str, owner: str = "") -> Path | None:
     """已准备好的可执行文件；只查存在，不跑进程（调用方自己会探测）。
 
-    ``owner`` 非空时要求 ``installed.json`` 里的声明者与调用方一致：同一个
-    运行时目录可以被多个插件共享，但只有当初声明它的插件能把它交给宿主执行。
+    记录里带了声明者时，只有这个声明者能把它交给宿主执行：同一个运行时
+    目录可以被多个插件共享，但 A 插件不该能跑 B 插件装进来的二进制。
+    ``owner`` 为空也一样拒绝（fail-closed）——调用方没报自己是谁，就不该
+    被当成「谁都能用」。
     """
     data = record(req_id)
     recorded = str(data.get("owner") or "")
     # 记录里没有 owner 的是早期版本留下的目录：按「无人认领」处理，谁先
     # 声明谁接手（与 prepare 的规则一致）。不能因此把它判成「不可用」。
-    if owner and recorded and recorded != owner:
-        log.warning("运行时 %s 的声明者不是 %s，拒绝使用", req_id, owner)
+    if recorded and recorded != owner:
+        log.warning("运行时 %s 的声明者是 %s，不是 %s，拒绝使用",
+                    req_id, recorded, owner or "（未声明）")
         return None
+    return _installed_path(req_id, data)
+
+
+def _installed_path(req_id: str, data: dict | None = None) -> Path | None:
+    """不管声明者，只看记录里的落盘文件还在不在（prepare 判占用时用）。"""
+    data = record(req_id) if data is None else data
     rel = str(data.get("exe") or "")
     if not rel:
         return None
@@ -218,7 +227,9 @@ def _prepare(requirement: Requirement, on_progress, cancel) -> Path:
     existing = record(requirement.id)
     owner = str(existing.get("owner") or "")
     if owner and requirement.owner and owner != requirement.owner:
-        if executable(requirement.id) is not None:
+        # 这里要问的是「文件还在不在」，不能走带 owner 校验的入口：那条
+        # 路径对其它插件一律返回 None，会把「已被占用」误判成「已失效」。
+        if _installed_path(requirement.id, existing) is not None:
             raise PrepareError(
                 "%s 已被插件 %s 占用（依赖 id 都是 %s）。请先卸载那个插件，"
                 "或让两个插件改用不同的 id。"

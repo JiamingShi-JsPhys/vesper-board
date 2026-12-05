@@ -37,6 +37,7 @@ from ..version import APP_VERSION
 from . import theme
 from .kit import (CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
                   _label, _muted, _score_text, ams_hint, brand_pixmap)
+from .loading import LoadingOverlay
 from .localize import localize_widget, translate
 from .pages.assignments import AssignmentsPage
 from .pages.convert import ConvertPage
@@ -46,6 +47,10 @@ from .pages.settings import SettingsPage as SettingsView
 from .widgets import EmptyState, due_text, due_tone
 
 log = logging.getLogger("wsdock.shell")
+
+# 后台读插件视图的兜底时限：正常联网取索引是几秒级，超过这个数基本可以
+# 判断插件卡死了（或者网络永远不超时），再等下去只是让用户看着转圈。
+_LOAD_TIMEOUT_MS = 30_000
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
@@ -1178,10 +1183,50 @@ class _TexWorker(QThread):
             self.done.emit(False, str(exc) or type(exc).__name__, [])
 
 
+class _ViewTask(QObject):
+    """后台线程里读插件视图；结果通过信号回到界面线程。
+
+    插件 API 是纯数据接口（`read_view` 返回 dict，不碰 Qt 对象）；放到后台
+    是为了让「联网取索引」这类慢插件不冻结窗口。用 daemon 线程而不是
+    QThread：退出应用时不必等一个卡在网络超时里的读请求。
+
+    信号把 seq / 插件 / 视图一起带回来，接收方是 `PluginHostPage` 的绑定
+    方法，Qt 会把跨线程的投递排进界面线程的队列。
+    """
+
+    done = Signal(int, str, str, object)
+    failed = Signal(int, str, str, str)
+
+    def __init__(self, registry, plugin_id: str, view_id: str, seq: int,
+                 name: str) -> None:
+        super().__init__()
+        self._registry = registry
+        self._plugin_id = plugin_id
+        self._view_id = view_id
+        self._seq = seq
+        self._name = name
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, name="plugin-view",
+                         daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            payload = self._registry.read_view(self._plugin_id, self._view_id)
+        except Exception as exc:        # noqa: BLE001 - 原样带回界面
+            log.warning("插件 %s 的视图读不出来", self._plugin_id, exc_info=True)
+            self.failed.emit(self._seq, self._plugin_id, self._name,
+                             "%s: %s" % (type(exc).__name__, exc))
+            return
+        self.done.emit(self._seq, self._plugin_id, self._name, payload)
+
+
 class PluginHostPage(Page):
     """插件视图：搜索 + 分类 + 左列表 / 右详情。"""
 
     notice = Signal(str)
+    load_finished = Signal(str, bool)   # plugin_id, 是否成功
+    load_started = Signal(str)          # 刷新按钮：同样走后台 + 遮罩
 
     def __init__(self, registry=None, parent=None) -> None:
         super().__init__("插件", "", parent)
@@ -1201,6 +1246,10 @@ class PluginHostPage(Page):
         self._tex_worker = None
         self._tex_button = None
         self._tex_dialog = None
+        self._load_seq = 0
+        self._tasks: list[_ViewTask] = []
+        # 正在读的是哪个 (插件, 视图)：重复点同一个插件不该再开一个线程。
+        self._pending_key: tuple[str, str] | None = None
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
         self._filter_timer.setInterval(180)
@@ -1222,7 +1271,94 @@ class PluginHostPage(Page):
             log.warning("打不开插件给出的链接：%s", url)
 
     # ------------------------------------------------------------- 入口
-    def show_plugin(self, plugin_id: str, name: str = "") -> None:
+    def load_plugin(self, plugin_id: str, name: str = "") -> bool:
+        """后台读视图，读完再渲染。
+
+        返回 True 表示已排队（调用方应保留加载遮罩），False 表示没有视图、
+        页面已经同步画好，直接切换即可。
+        """
+        views = self._views_for(plugin_id)
+        if not views:
+            self._load_seq += 1
+            self._pending_key = None
+            self._render_nothing(plugin_id, name)
+            return False
+
+        view_id = str(views[0]["id"])
+        if self._pending_key == (plugin_id, view_id):
+            # 已经在读了：重复点击（或切走又切回来）只被动等同一个结果，
+            # 不再多起一个线程去联网。
+            return True
+
+        self._load_seq += 1
+        seq = self._load_seq
+        self._pending_key = (plugin_id, view_id)
+        task = _ViewTask(self.registry, plugin_id, view_id, seq, name)
+        task.done.connect(self._on_view_done)
+        task.failed.connect(self._on_view_failed)
+        self._tasks.append(task)
+        task.start()
+        return True
+
+    def cancel_load(self) -> None:
+        """离开插件页：让还没回来的结果失效，别把用户拉回插件页。"""
+        self._load_seq += 1
+        self._pending_key = None
+
+    def _drop_task(self, task: "_ViewTask") -> None:
+        try:
+            self._tasks.remove(task)
+        except ValueError:
+            pass
+
+    def _release_task(self) -> None:
+        sender = self.sender()
+        if isinstance(sender, _ViewTask):
+            self._drop_task(sender)
+
+    def _on_view_done(self, seq: int, plugin_id: str, name: str, payload) -> None:
+        self._release_task()
+        self._finish_load(seq, plugin_id, name, payload, "")
+
+    def _on_view_failed(self, seq: int, plugin_id: str, name: str,
+                        message: str) -> None:
+        self._release_task()
+        self._finish_load(seq, plugin_id, name, None, message)
+
+    def _views_for(self, plugin_id: str) -> list[dict]:
+        if self.registry is None:
+            return []
+        try:
+            return [v for v in self.registry.views() if v["plugin"] == plugin_id]
+        except Exception:              # noqa: BLE001 - 插件坏了别拖垮导航
+            log.warning("取插件 %s 的视图失败", plugin_id, exc_info=True)
+            return []
+
+    def _finish_load(self, seq: int, plugin_id: str, name: str,
+                     payload, error: str) -> None:
+        if seq != self._load_seq:
+            return                     # 用户已经切走或又点了别的插件
+        self._pending_key = None
+        ok = False
+        try:
+            if error:
+                self._render_error(plugin_id, name, error)
+            else:
+                self._render_payload(plugin_id, name, payload)
+                ok = True
+        except Exception:              # noqa: BLE001 - 插件数据再怪也不能卡死宿主
+            # 渲染在界面线程里跑；这里漏出去会让 load_finished 发不出去，
+            # 遮罩就一直转下去，用户只能重启应用。
+            log.exception("插件 %s 的视图渲染失败", plugin_id)
+            try:
+                self._render_error(plugin_id, name, "插件返回的数据没法显示")
+            except Exception:          # noqa: BLE001 - 兜底也失败就只报错
+                log.exception("渲染错误页也失败了：%s", plugin_id)
+        finally:
+            self.load_finished.emit(plugin_id, ok)
+
+    # ------------------------------------------------------------- 渲染
+    def _reset(self, plugin_id: str, name: str) -> None:
         self.clear()
         self.rows = []
         self._items = []
@@ -1237,35 +1373,29 @@ class PluginHostPage(Page):
         self.title.setText(name or plugin_id)
         self.subtitle.setText("")
 
-        views = []
-        if self.registry is not None:
-            try:
-                views = [v for v in self.registry.views() if v["plugin"] == plugin_id]
-            except Exception:          # noqa: BLE001
-                log.warning("取插件 %s 的视图失败", plugin_id, exc_info=True)
-                views = []
-        if not views:
-            # 三种「没东西可显示」要分开说，否则用户会以为插件本来就这样：
-            # 加载失败 / 被停用 / 真的没声明视图。
-            error = _load_failure(self.registry, plugin_id)
-            if error:
-                self.body.addWidget(EmptyState("插件没加载起来", error))
-            elif (self.registry is not None
-                  and not self.registry.is_enabled(plugin_id, default=True)):
-                self.body.addWidget(EmptyState(
-                    "插件已停用", "到插件中心把它启用，再回到这里"))
-            else:
-                self.body.addWidget(EmptyState("这个插件没有界面", ""))
-            self.body.addStretch(1)
-            return
-
-        try:
-            payload = self.registry.read_view(plugin_id, views[0]["id"])
-        except Exception as exc:
-            log.exception("插件 %s 的视图读不出来", plugin_id)
+    def _render_nothing(self, plugin_id: str, name: str) -> None:
+        """没有可显示的视图：加载失败 / 被停用 / 真的没声明视图，分开说。"""
+        self._reset(plugin_id, name)
+        error = _load_failure(self.registry, plugin_id)
+        if error:
+            self.body.addWidget(EmptyState("插件没加载起来", error))
+        elif (self.registry is not None
+              and not self.registry.is_enabled(plugin_id, default=True)):
             self.body.addWidget(EmptyState(
-                "插件没加载起来", "%s: %s" % (type(exc).__name__, exc)))
-            self.body.addStretch(1)
+                "插件已停用", "到插件中心把它启用，再回到这里"))
+        else:
+            self.body.addWidget(EmptyState("这个插件没有界面", ""))
+        self.body.addStretch(1)
+
+    def _render_error(self, plugin_id: str, name: str, message: str) -> None:
+        self._reset(plugin_id, name)
+        self.body.addWidget(EmptyState("插件没加载起来", message))
+        self.body.addStretch(1)
+
+    def _render_payload(self, plugin_id: str, name: str, payload: dict) -> None:
+        self._reset(plugin_id, name)
+        if not isinstance(payload, dict):
+            self._render_error(plugin_id, name, "read_view 必须返回 dict")
             return
 
         items = payload.get("items") or []
@@ -1404,8 +1534,19 @@ class PluginHostPage(Page):
         self.body.addWidget(splitter, 1)
 
     def _reload_view(self) -> None:
-        if self._plugin_id:
-            self.show_plugin(self._plugin_id, self._plugin_name)
+        """刷新按钮：和首次进入一样走后台读取，慢插件不再冻住窗口。"""
+        if not self._plugin_id:
+            return
+        if self.load_plugin(self._plugin_id, self._plugin_name):
+            self.load_started.emit(self._plugin_id)
+
+    def show_timeout(self, plugin_id: str, name: str = "") -> None:
+        """后台读太久没回来：给一张说明页，别让「加载中」一直转下去。"""
+        self._reset(plugin_id, name)
+        self.body.addWidget(EmptyState(
+            "加载超时", "插件一直没返回数据。可以点上面的刷新再试一次，"
+                        "或者去插件中心看看它的状态。"))
+        self.body.addStretch(1)
 
     def _queue_filter(self) -> None:
         if self._search is not None:
@@ -1810,6 +1951,8 @@ class Shell(QWidget):
         self.settings_page.export_requested.connect(self.export_requested.emit)
         self.plugin_page = PluginHostPage(self.registry)
         self.plugin_page.notice.connect(self.toast)
+        self.plugin_page.load_finished.connect(self._on_plugin_loaded)
+        self.plugin_page.load_started.connect(self._on_plugin_reload)
         self.convert = ConvertPage(self.registry, self._settings)
 
         for page in (self.today, self.courses, self.assignments, self.messages,
@@ -1819,6 +1962,21 @@ class Shell(QWidget):
         self._pages = {"today": self.today, "courses": self.courses,
                        "assign": self.assignments, "messages": self.messages,
                        "plugins": self.plugins, "settings": self.settings_page}
+
+        # 慢插件读数据时盖住主内容区；120ms 之前的加载不显示，避免闪一下。
+        self.loading = LoadingOverlay(self.stack)
+        self._pending_plugin = ""
+        self._pending_name = ""
+        self._loading_timer = QTimer(self)
+        self._loading_timer.setSingleShot(True)
+        self._loading_timer.setInterval(120)
+        self._loading_timer.timeout.connect(self._show_loading)
+        # 插件可能卡在一个永不返回的网络上；超过这个时间就收起遮罩改成
+        # 说明页，不能让「加载中」变成永久状态。
+        self._load_watchdog = QTimer(self)
+        self._load_watchdog.setSingleShot(True)
+        self._load_watchdog.setInterval(_LOAD_TIMEOUT_MS)
+        self._load_watchdog.timeout.connect(self._on_load_timeout)
 
         self._shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         self._shortcut.activated.connect(self._focus_search)
@@ -2019,6 +2177,10 @@ class Shell(QWidget):
 
     # ---------------------------------------------------------------- 导航
     def open_page(self, key: str) -> None:
+        if not key.startswith("plugin:"):
+            # 离开插件页：还没回来的后台读取作废，遮罩也收起。
+            self._cancel_plugin_load()
+
         if key.startswith("plugin:"):
             plugin_id = key.split(":", 1)[1]
             self.sidebar.set_active("")
@@ -2029,15 +2191,24 @@ class Shell(QWidget):
                     break
             kind, view_id = self._plugin_view(plugin_id)
             if kind == "convert":
-                # 转换页是宿主实现的：界面、进度、进程都在这儿，插件只给格式表。
+                # 转换页是宿主实现的：格式表是纯数据，读得很快，不需要遮罩。
+                self._cancel_plugin_load()
                 self.convert.set_plugin(plugin_id, view_id)
                 page = self.convert
-            else:
-                self.plugin_page.show_plugin(plugin_id, name)
-                page = self.plugin_page
-            self.stack.setCurrentWidget(page)
+                self.stack.setCurrentWidget(page)
+                self._current_key = key
+                localize_widget(page)
+                return
+
+            # 先留在原页面上把遮罩盖好，等后台读完再切过去；这样用户不会
+            # 看到一张正在被清空的插件页。
             self._current_key = key
-            localize_widget(page)
+            if not self.plugin_page.load_plugin(plugin_id, name):
+                self._clear_loading()
+                self.stack.setCurrentWidget(self.plugin_page)
+                localize_widget(self.plugin_page)
+                return
+            self._begin_loading(plugin_id, name)
             return
         page = self._pages.get(key)
         if page is None:
@@ -2047,6 +2218,73 @@ class Shell(QWidget):
         self.stack.setCurrentWidget(page)
         self._current_key = key
         localize_widget(page)
+
+    # ------------------------------------------------------------ 插件加载
+    def _begin_loading(self, plugin_id: str, name: str = "") -> None:
+        self._pending_plugin = plugin_id
+        self._pending_name = name or plugin_id
+        self._loading_timer.start()
+        self._load_watchdog.start()
+
+    def _show_loading(self) -> None:
+        if not self._pending_plugin:
+            return
+        self.loading.show_over(self.stack.currentWidget(),
+                               translate("加载中"))
+
+    def _on_plugin_reload(self, plugin_id: str) -> None:
+        """插件页自己发起的刷新：还在这个页面上，同样给遮罩和超时。"""
+        if self._current_key != "plugin:" + plugin_id:
+            return
+        name = self._plugin_name(plugin_id)
+        self._begin_loading(plugin_id, name)
+
+    def _plugin_name(self, plugin_id: str) -> str:
+        for manifest in (self.registry.manifests() if self.registry else []):
+            if manifest.id == plugin_id:
+                return manifest.name
+        return plugin_id
+
+    def _on_plugin_loaded(self, plugin_id: str, _ok: bool) -> None:
+        if plugin_id != self._pending_plugin:
+            return                     # 已经切到别的插件/页面，别把人拽回来
+        self._pending_plugin = ""
+        self._pending_name = ""
+        self._loading_timer.stop()
+        self._load_watchdog.stop()
+        if self._current_key == "plugin:" + plugin_id:
+            self.stack.setCurrentWidget(self.plugin_page)
+            localize_widget(self.plugin_page)
+        self.loading.hide_over()
+
+    def _on_load_timeout(self) -> None:
+        plugin_id = self._pending_plugin
+        if not plugin_id:
+            return
+        log.warning("插件 %s 的视图读取超过 %d 秒", plugin_id,
+                    _LOAD_TIMEOUT_MS // 1000)
+        name = self._pending_name
+        # 结果作废：之后再回来也不能把用户从正在看的页面拽走。
+        self._pending_plugin = ""
+        self._pending_name = ""
+        self._loading_timer.stop()
+        self.loading.hide_over()
+        self.plugin_page.cancel_load()
+        self.plugin_page.show_timeout(plugin_id, name)
+        self.stack.setCurrentWidget(self.plugin_page)
+        self._current_key = "plugin:" + plugin_id
+        localize_widget(self.plugin_page)
+
+    def _clear_loading(self) -> None:
+        self._pending_plugin = ""
+        self._pending_name = ""
+        self._loading_timer.stop()
+        self._load_watchdog.stop()
+        self.loading.hide_over()
+
+    def _cancel_plugin_load(self) -> None:
+        self._clear_loading()
+        self.plugin_page.cancel_load()
 
     def _focus_search(self) -> None:
         self.open_page("today")

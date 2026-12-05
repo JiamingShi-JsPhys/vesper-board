@@ -1,4 +1,4 @@
-"""外部引擎定位：只认「用户显式指定」与「插件清单声明的运行时」。
+"""外部引擎定位：只认插件清单声明、宿主准备好的运行时。
 
 这里不测 `version` 的真实子进程（那需要平台相关的可执行文件），只把
 `run_capture` 换成桩，确认输出不合法时不会把候选当成可用引擎。
@@ -17,12 +17,10 @@ def _exe(tmp_path: Path, name: str = "engine.exe") -> Path:
     return path
 
 
-def test_relative_explicit_path_is_ignored(tmp_path, monkeypatch):
-    """相对路径会随工作目录漂移，只接受绝对路径。"""
-    target = _exe(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    assert locate.candidates(target.name) == []
-    assert locate.candidates(str(target)) == [target]
+def test_no_declared_runtime_means_no_candidate():
+    """没有插件声明运行时，就没有任何外部引擎可找——不猜 PATH，也不猜目录。"""
+    assert locate.candidates() == []
+    assert locate.find() == (None, "")
 
 
 def test_runtime_candidate_forwards_owner(tmp_path, monkeypatch):
@@ -37,7 +35,7 @@ def test_runtime_candidate_forwards_owner(tmp_path, monkeypatch):
     from wsdock.hub import runtime
     monkeypatch.setattr(runtime, "executable", fake_executable)
 
-    assert locate.candidates("", ["demo"], owner="plugin.demo") == [target]
+    assert locate.candidates(["demo"], owner="plugin.demo") == [target]
     assert seen["call"] == ("demo", "plugin.demo")
 
 

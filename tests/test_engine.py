@@ -1,7 +1,4 @@
-"""引擎路由：只有「用户显式指定的路径」才配全走外部引擎。
-
-插件运行时补上来的可执行文件只是补充，不能因为路径非空就改变路由。
-"""
+"""引擎路由：内置引擎优先，只有它不支持的格式才交给插件运行时。"""
 
 from __future__ import annotations
 
@@ -16,25 +13,29 @@ def _fake(tmp_path: Path, name: str = "engine.exe") -> Path:
     return path
 
 
-def test_explicit_path_prefers_external(monkeypatch, tmp_path):
-    exe = _fake(tmp_path)
-    monkeypatch.setattr(engine.locate, "find", lambda *a, **k: (exe, "1.0.0"))
-
-    picked = engine.select(str(exe))
-
-    assert picked.prefer_external is True
-    assert picked.label == "外部引擎"
-    assert picked.path == exe
-
-
-def test_runtime_fallback_is_not_treated_as_explicit(monkeypatch, tmp_path):
+def test_runtime_engine_is_reported_but_not_preferred(monkeypatch, tmp_path):
     exe = _fake(tmp_path, "runtime.exe")
     monkeypatch.setattr(engine.locate, "find", lambda *a, **k: (exe, "1.0.0"))
 
-    picked = engine.select(str(tmp_path / "missing.exe"))
+    picked = engine.select(["demo"], owner="plugin.demo")
 
-    assert picked.prefer_external is False
+    assert picked.path == exe
     assert picked.label == "内置引擎 + 外部引擎"
+    assert picked.kind == "hybrid"
+
+
+def test_select_forwards_runtime_ids_and_owner(monkeypatch):
+    seen: dict[str, object] = {}
+
+    def fake_find(runtime_ids=(), owner=""):
+        seen["args"] = (tuple(runtime_ids), owner)
+        return None, ""
+
+    monkeypatch.setattr(engine.locate, "find", fake_find)
+    picked = engine.select(["demo"], owner="plugin.demo")
+
+    assert seen["args"] == (("demo",), "plugin.demo")
+    assert picked.label == "内置引擎"
 
 
 def test_no_external_engine_uses_builtin(monkeypatch):
@@ -42,5 +43,5 @@ def test_no_external_engine_uses_builtin(monkeypatch):
 
     picked = engine.select()
 
-    assert picked.prefer_external is False
+    assert picked.external is None
     assert picked.label == "内置引擎"

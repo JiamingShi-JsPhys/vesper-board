@@ -1,15 +1,12 @@
 """定位可选的外部转换引擎。
 
-原则：**不从 PATH 里随便找一个程序就开始跑**。顺序是「用户手动指定 →
-插件清单声明的运行时」，而且候选必须通过 `version` 探测才认——文件名对上
-不等于就是同一个程序。
+原则：**不从 PATH 里随便找一个程序就开始跑**。唯一来源是插件清单声明的
+运行时（`[[requires]]`），由宿主统一下载、校验、探测后才交出来。文件名对上
+不等于就是同一个程序，候选必须通过 `version` 探测才认。
 
-用户手动指定的路径存在 `settings.external_engine_path`，每次启动重新探测；
-坏了就退回内置引擎，不让一个过期的路径把功能永久锁死。回退只是**本次生效**，
-不会把用户选的路径改掉。
-
-这里刻意不做「扫描常见安装目录」：外部引擎是可选项，宿主不该猜用户机器上
-哪个可执行文件可以拿来跑。
+这里刻意不做「扫描常见安装目录」，也不再接受用户手选的路径：外部引擎是
+插件声明的可选依赖，宿主不该猜用户机器上哪个可执行文件可以拿来跑，更不该
+把一个路径输入框变成任意程序的执行入口。
 """
 
 from __future__ import annotations
@@ -34,9 +31,9 @@ def _run(tool: Path, *args: str, timeout: float = _TIMEOUT):
 def _acceptable(path: Path) -> bool:
     """候选必须是个文件，且在 Windows 上必须是 `.exe`。
 
-    候选只来自「用户明确选择」与「宿主自己下载并校验过的运行时」，所以这里
-    不再考虑 PATH 上的脚本；`.bat`/`.cmd` 没有 PE 头、也不吃我们这套参数校验，
-    真跑起来等于执行一段任意脚本。
+    候选只来自宿主自己下载并校验过的运行时，但压缩包里仍可能带 `.bat`/
+    `.cmd`；它们没有 PE 头、也不吃我们这套参数校验，真跑起来等于执行一段
+    任意脚本，所以按扩展名再挡一层。
     """
     try:
         if not path.is_file():
@@ -46,8 +43,7 @@ def _acceptable(path: Path) -> bool:
     return path.suffix.lower() == _EXE if IS_WIN else True
 
 
-def candidates(explicit: str = "",
-               runtime_ids: Iterable[str] = (),
+def candidates(runtime_ids: Iterable[str] = (),
                owner: str = "") -> list[Path]:
     """按可信程度从高到低的候选路径（去重、只留存在的）。
 
@@ -65,17 +61,8 @@ def candidates(explicit: str = "",
         if _acceptable(path) and path not in out:
             out.append(path)
 
-    if explicit:
-        # 相对路径会按「当前工作目录」解析，而工作目录不受我们控制（从快捷方式、
-        # 计划任务、别的程序拉起时都不一样）。只接受绝对路径。
-        raw = Path(explicit).expanduser()
-        if not raw.is_absolute():
-            log.warning("指定的外部引擎路径不是绝对路径，已忽略：%s", explicit)
-        else:
-            add(raw)
-
     # 插件安装时自动准备的便携版（在用户目录里，不需要管理员权限）。这是
-    # 我们自己下载、自己校验过的，比别处的同名程序可信。
+    # 我们自己下载、自己校验过的，也是唯一可信的来源。
     # 延迟导入：`wsdock.convert` 的 __init__ 会导入本模块，而 hub.runtime 又要
     # 用 convert.proc，顶层互相导入会成环。
     try:
@@ -112,19 +99,11 @@ def version(tool: Path) -> str:
     return text
 
 
-def find(explicit: str = "",
-         runtime_ids: Iterable[str] = (),
+def find(runtime_ids: Iterable[str] = (),
          owner: str = "") -> tuple[Path | None, str]:
     """返回 (可执行文件, 版本串)。找不到时是 (None, "")。"""
-    explicit_path = Path(explicit).expanduser() if explicit else None
-    for path in candidates(explicit, runtime_ids, owner):
+    for path in candidates(runtime_ids, owner):
         found = version(path)
         if found:
-            if explicit_path is not None and path != explicit_path:
-                # 用户指定的那个没通过探测，实际用的是插件运行时。路由层要
-                # 知道这件事，不能把「补位」当成「用户选择」。
-                log.warning("指定的外部引擎不可用，已改用其它来源：%s", explicit)
             return path, found
-    if explicit:
-        log.warning("指定的外部引擎路径不可用：%s", explicit)
     return None, ""

@@ -213,3 +213,51 @@ def test_avatar_opens_account_settings(shell, app):
     assert shell.settings_page.current_section() == "account"
     assert shell.settings_page.stack.currentIndex() == 1
     assert shell.settings_page._segments.button(1).isChecked()
+
+
+def test_plugin_loaded_switches_page_and_hides_overlay(shell, app):
+    """读完才切页：遮罩收起、页面对上、超时计时器停掉。"""
+    from wsdock.ui.localize import translate
+
+    shell.loading.show_over(shell.today, translate("加载中"))
+    shell._current_key = "plugin:slow"
+    shell._begin_loading("slow", "Slow")
+    assert shell._load_watchdog.isActive() is True
+
+    shell._on_plugin_loaded("slow", True)
+    app.processEvents()
+
+    assert shell._pending_plugin == ""
+    assert shell._load_watchdog.isActive() is False
+    assert shell.loading.running is False
+    assert shell.stack.currentWidget() is shell.plugin_page
+
+
+def test_plugin_load_timeout_replaces_the_spinner(shell, app):
+    """插件永不返回：收起遮罩、作废旧结果，换成说明页。"""
+    shell.loading.show_over(shell.today, "加载中")
+    shell._current_key = "plugin:slow"
+    shell._begin_loading("slow", "Slow")
+
+    shell._on_load_timeout()
+    app.processEvents()
+
+    assert shell._pending_plugin == ""
+    assert shell.loading.running is False
+    assert shell.stack.currentWidget() is shell.plugin_page
+    assert shell.plugin_page._plugin_id == "slow"
+    # 页面已经明确说了「超时」，而不是留一张空白的插件页。
+    assert shell.plugin_page._items == []
+
+
+def test_leaving_the_plugin_page_cancels_the_load(shell, app):
+    shell.loading.show_over(shell.today, "加载中")
+    shell._current_key = "plugin:slow"
+    shell._begin_loading("slow", "Slow")
+
+    shell.open_page("today")
+    app.processEvents()
+
+    assert shell._pending_plugin == ""
+    assert shell.loading.running is False
+    assert shell.stack.currentWidget() is shell.today

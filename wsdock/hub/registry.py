@@ -82,10 +82,12 @@ class HubRegistry:
     def refresh(self) -> list[PluginManifest]:
         """重新扫目录并加载所有启用的 inproc 插件。"""
         found = discover()
-        self._entries.clear()
+        # 整表替换，而不是先 clear 再逐个填：后台线程可能正在 read_view，
+        # 那样会撞上一个「插件突然不存在」的瞬间，用户看到的是加载失败。
+        entries: dict[str, PluginEntry] = {}
         for manifest in found:
             entry = PluginEntry(manifest=manifest)
-            self._entries[manifest.id] = entry
+            entries[manifest.id] = entry
             if not self.is_enabled(manifest.id, default=is_builtin(manifest)):
                 continue
             if manifest.kind != "inproc":
@@ -121,6 +123,7 @@ class HubRegistry:
             except Exception as exc:      # 单个插件坏掉不能拖垮宿主
                 entry.error = "%s: %s" % (type(exc).__name__, exc)
                 log.warning("插件 %s 加载失败：%s", manifest.id, entry.error)
+        self._entries = entries
         self._scanned = True
         return found
 

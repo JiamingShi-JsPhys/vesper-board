@@ -149,7 +149,7 @@ class ConvertPage(Page):
         self._cancel = threading.Event()
         self._closed = False
         self._targets: list[tuple[str, str]] = list(FALLBACK_TARGETS)
-        self._probed = None          # 上次探测用的 explicit 路径，避免每次导航都跑进程
+        self._probed = None          # 上次探测所用的插件 id，避免每次导航都跑进程
         self._history: list[dict] = convert_service.history.load()
 
         self._add_btn = self.add_action("添加文件", self._pick_files)
@@ -424,20 +424,17 @@ class ConvertPage(Page):
         self._detect_engine()
 
     def _detect_engine(self, force: bool = False) -> None:
-        explicit = (self._settings.external_engine_path or "").strip()
-        # 缓存键必须带上插件 id：不同插件可以声明不同的运行时，只按路径缓存
-        # 会让切到另一个插件时继续用上一个插件的引擎。
-        key = (explicit, self._plugin_id or "")
+        # 缓存键必须带上插件 id：不同插件可以声明不同的运行时，只按「探测过」
+        # 缓存会让切到另一个插件时继续用上一个插件的引擎。
+        key = self._plugin_id or ""
         if not force and self._engine is not None and self._probed == key:
             # 探测会真的起一个子进程（最长 10 秒）。每次切页面都跑一遍，
             # 等于把 UI 线程交给一个可能卡在杀软/网络盘上的程序。
             self._refresh_header()
             return
         self._probed = key
-        # select() 内部已经处理了「指定的路径坏了就退回内置引擎」；
-        # 这里不再重复 find()，免得同一个 exe 被探测两遍。
         self._engine = convert_service.select(
-            explicit, self._runtime_ids(), owner=self._plugin_id or "")
+            self._runtime_ids(), owner=self._plugin_id or "")
         self._refresh_header()
         self._render_list()
 
@@ -481,27 +478,29 @@ class ConvertPage(Page):
 
     def _start_blocked(self) -> None:
         """两个引擎都不可用：内置引擎加载失败（缺 Qt 组件），也没有外部引擎。"""
+        requirement = self._missing_requirement()
+        if requirement is not None:
+            text = translate(
+                "内置转换引擎没能加载，也没有可用的外部引擎。\n\n"
+                "这个插件的转换格式需要外部引擎，点「重新准备」再试一次。")
+        else:
+            # 没有声明的运行时却让人去「指定程序」是死路：手动入口已经不
+            # 存在了。这里只说明现状和能走的路。
+            text = translate(
+                "内置转换引擎没能加载，也没有可用的外部引擎。\n\n"
+                "当前页面没有声明可自动准备的运行时；可以在插件中心确认转换"
+                "插件已经启用，或换一台装好转换程序的机器。")
         box = QMessageBox(
             QMessageBox.Icon.Information, translate("转换引擎不可用"),
-            translate("内置转换引擎没能加载，也没找到可用的外部引擎。\n\n"
-                      "可以在「设置 → 高级 → 文件转换」里选择外部引擎程序，"
-                      "或者到插件中心重装「文件转换」插件。"),
-            parent=self)
+            text, parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        retry = box.addButton(translate("重新准备"),
-                              QMessageBox.ButtonRole.AcceptRole)
+        retry = None
+        if requirement is not None:
+            retry = box.addButton(translate("重新准备"),
+                                  QMessageBox.ButtonRole.AcceptRole)
         box.addButton(translate("取消"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
-        if box.clickedButton() is not retry:
-            return
-        requirement = self._missing_requirement()
-        if requirement is None:
-            # 清单里没有可执行的依赖声明。此时唯一可行的恢复路径是让用户
-            # 自己指定一个外部引擎，而不是叫去「重新准备」一个不存在的东西。
-            self._warn_plain(
-                translate("需要手动指定"),
-                translate("这个插件没有声明可自动下载的依赖。可以在"
-                          "「设置 → 高级 → 文件转换」里选择外部引擎程序。"))
+        if retry is None or box.clickedButton() is not retry:
             return
         from ..prepare import prepare_requirement
         path = prepare_requirement(self, requirement)

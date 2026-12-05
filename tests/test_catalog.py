@@ -70,7 +70,8 @@ def test_install_leaves_nothing_besides_the_plugin(data):
 def test_convert_catalog_needs_no_external_runtime():
     """转换插件内置 Python 引擎，不该再让「点＋」顺带下载几百 MB 的外部程序。
 
-    已经手动配置过外部引擎的机器仍会把它作为补充，但那不是安装前提。
+    外部引擎只能来自插件自己声明的 ``[[requires]]``，而随包的转换插件
+    故意不声明——所以安装它不会触发任何运行时下载。
     """
     convert = next(m for m in catalog.available(set())
                    if m.id == "vesper.convert")

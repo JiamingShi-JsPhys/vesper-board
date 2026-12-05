@@ -48,17 +48,18 @@ _EN = {
     "转为": "Convert to", "输出到": "Output", "更改": "Change",
     "选择": "Choose", "选择文件": "Choose files",
     "选择输出目录": "Choose output folder",
-    "选择外部引擎程序": "Choose external engine",
-    "外部引擎": "External engine",
-    "未指定（只用内置引擎）": "Not set (built-in engine only)",
-    "选择…": "Choose…", "清除": "Clear",
-    "内置转换引擎没能加载，也没找到可用的外部引擎。\n\n"
-    "可以在「设置 → 高级 → 文件转换」里选择外部引擎程序，"
-    "或者到插件中心重装「文件转换」插件。":
+    "内置转换引擎没能加载，也没有可用的外部引擎。\n\n"
+    "这个插件的转换格式需要外部引擎，点「重新准备」再试一次。":
         "The built-in conversion engine could not be loaded, and no external "
-        "engine is available.\n\nChoose an external engine under "
-        "Settings → Advanced → File conversion, or reinstall the File "
-        "conversion plugin from the plugin center.",
+        "engine is available.\n\nThis plugin's formats need an external engine. "
+        "Choose Prepare again to retry.",
+    "内置转换引擎没能加载，也没有可用的外部引擎。\n\n"
+    "当前页面没有声明可自动准备的运行时；可以在插件中心确认转换"
+    "插件已经启用，或换一台装好转换程序的机器。":
+        "The built-in conversion engine could not be loaded, and no external "
+        "engine is available.\n\nThis page does not declare a runtime that "
+        "can be prepared automatically. Check that the conversion plugin is "
+        "enabled in the plugin center.",
     "获取": "Get", "更换": "Change",
     "打不开浏览器": "Cannot open browser",
     "转换程序还没准备好": "Converter is not ready",
@@ -69,11 +70,6 @@ _EN = {
         "This plugin does not declare a downloadable dependency. "
         "Uninstall it from the plugin center and install it again.",
     "正在停下…": "Stopping…",
-    "需要手动指定": "Choose it manually",
-    "这个插件没有声明可自动下载的依赖。可以在「设置 → 高级 → 文件转换」里选择外部引擎程序。":
-        "This plugin does not declare a downloadable dependency. Choose an "
-        "external engine under Settings → Advanced → File conversion.",
-    "请选择一个 .exe 程序。": "Choose a .exe program.",
     "这个系统用不了": "Not available on this system",
     "选择插件包": "Choose plugin package", "导入插件": "Import plugin",
     "导入失败": "Import failed", "不需要额外权限": "No extra permissions",
@@ -257,6 +253,12 @@ _EN = {
     "这个环境缺少 WebEngine，登录窗打不开。":
         "WebEngine is missing; the login window cannot open.",
     "正在上传…": "Uploading…", "正在加载详情…": "Loading details…",
+    "加载中": "Loading",
+    "加载超时": "Still loading",
+    "插件一直没返回数据。可以点上面的刷新再试一次，或者去插件中心看看它的状态。":
+        "The plugin never returned any data. Try Refresh above, or check its "
+        "status in the plugin center.",
+    "插件返回的数据没法显示": "The plugin returned data this window can't display",
     "正在检查…": "Checking…", "没有可用的上传通道": "No upload channel",
     "没有可用的下载通道": "No download channel",
     "点左下角头像：进设置页并停在「账号」段。":

@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
@@ -153,9 +154,12 @@ def write_private_file(path: Path, data: bytes) -> None:
     「先 open 再 chmod」：写完之后、chmod 之前有一小段窗口，同机其他用户
     正好能读到主密钥和会话 cookie。
 
-    临时文件名带 pid：两个进程同时写同一个文件时不会互相踩掉对方的临时文件。
+    临时文件名带 pid 和线程 id：两个进程、或同一进程的两个线程同时写同一
+    个文件时，不会互相踩掉对方的临时文件（插件视图现在在后台线程里跑，
+    这一步不再只是理论问题）。
     """
-    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
+    tmp = path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(),
+                                           threading.get_ident()))
     _unlink_quiet(tmp)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     try:

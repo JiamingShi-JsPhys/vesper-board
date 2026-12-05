@@ -29,14 +29,18 @@ class PluginStore:
         self.plugin_id = plugin_id
         self.path = paths.hub_dir() / (plugin_id + ".json")
         self._cache: dict[str, Any] | None = None
-        self._lock = threading.Lock()
+        # 重入锁：`set()` 先拿锁，再经 `_load()` 拿同一把锁。插件视图现在在
+        # 后台线程里读，惰性加载也必须进锁，否则两个线程同时首次加载，后读
+        # 完的那个会把另一个刚写进去的键覆盖掉。
+        self._lock = threading.RLock()
 
     # ---------------------------------------------------------------- 内部
     def _load(self) -> dict[str, Any]:
-        if self._cache is None:
-            data = vault.read_json("hub:" + self.plugin_id, self.path, {})
-            self._cache = data if isinstance(data, dict) else {}
-        return self._cache
+        with self._lock:
+            if self._cache is None:
+                data = vault.read_json("hub:" + self.plugin_id, self.path, {})
+                self._cache = data if isinstance(data, dict) else {}
+            return self._cache
 
     def _flush(self) -> None:
         try:
