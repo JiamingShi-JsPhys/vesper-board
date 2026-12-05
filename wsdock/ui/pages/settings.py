@@ -932,6 +932,17 @@ class SettingsPage(Page):
             if older.exists():
                 parts.append(vault.LogSink(older).read())
         parts.append(vault.log_sink().read())
+        # 启动轨迹只有阶段名与毫秒；startup-error.log 是启动崩溃的 traceback。
+        # 两份都跟着诊断日志一起导出，用户不用自己去目录里翻。
+        diag = paths.boot_dir()
+        for extra in ("boot-trace.log", "startup-error.log"):
+            path = diag / extra
+            try:
+                if path.is_file():
+                    parts.append("\n===== %s =====\n" % extra)
+                    parts.append(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
         try:
             # 导出是明文：Authorization / Cookie / 签名参数先抹掉再写。
             Path(target).write_text(

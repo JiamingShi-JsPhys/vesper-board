@@ -36,6 +36,12 @@ def _extra_binaries():
 
 PROJECT = Path(SPECPATH).resolve().parent
 ICON = PROJECT / "build" / "icon.ico"
+# 写进 exe 的版本资源；缺了它 Windows 属性里版本全空，杀软按「来路不明」处理。
+VERSION_FILE = PROJECT / "packaging" / "version_info.txt"
+if not VERSION_FILE.is_file():
+    # 少了它 exe 就没有版本信息，而这在打包日志里不会报错——发出去才发现
+    # 「属性」里一片空白，配合无签名更容易被杀软按低信誉处理。宁可打不出包。
+    raise SystemExit("缺少 %s：exe 会没有版本信息" % VERSION_FILE)
 
 
 def _app_version() -> str:
@@ -93,6 +99,7 @@ exe = EXE(
     console=os.environ.get("WESTLAKE_CONSOLE") == "1",
     disable_windowed_traceback=False,
     icon=str(ICON) if ICON.exists() else None,
+    version=str(VERSION_FILE),
 )
 
 coll = COLLECT(

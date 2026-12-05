@@ -49,6 +49,34 @@ TRIMMED = (
 )
 
 
+def _expected_version() -> str:
+    import json
+    try:
+        raw = json.loads((PROJECT / "version.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(raw.get("version") or "")
+
+
+def _version_resource_problem(exe: Path) -> str | None:
+    """exe 里有没有正确的 VSVersionInfo。
+
+    版本资源的键名和值都以 UTF-16LE 存在 PE 里。只查键名不够——资源里
+    写着 1.1.0-beta.8 也会通过，挡不住「忘了同步 packaging/version_info.txt」，
+    而这种失败不报错，只会在用户「属性」里留下旧版本号。
+    """
+    try:
+        blob = exe.read_bytes()
+    except OSError as exc:
+        return "exe unreadable: %s" % exc
+    if "FileVersion".encode("utf-16-le") not in blob:
+        return "exe has no version resource: spec 的 version= 没生效"
+    want = _expected_version()
+    if want and want.encode("utf-16-le") not in blob:
+        return "exe version resource is not %s: version_info.txt 没同步" % want
+    return None
+
+
 def check(root: Path) -> list[str]:
     problems: list[str] = []
     for rel in REQUIRED:
@@ -57,6 +85,11 @@ def check(root: Path) -> list[str]:
     for rel in TRIMMED:
         if (root / rel).exists():
             problems.append("trimmed file still present: %s" % rel)
+    exe = root / "VesperBoard.exe"
+    if exe.exists():
+        problem = _version_resource_problem(exe)
+        if problem:
+            problems.append(problem)
     return problems
 
 

@@ -49,4 +49,4 @@ print('zip MB', os.path.getsize(name + '.zip') // 1048576,
       'secs', round(time.time() - t0))
 PY
 du -sh VesperBoard
-cp VesperBoard-1.1.0-beta.3-linux-x86_64.zip "$WIN_ROOT/dist/"
+cp VesperBoard-1.1.0-linux-x86_64.zip "$WIN_ROOT/dist/"

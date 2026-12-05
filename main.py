@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,6 +36,217 @@ from wsdock.ui.localize import localize_widget
 from wsdock.worker import Worker
 
 log = logging.getLogger("wsdock")
+
+# ------------------------------------------------------------ 启动可观测性
+# 打包成窗口程序后 stderr 是 None：启动早期一旦抛异常，traceback 无处可去，
+# 用户看到的就是「双击快捷方式没反应」。这里把阶段和耗时即时写到明文文件，
+# 只记阶段名与毫秒，不写路径、课程名等用户内容。
+_BOOT_T0 = time.perf_counter()
+_BOOT_TRACE: list[tuple[str, float]] = []
+_BOOT_FILE_OPENED = False
+
+
+def _boot_dir() -> Path:
+    """诊断文件目录。务必是数据目录的兄弟——见 ``paths.boot_dir()``。
+
+    这里以前直接拼 ``LOCALAPPDATA/VesperBoard``，正好就是数据目录：启动
+    第一行就把 root 建出来，``data_dir()`` 的迁移分支再也进不去，800 ms 后
+    旧目录会被当成残留删掉——升级用户的设置、令牌、会话全没了。
+    """
+    return paths.boot_dir()
+
+
+def _write_private(path: Path, text: str, append: bool = False) -> None:
+    """以 0600 写诊断文件，且不跟随符号链接。
+
+    诊断文件里有 traceback（可能带家目录路径、URL 里的工单号），不该让同机
+    其他账户读到。``O_NOFOLLOW`` 是为了别被人预先放一个软链、让我们替他往
+    别的文件里追加。
+    """
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags |= os.O_APPEND if append else os.O_TRUNC
+    fd = os.open(path, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(fd, 0o600)    # 已经存在的旧文件也收紧
+            except OSError:
+                pass
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as fh:
+            fh.write(text)
+        fd = -1                         # fdopen 接管了，别重复 close
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _boot_mark(stage: str) -> None:
+    global _BOOT_FILE_OPENED
+    cost = (time.perf_counter() - _BOOT_T0) * 1000
+    _BOOT_TRACE.append((stage, cost))
+    try:
+        path = _boot_dir() / "boot-trace.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        first = not _BOOT_FILE_OPENED
+        if first:
+            # 第二个实例（双击了两次、又被单实例检查挡回去）不能把第一个实例
+            # 的轨迹截掉——卡住的时候这份记录正是要看的。只在文件过大时轮换。
+            try:
+                if path.stat().st_size > 64 * 1024:
+                    path.unlink()
+            except OSError:
+                pass
+        text = ""
+        if first:
+            text += "\n===== %s  pid=%d =====\n" % (
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"), os.getpid())
+        text += "%s  %8.0f ms  %s\n" % (
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"), cost, stage)
+        _write_private(path, text, append=True)
+        _BOOT_FILE_OPENED = True
+    except (OSError, ValueError):      # 目录名异常（含 NUL）时 open 会抛 ValueError
+        pass
+
+
+def _boot_summary() -> str:
+    return "\n".join("%8.0f ms  %s" % (cost, stage) for stage, cost in _BOOT_TRACE)
+
+
+def _message_box(title: str, text: str, flags: int = 0x10) -> None:
+    """不依赖 Qt 的兜底弹窗；启动失败时 Qt 可能根本没起来。"""
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, title, flags)
+            return
+        except Exception:              # noqa: BLE001 - 弹不出来也不能再崩
+            return
+    # 非 Windows 没有 MessageBox：借系统自带对话框，能弹就弹，弹不出来只留 stderr。
+    import shutil as _shutil
+    import subprocess as _subprocess
+    candidates = [
+        ["zenity", "--error", "--title", title, "--text", text],
+        ["kdialog", "--title", title, "--error", text],
+    ]
+    if sys.platform == "darwin":
+        candidates.insert(0, ["osascript", "-e",
+                              'display alert "%s" message "%s" as critical'
+                              % (title, text.replace('"', "'"))])
+    for cmd in candidates:
+        if not _shutil.which(cmd[0]):
+            continue
+        try:
+            _subprocess.run(cmd, check=False, timeout=60)
+            return
+        except (OSError, _subprocess.SubprocessError):
+            continue
+
+
+def _headless() -> bool:
+    """自检/控制台模式：这时候弹模态框会把脚本挂住，只留日志即可。"""
+    return (os.environ.get("VESPER_NO_DIALOG") == "1"
+            or any(flag in sys.argv for flag in ("--hub-check", "--login-check")))
+
+
+def _notify_startup_failure(message: str) -> None:
+    """把启动失败摆到用户面前。
+
+    只有**已经存在**一个 QApplication 时才用 Qt 弹框：自己新建 QApplication
+    在 Qt 初始化失败之后会直接把进程 abort（0xC0000409），用户连兜底提示都
+    看不到——正好和这个函数的目的相反。
+    """
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            raise RuntimeError("no gui app yet")
+        QMessageBox.critical(None, "晚星看板", message)
+        return
+    except Exception:                  # noqa: BLE001 - Qt 起不来时继续走兜底
+        pass
+    _message_box("晚星看板", message)
+
+
+def _redact_paths(text: str) -> str:
+    """抹掉家目录与用户名，再交给统一的敏感信息脱敏。
+
+    traceback 里会有绝对路径、URL 里的工单号；诊断文件要发给开发者，
+    不该顺手把这些带出去。
+    """
+    for raw, repl in ((str(Path.home()), "~"),
+                      (os.environ.get("USERNAME") or "", "<user>")):
+        if raw:
+            try:
+                text = text.replace(raw, repl)
+            except Exception:          # noqa: BLE001
+                pass
+    try:
+        from wsdock.redact import redact_sensitive_data
+        return redact_sensitive_data(text)
+    except Exception:                  # noqa: BLE001
+        return text
+
+
+def _startup_crash(exc: BaseException) -> None:
+    import traceback
+
+    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    # traceback 里会有绝对路径，带上用户名；诊断文件不该把这些原样摊在磁盘上。
+    detail = _redact_paths(detail)
+    # 窗口程序里 stderr 是 None，print 会抛 AttributeError；开发机/控制台版
+    # 则应该看得到完整 traceback，不能只躺在加密日志里。
+    try:
+        if sys.stderr is not None:
+            print(detail, file=sys.stderr)
+    except Exception:                  # noqa: BLE001
+        pass
+    _boot_mark("启动失败：%s" % type(exc).__name__)
+    target: Path | None = None
+    try:
+        target = _boot_dir() / "startup-error.log"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write_private(target, "%s\n\n%s\n\n启动轨迹：\n%s\n" % (
+            datetime.now().isoformat(timespec="seconds"), detail, _boot_summary()))
+    except (OSError, ValueError):
+        target = None
+    if _headless():
+        return                         # 自检脚本不该被模态框挂住
+    message = ("晚星看板没能启动。\n\n%s: %s\n\n诊断文件：%s\n"
+               "请把诊断文件发给开发者，或稍后重试。"
+               % (type(exc).__name__, exc, target or "（写入失败）"))
+    _notify_startup_failure(message)
+
+
+def _warn_unreachable() -> None:
+    """已有实例但唤醒通道连不上：多半是旧进程还卡在启动里。"""
+    _message_box(
+        "晚星看板",
+        "晚星看板已经在运行，但没能把窗口叫到前面。\n\n"
+        "请再等十几秒（第一次启动要准备数据），然后点一次快捷方式；"
+        "如果仍然没有反应，在任务管理器里结束 VesperBoard.exe 后重新打开。",
+        0x40)
+
+
+def _deferred_cleanup() -> None:
+    """删除旧缓存/旧数据目录放在首屏之后。
+
+    ``rmtree`` 一个几万文件的 Chromium 缓存目录在 Windows 上要几十秒；放在
+    QApplication 之前会把「窗口出现」整段挡住，用户以为程序没启动。
+    """
+    try:
+        for gone in paths.purge_web_dirs():
+            logging.getLogger("wsdock.privacy").info("已清理浏览器缓存目录：%s", gone.name)
+    except Exception:                  # noqa: BLE001 - 后台清理失败不能影响使用
+        logging.getLogger("wsdock.privacy").warning("清理浏览器缓存目录失败", exc_info=True)
+    try:
+        legacy = paths.purge_legacy_dir()
+        if legacy is not None:
+            logging.getLogger("wsdock.privacy").info(
+                "已清理改名前的数据目录：%s", legacy.name)
+    except Exception:                  # noqa: BLE001 - 同上
+        logging.getLogger("wsdock.privacy").warning("清理旧数据目录失败", exc_info=True)
+    _boot_mark("后台清理完成")
+
 
 # 静默续期：页面/校验停住这么久就认为「需要人工输密码」；整条 SSO 链
 # （Canvas → IAM → Canvas → AMS）实测能到 40 秒，硬上限留足两分钟。
@@ -1333,6 +1545,19 @@ _ORPHAN_WORKERS: list = []
 _MUTEX = None
 
 
+def _instance_name() -> str:
+    """单实例的名字。
+
+    开发时可以并开一个实例（VESPER_INSTANCE=dev）；打包后只允许自检模式用它，
+    否则设置一个环境变量就能让第二个实例和正式实例共用同一个数据目录——
+    两个进程同时写加密日志/迁移目录，谁也不知道会剩下什么。
+    """
+    override = os.environ.get("VESPER_INSTANCE") or ""
+    if override and (not getattr(sys, "frozen", False) or _headless()):
+        return override
+    return paths.APP_NAME
+
+
 def already_running() -> bool:
     """单实例。
 
@@ -1346,8 +1571,7 @@ def already_running() -> bool:
         # 把自己误判成「已有实例」。
         return False
 
-    # 开发时可并开一个实例（VESPER_INSTANCE=dev），正式版永远是同一个名字
-    name = os.environ.get("VESPER_INSTANCE") or paths.APP_NAME
+    name = _instance_name()
 
     if sys.platform.startswith("win"):
         try:
@@ -1385,24 +1609,46 @@ def already_running() -> bool:
 
 
 def _activate_name() -> str:
-    suffix = os.environ.get("VESPER_INSTANCE") or ""
+    suffix = _instance_name() if _instance_name() != paths.APP_NAME else ""
     return "VesperBoard-activate" + (("-" + suffix) if suffix else "")
 
 
-def _activate_existing() -> bool:
-    """第二个实例启动时，让已经在跑的那个把主窗口叫到前面。"""
-    sock = QLocalSocket()
-    sock.connectToServer(_activate_name())
-    if not sock.waitForConnected(350):
-        print("activate failed:", sock.errorString(), file=sys.stderr)
-        return False
-    try:
-        sock.write(b"show\n")
-        sock.flush()
-        sock.waitForBytesWritten(350)
-    finally:
-        sock.disconnectFromServer()
-    return True
+def _activate_existing(attempts: int = 6, timeout_ms: int = 400) -> bool:
+    """第二个实例启动时，让已经在跑的那个把主窗口叫到前面。
+
+    第一个实例从「单实例检查」到 ``server.listen()`` 之间要建目录、迁移数据、
+    起 Qt；冷启动叠上杀软扫描常常超过一秒。只连一次就判失败，会把「正在正常
+    启动」误报成「卡死了，去任务管理器结束它」——用户恰恰是因为点了没反应才
+    会点第二次。所以这里按几百毫秒一轮重试，总共等三秒多再下结论。
+    """
+    for attempt in range(attempts):
+        sock = QLocalSocket()
+        sock.connectToServer(_activate_name())
+        if sock.waitForConnected(timeout_ms):
+            try:
+                sock.write(b"show\n")
+                sock.flush()
+                sock.waitForBytesWritten(timeout_ms)
+            finally:
+                sock.disconnectFromServer()
+            return True
+        sock.abort()
+        if attempt + 1 < attempts:
+            time.sleep(0.25)          # 还没进事件循环，直接 sleep 没问题
+    return False
+
+
+def _ensure_core_app():
+    """单实例分支用的轻量 app：已有任意 app 对象就别再建。
+
+    QCoreApplication 与 QApplication 共存会让 Qt 直接 abort，所以测试必须能
+    把这个函数整体打桩掉——否则一个用例建了 core app，同进程后面所有 UI
+    用例都会无 traceback 地硬崩。返回的对象要由调用方持有，否则会被回收。
+    """
+    app = QCoreApplication.instance()
+    if app is None:
+        app = QCoreApplication(sys.argv[:1])
+    return app
 
 
 def _accept_activate(server, dock) -> None:
@@ -1421,12 +1667,30 @@ def _accept_activate(server, dock) -> None:
 
 
 def main() -> int:
+    """唯一入口：任何启动期异常都要让用户看见，而不是静默消失。"""
+    _boot_mark("进程启动")
+    try:
+        return _main()
+    except (SystemExit, KeyboardInterrupt):
+        raise                           # Ctrl-C 不是启动失败，别变成模态框
+    except BaseException as exc:       # noqa: BLE001 - 启动失败必须留痕
+        _startup_crash(exc)
+        return 1
+
+
+def _main() -> int:
+    _boot_mark("单实例检查")
     # 单实例检查必须在任何 paths.data_dir() 之前：日志、迁移都会碰数据目录，
     # 两个实例并发迁移会互相踩 staging。
     if already_running():
         # 轻量 core app 只用来发唤醒消息，不碰数据目录/日志/迁移。
-        QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
-        _activate_existing()
+        # 引用必须活到函数返回，否则 QLocalSocket 用到时 app 已被回收。
+        core = _ensure_core_app()
+        _boot_mark("检测到已有实例")
+        if not _activate_existing():
+            # 旧实例可能卡在启动里还没建唤醒通道，重试过仍然连不上才提示。
+            _warn_unreachable()
+            return 2                # 和「已成功唤起」区分开，脚本才判得出
         return 0
 
     # 日志也加密：dock.log 里会出现课程名、作业标题——这些同样是用户数据。
@@ -1438,8 +1702,9 @@ def main() -> int:
     )
     for gone in paths.purge_plain_cookies():
         logging.getLogger("wsdock.privacy").info("已清理明文 cookie：%s", gone.name)
-    for gone in paths.purge_web_dirs():
-        logging.getLogger("wsdock.privacy").info("已清理浏览器缓存目录：%s", gone.name)
+    # 浏览器缓存与改名前的数据目录可能有几万个文件，留到首屏之后再删
+    # （见 _deferred_cleanup）：启动时 rmtree 会把窗口出现整段挡住。
+    _boot_mark("日志就绪")
     # 旧版本留下的明文数据：原地转成密文（日志整份重封）
     data = paths.data_dir()
     for key, fname in (("settings", "settings.json"), ("archived", "archived.json"),
@@ -1475,9 +1740,6 @@ def main() -> int:
         logging.getLogger("wsdock.privacy").warning(
             "检查主密钥保护方式失败：%s", exc, exc_info=True)
 
-    gone_legacy = paths.purge_legacy_dir()
-    if gone_legacy is not None:
-        logging.getLogger("wsdock.privacy").info("已清理改名前的数据目录：%s", gone_legacy.name)
     if "--hub-check" in sys.argv:
         # 命令行自检：列出已加载的插件与视图，顺带读一次第一个视图。
         # Windows 控制台默认 cp1252，插件名可能是中文；先切到 UTF-8，避免
@@ -1519,6 +1781,7 @@ def main() -> int:
     except Exception:
         pass
     app = QApplication(sys.argv)
+    _boot_mark("Qt 就绪")
     app.setQuitOnLastWindowClosed(False)
     app.aboutToQuit.connect(lambda: paths.purge_web_dirs())
     app.setApplicationName("VesperBoard")
@@ -1527,6 +1790,7 @@ def main() -> int:
     app.setWindowIcon(make_icon())
 
     settings = Settings.load()
+    _boot_mark("设置就绪")
     set_language(getattr(settings, "language", "zh"))
     theme.apply_mode(getattr(settings, "theme_mode", "system"))
     theme.set_font_scale(getattr(settings, "font_size", "small"))
@@ -1592,6 +1856,9 @@ def main() -> int:
         app.aboutToQuit.connect(worker.stop)
         worker.start()
         window.show()
+        _boot_mark("主窗口显示")
+        # 首屏已经出来了，再删旧缓存/旧目录：不让 rmtree 挡着窗口出现。
+        QTimer.singleShot(800, _deferred_cleanup)
         return app.exec()
 
     dock = Dock(settings)
@@ -1606,7 +1873,10 @@ def main() -> int:
     logging.getLogger("wsdock.perf").info("启动: Dock 构建 %.0f ms", (time.perf_counter() - _t0) * 1000)
     dock.show()
     dock.start()
+    _boot_mark("悬浮球就绪")
     logging.getLogger("wsdock.perf").info("启动: 全部就绪 %.0f ms", (time.perf_counter() - _t0) * 1000)
+    # 首屏已经出来了，再删旧缓存/旧目录：不让 rmtree 挡着窗口出现。
+    QTimer.singleShot(800, _deferred_cleanup)
     return app.exec()
 
 

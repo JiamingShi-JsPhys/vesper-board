@@ -40,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 `%LOCALAPPDATA%\Programs\VesperBoard`，**不需要管理员权限**；带开始菜单 / 桌面
 快捷方式、可选开机自启、以及卸载项（设置 → 应用 里能看到）。
 
-**发版必须签校验值**（1.1.0-beta.8 起）：安装包目录里的 `SHA256SUMS.txt` 要配一个
+**发版必须签校验值**（1.1.0 起）：安装包目录里的 `SHA256SUMS.txt` 要配一个
 `SHA256SUMS.txt.sig`，否则已装 beta.8 的机器会拒绝自动更新（退回下载页手动装）。
 
 ```bat

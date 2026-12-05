@@ -1,4 +1,4 @@
-﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.1.0-beta.8-setup.exe
+﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.1.0-setup.exe
 ; 用免安装的 NSIS 编译：
 ;   & "$env:TEMP\nsis\nsis-3.11\makensis.exe" packaging\windows_installer.nsi
 ;
@@ -20,7 +20,9 @@ Unicode True
 
 !define APP_NAME "晚星看板"
 !define APP_EXE "VesperBoard.exe"
-!define APP_VER "1.1.0-beta.8"
+!define APP_VER "1.1.0"
+; NSIS 的 VIProductVersion 要求四段数字，不能用 APP_VER 直接代替。
+!define APP_VER4 "1.1.0.0"
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperBoard"
 !define INNO_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4A61-3B7F-4C55-9A1E-5D0F2B8C7A31}_is1"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -31,6 +33,17 @@ Unicode True
 
 Name "${APP_NAME}"
 OutFile "..\dist\installer\VesperBoard-${APP_VER}-setup.exe"
+
+; 安装包自己的版本信息：用户下载的就是这个文件，属性里一片空白会直接拉低
+; SmartScreen / 杀软的信任评分。
+VIProductVersion "${APP_VER4}"
+VIAddVersionKey /LANG=2052 "ProductName" "晚星看板"
+VIAddVersionKey /LANG=2052 "CompanyName" "Vesper Board"
+VIAddVersionKey /LANG=2052 "FileDescription" "晚星看板 安装程序"
+VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VER}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VER}"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 Vesper Board"
+VIAddVersionKey /LANG=2052 "OriginalFilename" "VesperBoard-${APP_VER}-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\VesperBoard"
 ; 这里**不能**用 InstallDirRegKey：它会在 .onInit 之前就把 $INSTDIR 填成上次
 ; 的目录，于是「$INSTDIR 还是不是默认值」这个判据失效，/D= 与 /APPDIR= 的
@@ -233,6 +246,18 @@ Section "程序文件" SEC_APP
   SetOverwrite on
   File /r "..\dist\VesperBoard\*.*"
 
+  ; 升上来的机器可能留着旧名字的图标，指向已经被删掉的目录——点它只会
+  ; 「没反应」，用户会以为新版坏了。同名图标下面马上会重建，这里只清旧名。
+  ; 也清公共桌面：早期版本用管理员装过的话，图标在 $COMMONDSKTOP 里；
+  ; 没有写权限时 NSIS 会静默跳过，没有副作用。
+  Delete "$DESKTOP\Vesper Board.lnk"
+  Delete "$DESKTOP\WestlakeDock.lnk"
+  ; 注意是 $COMMONDESKTOP：写成 $COMMONDSKTOP 时 makensis 只给一条
+  ; 「unknown variable」警告，命令被当成无效语句丢掉，清理静默失效。
+  Delete "$COMMONDESKTOP\Vesper Board.lnk"
+  Delete "$COMMONDESKTOP\WestlakeDock.lnk"
+  Delete "$SMPROGRAMS\Vesper Board.lnk"
+  Delete "$SMPROGRAMS\WestlakeDock.lnk"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -304,6 +329,11 @@ Section "Uninstall"
   IfSilent keep_data
   MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除本机数据？$\r$\n$\r$\n包括登录令牌、会话、设置、转换历史和日志（%LOCALAPPDATA%\VesperBoard）。$\r$\n选择「否」会保留，重装后无需重新登录。" IDNO keep_data
   RMDir /r "${DATA_DIR}"
+  ; 诊断目录只放我们自己写的两个文件：逐个删再 RMDir，不用 /r（万一里面被
+  ; 塞了 junction，递归删除会跟进去删别处）。
+  Delete "${DATA_DIR}-diag\boot-trace.log"
+  Delete "${DATA_DIR}-diag\startup-error.log"
+  RMDir "${DATA_DIR}-diag"
   RMDir /r "${LEGACY_DATA_DIR}"
   keep_data:
 SectionEnd

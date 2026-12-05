@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.1.0-beta.8" src="https://img.shields.io/badge/version-1.1.0--beta.8-1f6feb">
+  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -79,26 +79,26 @@ You need **Windows 10 / 11** or a 64-bit Linux desktop. macOS has an unsigned Ap
 
 ### Windows
 
-- **Installer**: run `VesperBoard-1.1.0-beta.8-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
+- **Installer**: run `VesperBoard-1.1.0-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
   It reads the installed version from the registry first: **an older install is upgraded in place**
   (login sessions, settings and conversion history live in `%LOCALAPPDATA%\VesperBoard` and are
   left alone), and the install location can be changed to another drive in the wizard. Running
   the same version again is treated as a repair.
   The installer is not code-signed, so SmartScreen may warn; choose "More info" → "Run anyway".
-- **Portable**: unzip `VesperBoard-1.1.0-beta.8-win-x64.zip`, open the `VesperBoard` folder and run `VesperBoard.exe`.
-- **Silent**: `VesperBoard-1.1.0-beta.8-setup.exe /S` reuses the previous folder and keeps data;
+- **Portable**: unzip `VesperBoard-1.1.0-win-x64.zip`, open the `VesperBoard` folder and run `VesperBoard.exe`.
+- **Silent**: `VesperBoard-1.1.0-setup.exe /S` reuses the previous folder and keeps data;
   pick a folder with `/S /D=D:\Apps\VesperBoard` (`/D` must be last and unquoted).
 
 ### Linux
 
-- Unzip `VesperBoard-1.1.0-beta.8-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
+- Unzip `VesperBoard-1.1.0-linux-x86_64.zip` and run `VesperBoard/VesperBoard`.
   The archive keeps symlinks: extract with `unzip`, `bsdtar` or a file manager that
   preserves them. Python's `zipfile` writes the links as text files and the app will not start.
 - Or install the `.deb` produced by `packaging/build_deb.sh`.
 
 ### macOS
 
-Download `VesperBoard-v1.1.0-beta.8-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
+Download `VesperBoard-v1.1.0-macOS-arm64.zip` from the release (Apple silicon; built by CI on a macOS runner).
 
 - The `.app` is **unsigned and not notarised**: on first launch Gatekeeper blocks it —
   right-click → Open → Open, or run `xattr -dr com.apple.quarantine "Vesper Board.app"`.

@@ -6,7 +6,7 @@ import re
 
 APP_NAME = "Vesper Board"
 ZH_NAME = "晚星看板"
-VERSION = "1.1.0-beta.8"
+VERSION = "1.1.0"
 APP_VERSION = VERSION   # 兼容别名：模块内部用哪个都指同一个
 
 # 超长数字只保留前 N 位，再用 10 的幂补回量级。取 30 是个折中：既躲开
