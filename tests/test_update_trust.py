@@ -86,7 +86,7 @@ def test_invalid_signature_always_blocks():
 
 
 def test_unknown_is_never_a_pass(monkeypatch):
-    """「没验成」不是「验过了」：调用失败、平台不支持都不放行。
+    """「没验成」不是「验过了」：调用失败、返回码没认出来都不放行。
 
     调用方会退回「打开发布页」，用户手动装一次，代价远小于替一个没见过的
     错误背书。
@@ -95,6 +95,16 @@ def test_unknown_is_never_a_pass(monkeypatch):
     assert not update_trust.allows_install(update_trust.UNKNOWN)
     monkeypatch.setattr(update_trust, "REQUIRE_SIGNED", True)
     assert not update_trust.allows_install(update_trust.UNKNOWN)
+
+
+def test_platform_without_authenticode_is_not_a_failure(monkeypatch):
+    """非 Windows 上没有 Authenticode，这不是「验不过」，不能拦住安装。
+
+    安装包是 NSIS 生成的 exe，只有 Windows 会执行它；把「平台没有这套机制」
+    和「有机制但验不过」混成一档，会让别的平台上的每个用例都红。
+    """
+    monkeypatch.setattr(update_trust, "REQUIRE_SIGNED", True)
+    assert update_trust.allows_install(update_trust.NOT_APPLICABLE)
 
 
 def test_inspect_on_a_plain_file_reports_unsigned(tmp_path):
@@ -107,8 +117,12 @@ def test_inspect_on_a_plain_file_reports_unsigned(tmp_path):
     if os.name == "nt":
         assert verdict == update_trust.UNSIGNED
     else:
-        assert verdict == update_trust.UNKNOWN
+        assert verdict == update_trust.NOT_APPLICABLE
 
 
 def test_inspect_on_a_missing_file_is_unknown(tmp_path):
+    import os
+
+    if os.name != "nt":
+        pytest.skip("非 Windows 上没有 Authenticode，inspect 直接返回 n/a")
     assert update_trust.inspect(tmp_path / "gone.exe") == update_trust.UNKNOWN

@@ -23,6 +23,9 @@ UNSIGNED = "unsigned"
 REJECT = "reject"
 UNVERIFIED = "unverified"
 UNKNOWN = "unknown"
+# 这台机器上根本没有 Authenticode 这套东西（非 Windows）。它与「验不过」是
+# 两件事：安装包是 NSIS 生成的 exe，只有 Windows 会去执行它。
+NOT_APPLICABLE = "n/a"
 
 # 拿到代码签名证书后改成 True：未签名（以及吊销状态查不到）将不再允许静默安装。
 REQUIRE_SIGNED = False
@@ -99,11 +102,13 @@ def policy(status: int) -> str:
 def allows_install(verdict: str) -> bool:
     """能不能执行这个安装包。
 
-    `UNKNOWN` 一律拒绝：调用失败、平台不支持、返回码没认出来——这些都不是
-    「验过了」，只是「没验成」。`UNSIGNED` 与 `UNVERIFIED` 按 `REQUIRE_SIGNED`
-    走：现在没有证书，两者都放行；证书到手后收紧。
+    `UNKNOWN` 一律拒绝：调用失败、返回码没认出来——这些都不是「验过了」，
+    只是「没验成」。`NOT_APPLICABLE` 放行：非 Windows 上不存在 Authenticode，
+    把它当成验签失败只会让别的平台上的测试与预览全线报错。
+    `UNSIGNED` 与 `UNVERIFIED` 按 `REQUIRE_SIGNED` 走：现在没有证书，两者都
+    放行；证书到手后收紧。
     """
-    if verdict == OK:
+    if verdict in (OK, NOT_APPLICABLE):
         return True
     if verdict in (UNSIGNED, UNVERIFIED):
         return not REQUIRE_SIGNED
@@ -190,9 +195,12 @@ def _win_verify(path: Path) -> int:
 
 
 def inspect(path) -> str:
-    """读一个 exe 的签名状态；非 Windows、文件不存在或调用失败返回 `unknown`。"""
+    """读一个 exe 的签名状态。
+
+    非 Windows 返回 `n/a`；文件不存在或调用失败返回 `unknown`（不放行）。
+    """
     if os.name != "nt":
-        return UNKNOWN
+        return NOT_APPLICABLE
     try:
         target = Path(path)
         if not target.is_file():

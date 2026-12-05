@@ -68,9 +68,18 @@ def test_check_updates_says_up_to_date_when_versions_match(page, tmp_path, monke
     assert not page.findChildren(shell.QFrame, "ucard")
 
 
-def test_updated_manifest_overrides_what_the_registry_reports(page, tmp_path):
+def test_updated_manifest_overrides_what_the_registry_reports(page, tmp_path, monkeypatch):
     """文件已经换新、模块还是旧的：列表要显示新版本，否则用户以为没更新成。"""
+    old = _manifest(tmp_path, "1.0.0")
     new = _manifest(tmp_path, "1.1.0")
+
+    class _Registry:
+        """只回一份旧清单：不依赖这台机器上真的装过插件。"""
+
+        def manifests(self):
+            return [old]
+
+    monkeypatch.setattr(page, "registry", _Registry())
     page._updated[new.id] = new
     assert page.installed()[0].version == "1.1.0"
 
