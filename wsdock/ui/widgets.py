@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QDateTime, QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QDateTimeEdit, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu,
-    QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QDateTimeEdit, QDialog, QFileDialog, QFrame, QHBoxLayout,
+    QLabel, QMenu, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..i18n import t
@@ -803,6 +803,41 @@ class FilePickRow(QFrame):
 
 
 # ------------------------------------------------------------- drop target
+class Switch(QAbstractButton):
+    """iOS 式开关：42x24 的轨道 + 会滑动的白色圆点。
+
+    亮色轨道用「近墨 16% 透明」、暗色用「白 13% 透明」——与 theme.LIGHT/DARK
+    的 INK 基色同源；圆点固定白色是 iOS 开关的材质约定，不随主题反转。
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedSize(42, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(42, 24)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        track = QRectF(1, 2, 40, 20)
+        if on:
+            painter.setBrush(theme.ACCENT)
+        elif theme.is_light():
+            painter.setBrush(QColor(20, 26, 38, 40))
+        else:
+            painter.setBrush(QColor(255, 255, 255, 34))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(track, 10, 10)
+        painter.setBrush(QColor(255, 255, 255))
+        painter.drawEllipse(QRectF(21 if on else 3, 3, 18, 18))
+        painter.end()
+
+
 class DropArea(QWidget):
     """接受从资源管理器拖进来的文件；拖到上面时描一圈虚线。"""
 

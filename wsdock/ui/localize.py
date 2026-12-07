@@ -224,6 +224,7 @@ _EN = {
     "提交 %d 个文件": "Submit %d files",
     "（%d 个）": "(%d)",
     "卸载 %s": "Uninstall %s", "启用 %s": "Enable %s", "安装 %s": "Install %s",
+    "安装": "Install",
     "已卸载插件 %s": "Uninstalled %s", "已安装插件 %s": "Installed %s",
     "%s 已经在插件列表里。": "%s is already installed.",
     "插件 id 不合法。": "Invalid plugin id.",
@@ -281,6 +282,36 @@ _EN = {
     "周一": "Mon", "周二": "Tue", "周三": "Wed", "周四": "Thu",
     "周五": "Fri", "周六": "Sat", "周日": "Sun",
     "一二三四五六日": "MTWTFSS",
+    # ---- 文件转换页 v7（模式化）
+    "文档": "Documents", "文本/图片处理": "Text & image tools",
+    "TeX 编译": "TeX build", "保持原格式": "Keep original format",
+    "原格式": "same format",
+    "添加文件夹": "Add folder",
+    "也可以把文件或文件夹拖进页面。":
+        "You can also drop files or folders onto the page.",
+    "文件": "Files", "文件类型": "Format", "质量": "Quality", "文件名": "Naming",
+    "原名": "Keep", "加后缀": "Suffix", "序号": "Number",
+    "图片处理": "Image processing", "文本处理": "Text processing",
+    "文件压缩": "Compress", "旋转": "Rotate", "翻转": "Flip",
+    "滤镜": "Filter", "亮度": "Brightness", "对比度": "Contrast",
+    "水印": "Watermark", "右下角水印文字": "watermark text",
+    "查找": "Find", "替换为": "Replace with", "正则": "Regex",
+    "去行尾空白": "Trim line endings", "折叠空行": "Collapse blank lines",
+    "换行符": "Line breaks", "保持原样": "Keep", "统一 LF": "LF", "统一 CRLF": "CRLF",
+    "通用": "Common", "文档输出": "Documents", "图片输出": "Images",
+    "排版输出": "Typeset", "数据输出": "Data", "输出": "Output",
+    "ICO · 仅图片源": "ICO · images only",
+    "详情": "Details", "需外部引擎": "Needs external engine",
+    "选择要转换的文件": "Choose files to convert",
+    "选择要转换的文件夹": "Choose a folder to convert",
+    "导出 CSV": "Export CSV", "把历史记录导出为 CSV 文件": "Export history as CSV",
+    "撤销": "Undo", "撤销这一批": "Undo this batch",
+    "删除这一批的输出文件并移除记录（源文件不受影响）":
+        "Delete this batch's output files and remove the records (originals stay)",
+    "按批次分组，可撤销整批输出": "Grouped by batch; a whole batch can be undone",
+    "TeX 编译不可用": "TeX compilation unavailable",
+    "没有找到 xelatex。请先安装 TeX Live（或 MacTeX），装好后再试一次。":
+        "xelatex was not found. Install TeX Live (or MacTeX) and try again.",
 }
 
 
@@ -379,6 +410,7 @@ _PATTERNS = (
      _fmt("%s updated to %s — restart to apply")),
     (re.compile(r"^(.+) 已更新到 (.+)$"), _fmt("%s updated to %s")),
     (re.compile(r"^(.+) · 重启后生效$"), _fmt("%s · restart to apply")),
+    (re.compile(r"^加载失败：(.+)$"), _fmt("Load failed: %s")),
 )
 
 

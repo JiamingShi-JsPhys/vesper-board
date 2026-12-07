@@ -115,6 +115,10 @@ class Settings:
     use_embedded_login: bool = True
     convert_dir: str = ""         # 上次选的文件转换输出目录
     convert_target: str = "pdf"   # 上次选的目标格式
+    # 模式化转换页（v7）的每模式设置：{"doc": {...}, "text": {...}, "tex": {...}}。
+    # 旧 convert_dir/convert_target 刻意保留：doc 模式缺省时拿它们当种子，
+    # 老用户升级后输出目录和格式不丢。
+    convert_modes: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls) -> "Settings":

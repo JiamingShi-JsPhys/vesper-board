@@ -37,6 +37,7 @@ from ...version import VERSION, version_line, version_tuple
 from .. import theme
 from ..kit import Page, _hline, _label, _muted
 from ..localize import translate
+from ..widgets import Switch
 from ..updates import (
     RELEASES_URL, _ConnectionCheck, _DownloadUpdate, _ReleaseAssets,
     _UpdateCheck, safe_release_url,
@@ -60,37 +61,6 @@ _RUNNING_CHECKS: set = set()
 
 
 # ---------------------------------------------------------------- 基础控件
-class Switch(QAbstractButton):
-    """iOS 式开关：40x24 的轨道 + 会滑动的白色圆点。"""
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setCheckable(True)
-        self.setFixedSize(42, 24)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(42, 24)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        on = self.isChecked()
-        track = QRectF(1, 2, 40, 20)
-        if on:
-            painter.setBrush(theme.ACCENT)
-        elif theme.is_light():
-            painter.setBrush(QColor(20, 26, 38, 40))
-        else:
-            painter.setBrush(QColor(255, 255, 255, 34))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(track, 10, 10)
-        painter.setBrush(QColor(255, 255, 255))
-        painter.drawEllipse(QRectF(21 if on else 3, 3, 18, 18))
-        painter.end()
-
-
 def _pill(text: str, slot, kind: str = "neutral") -> QPushButton:
     btn = QPushButton(text)
     btn.setFont(theme.font(8.5))

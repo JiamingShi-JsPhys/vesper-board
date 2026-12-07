@@ -608,7 +608,7 @@ class PluginsPage(Page):
         if self._check_note:
             self.body.addWidget(_muted(self._check_note, 8))
         if updates:
-            self.section(translate("插件更新"), "%d 个" % len(updates))
+            self.section("插件更新", "%d 个" % len(updates))
             self.body.addLayout(
                 self._grid([self._update_card(old, new)
                             for old, new in updates], 1))
@@ -630,6 +630,10 @@ class PluginsPage(Page):
             self.body.addWidget(EmptyState("没有可安装的插件", ""))
 
         self.body.addStretch(1)
+        # refresh 在导航之后还会被异步/操作触发，重建出的控件不会经过
+        # 导航时的那次本地化；这里统一补一遍（含「停用/卸载」这类按钮）。
+        # 控件保持中文原文构建，翻译与切回中文的还原都交给 localize。
+        localize_widget(self)
 
     def _check_updates(self) -> None:
         """重扫 `wsdock/hub/catalog`，把新版本/新插件反映到列表里。
@@ -638,7 +642,7 @@ class PluginsPage(Page):
         放了新版本之后才会发现东西——这是本地市场，不联网抓插件。
         """
         found = catalog.updates(self.installed())
-        self._check_note = translate(
+        self._check_note = (
             "发现 %d 个插件可以更新" % len(found) if found else "插件已是最新版本")
         self.refresh()
 
@@ -658,11 +662,11 @@ class PluginsPage(Page):
         col.addWidget(_label(new.name, 9, weight=QFont.Weight.DemiBold))
         note = "%s → %s" % (old.version, new.version)
         if new.id in self._pending_restart:
-            note = translate("%s · 重启后生效" % note)
+            note = "%s · 重启后生效" % note
         col.addWidget(_muted(note, 8))
         layout.addLayout(col, 1)
 
-        btn = QPushButton(translate("立即更新"))
+        btn = QPushButton("立即更新")
         btn.setFont(theme.font(7.5))
         btn.setFixedHeight(24)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -727,14 +731,13 @@ class PluginsPage(Page):
             # 不热重载：旧插件可能已经起了线程/定时器，换掉模块对象不等于
             # 把那些东西停掉；重启是唯一干净的时刻。
             self._pending_restart.add(updated.id)
-            self._check_note = translate(
+            self._check_note = (
                 "%s 已更新到 %s，重启程序后生效" % (updated.name, updated.version))
         else:
             if self.registry is not None:
                 self.registry.refresh()
             self._pending_restart.discard(updated.id)
-            self._check_note = translate(
-                "%s 已更新到 %s" % (updated.name, updated.version))
+            self._check_note = "%s 已更新到 %s" % (updated.name, updated.version)
         log.info("插件 %s 更新到 %s（需重启：%s）",
                  updated.id, updated.version, running)
         # `changed` 由外壳接到 `_reload_plugins`，那里会重排侧栏并刷新本页；
@@ -990,7 +993,7 @@ class PluginsPage(Page):
         plus = QPushButton("＋")
         plus.setFixedSize(26, 26)
         plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        plus.setToolTip(translate("安装"))
+        plus.setToolTip("安装")
         plus.setStyleSheet(
             "QPushButton { color: __ACCENT__; background: transparent;"
             " border: 1px solid __INK28__; border-radius: 13px;"
@@ -1019,7 +1022,7 @@ class PluginsPage(Page):
         top.addWidget(_muted(manifest.version, 8))
         if manifest.id in self._pending_restart:
             # 只有卡片上看得见的提示，才能解释「版本号变了、行为却没变」。
-            top.addWidget(_muted(translate("重启后生效"), 7.5))
+            top.addWidget(_muted("重启后生效", 7.5))
         top.addStretch(1)
         if getattr(manifest, "kind", "inproc") != "inproc":
             # 进程宿主还没实现；明确告诉用户，别给一个按了也没用的「启用」。
@@ -1060,7 +1063,7 @@ class PluginsPage(Page):
         if problem:
             # 卡片看起来正常、插件却从没被加载过，是最容易让人以为「程序坏了」
             # 的状态；把 registry 拒绝加载的原因直接写出来。
-            note = _label(translate("加载失败：%s" % problem), 7.5, theme.WARN)
+            note = _label("加载失败：%s" % problem, 7.5, theme.WARN)
             note.setWordWrap(True)
             layout.addWidget(note)
         return card

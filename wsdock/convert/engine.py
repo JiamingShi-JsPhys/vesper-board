@@ -50,7 +50,11 @@ class ExternalEngine:
         return runner.supports(self.path, target)
 
     def convert(self, job: "runner.Job", out_dir: Path, *,
-                quality: int | None = None, cancel=None) -> list[Path]:
+                quality: int | None = None, cancel=None,
+                image=None, text=None) -> list[Path]:
+        """跑外部程序。`image` / `text` 收下但忽略：外部程序不认识这些
+        进程内选项，静默忽略（而不是报错）让「选项只对内置引擎生效」成为
+        无感的降级。"""
         return runner.convert_one(self.path, job, out_dir,
                                   quality=quality, cancel=cancel)
 
@@ -69,11 +73,13 @@ class NativeEngine:
         return native is not None and native.supports(source, target)
 
     def convert(self, job: "runner.Job", out_dir: Path, *,
-                quality: int | None = None, cancel=None) -> list[Path]:
+                quality: int | None = None, cancel=None,
+                image=None, text=None) -> list[Path]:
         if native is None:
             raise runner.ConvertError("内置转换引擎不可用：%s" % _NATIVE_ERROR)
         return native.convert(job.source, job.target, out_dir,
-                              quality=quality, cancel=cancel)
+                              quality=quality, cancel=cancel,
+                              image=image, text=text)
 
 
 class HybridEngine:
@@ -120,7 +126,8 @@ class HybridEngine:
         return self.route(runner.Job(Path(source), str(target)))[0] is not None
 
     def convert(self, job: "runner.Job", out_dir: Path, *,
-                quality: int | None = None, cancel=None) -> list[Path]:
+                quality: int | None = None, cancel=None,
+                image=None, text=None) -> list[Path]:
         engine, reason = self.route(job)
         if engine is None:
             suffix = Path(job.source).suffix.lstrip(".").upper() or "该格式"
@@ -129,7 +136,10 @@ class HybridEngine:
                 "当前没有可用的外部引擎，请安装声明该运行时的转换插件。"
                 % (suffix, str(job.target).upper()))
         log.info("转换 %s → %s 走%s", Path(job.source).name, job.target, reason)
-        return engine.convert(job, out_dir, quality=quality, cancel=cancel)
+        # image/text 原样跟着路由走：内置引擎会处理，外部引擎收下但忽略
+        # （见 ExternalEngine.convert），两条路共享同一个调用形状。
+        return engine.convert(job, out_dir, quality=quality, cancel=cancel,
+                              image=image, text=text)
 
 
 def select(runtime_ids=(), owner: str = "") -> HybridEngine:

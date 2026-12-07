@@ -129,10 +129,16 @@ def test_convert_plugin_opens_convert_page(app, tmp_data):
 
 
 def test_convert_page_falls_back_when_plugin_is_gone(app, tmp_data):
-    """插件没了/坏了，下拉框要退回内置格式表，而不是空着。"""
-    from wsdock.ui.pages.convert import FALLBACK_TARGETS
+    """v7 起格式表由页面按模式内置：插件没了/坏了，表格照常可用。"""
+    from wsdock.ui.pages.convert import _target_ids
 
     shell = _shell()
     shell.convert.set_plugin("no.such.plugin")
-    assert shell.convert._target.count() == len(FALLBACK_TARGETS)
-    assert shell.convert._target.currentData() == "pdf"
+    for mode in ("doc", "proc", "tex"):
+        shell.convert._switch_mode(mode)
+        shown = [shell.convert._target.itemData(i)
+                 for i in range(shell.convert._target.count())]
+        # count 里含分组分隔行；目标 id 必须一个不少，缺省选中第一项
+        assert [v for v in shown if v] == _target_ids(mode)
+        assert shell.convert._target.currentData() == _target_ids(mode)[0]
+    shell.convert._switch_mode("doc")

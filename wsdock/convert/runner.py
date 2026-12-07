@@ -233,14 +233,19 @@ def _json_of(text: str):
 
 def convert_one(tool, job: Job, out_dir: Path, *,
                 timeout: float = DEFAULT_TIMEOUT, quality: int | None = None,
-                cancel=None) -> list[Path]:
+                cancel=None, image=None, text=None) -> list[Path]:
     """转一个文件，返回校验过的输出路径。
 
     `tool` 可以是外部引擎程序的路径（起子进程），也可以是一个引擎对象
     （内置 Python 引擎）——后者自己保证输出落在 `out_dir` 里。
+
+    `image` / `text` 是进程内的处理选项（ImageOptions / TextOptions），
+    **仅在内置引擎路由生效**：`tool` 是外部程序路径时会被忽略——外部程序
+    的命令行不认识这些参数，硬传只会让参数解析失败。
     """
     if hasattr(tool, "convert") and not isinstance(tool, (str, bytes, Path)):
-        return tool.convert(job, out_dir, quality=quality, cancel=cancel)
+        return tool.convert(job, out_dir, quality=quality, cancel=cancel,
+                            image=image, text=text)
     source = Path(job.source)
     if not source.is_file():
         raise ConvertError("找不到这个文件：%s" % source.name)
@@ -339,12 +344,17 @@ def convert_one(tool, job: Job, out_dir: Path, *,
 def convert_many(tool, jobs: Iterable[Job], out_dir: Path, *,
                  timeout: float = DEFAULT_TIMEOUT,
                  cancel=None,
+                 image=None,
+                 text=None,
                  on_start: Callable[[Job], None] | None = None,
                  on_done: Callable[[dict], None] | None = None) -> list[dict]:
     """按文件逐个跑。一次一个进程：进度按文件数走，取消也能卡在文件之间。
 
     约定：返回的 `results` 与传入的 `jobs` 等长。取消时没轮到的文件也各记
     一条 `cancelled`，否则界面会永远把它们显示成「等待」。
+
+    `image` / `text` 原样透传给每次 `convert_one`，语义见它的 docstring
+    （仅引擎对象路由生效，外部程序路径忽略）。
     """
     queue = list(jobs)
     results: list[dict] = []
@@ -370,7 +380,7 @@ def convert_many(tool, jobs: Iterable[Job], out_dir: Path, *,
         notify(on_start, job)
         try:
             outputs = convert_one(tool, job, out_dir, timeout=timeout,
-                                  cancel=cancel)
+                                  cancel=cancel, image=image, text=text)
             result = {"source": Path(job.source), "state": "done",
                       "outputs": outputs, "error": ""}
         except Cancelled as exc:
