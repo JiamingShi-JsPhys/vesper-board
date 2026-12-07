@@ -44,3 +44,6 @@ settings.json
 *.bin
 web-profile/
 web-cache/
+
+# 临时打包试验（PyInstaller 的 dist/workpath）：几百 MB，随时可重建
+_scratch/

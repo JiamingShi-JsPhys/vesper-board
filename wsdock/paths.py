@@ -100,15 +100,20 @@ def has_user_data(root: Path) -> bool:
     try:
         entries = list(os.scandir(root))
     except OSError:
-        return True                        # 读不了就别当空目录处理
+        entries = None                     # 读不了：下面按「有数据」处理
+    if entries is None:
+        # 读不了就别当空壳。判断的用途是「能不能让位给旧目录的迁移」，
+        # 猜错一边的代价不对称：当成有数据只是少迁一次，当成空的会丢东西。
+        return True
     for entry in entries:
         if entry.name in DIAG_NAMES:
             continue
         if entry.is_dir(follow_symlinks=False):
             try:
-                if any(True for _ in os.scandir(entry.path)):
-                    return True
+                filled = any(True for _ in os.scandir(entry.path))
             except OSError:
+                filled = True              # 子目录读不了，同样按「有内容」算
+            if filled:
                 return True
             continue
         return True

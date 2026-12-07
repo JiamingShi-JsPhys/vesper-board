@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from .. import i18n
+from . import localize_convert
 
 _WEEKDAYS = {"一": "Mon", "二": "Tue", "三": "Wed", "四": "Thu",
              "五": "Fri", "六": "Sat", "日": "Sun", "天": "Sun"}
@@ -27,7 +28,7 @@ _EN = {
     "删除日程": "Delete event", "还不能保存": "Cannot save yet",
     "本周没有安排": "Nothing this week",
     "统一身份认证": "Single sign-on",
-    "文件转换": "File converter", "导入…": "Import…", "导入": "Import",
+    "导入…": "Import…", "导入": "Import",
     "清空列表": "Clear list", "清空": "Clear", "历史记录": "History",
     "还没有转换记录": "No conversions yet",
     "清空历史记录": "Clear history",
@@ -281,6 +282,66 @@ _EN = {
     "周一": "Mon", "周二": "Tue", "周三": "Wed", "周四": "Thu",
     "周五": "Fri", "周六": "Sat", "周日": "Sun",
     "一二三四五六日": "MTWTFSS",
+    # 文件处理页（1.2.0 起替代原来的单步转换）
+    "文件处理": "File tools",
+    "选文件 → 排步骤 → 预览 → 执行，事后可撤销":
+        "Pick files → line up steps → preview → run; undo any time",
+    "添加文件夹": "Add folder", "预览": "Preview", "执行": "Run",
+    "步骤": "Steps", "从模板开始…": "Start from a template…",
+    "＋ 添加步骤": "+ Add step",
+    "还没有步骤": "No steps yet",
+    "从上面的模板挑一个，或者点「添加步骤」。":
+        "Pick a template above, or add a step.",
+    "还没有文件": "No files yet",
+    "用「添加文件」挑几个，或「添加文件夹」整批加入。":
+        "Use Add files, or Add folder to bring in a whole tree.",
+    "另有 %d 个文件未列出": "%d more files not listed",
+    "最近的执行": "Recent runs", "可以整批撤销": "undoable as a batch",
+    "点右侧可以整批还原": "Undo from the right to restore the batch",
+    "撤销": "Undo", "撤销这次": "Undo this run",
+    "把这次的全部改动还原": "Restore every change from this run",
+    "导出报告": "Export report", "打开输出目录": "Open output folder",
+    "这次的结果": "This run",
+    "成功 %d · 失败 %d · 跳过 %d · 产出 %d 个文件（%s）":
+        "%d done · %d failed · %d skipped · %d files produced (%s)",
+    "选择文件": "Choose files", "选择文件夹": "Choose folder",
+    "执行前预览": "Preview", "再看看": "Not yet",
+    "预览只是算路径，没有动任何文件。":
+        "The preview only computes paths; nothing has been touched.",
+    "确认改动原文件": "Confirm changes to originals",
+    "确认删除": "Confirm deletion",
+    "移除全部 %d 个步骤？\n\n磁盘上的文件不会被改动。":
+        "Remove all %d step(s)?\n\nNothing on disk is touched.",
+    "这个文件夹读不了": "Cannot read this folder",
+    "没有找到文件": "No files found",
+    "这个文件夹里没有可处理的文件。": "Nothing to process in this folder.",
+    "还差一步": "One step short",
+    "先加文件、再排步骤，然后才谈得上预览。":
+        "Add files and steps first, then preview.",
+    "预览失败": "Preview failed", "没有可做的": "Nothing to do",
+    "按当前条件和步骤，没有文件会被处理。":
+        "With these filters and steps, no file would be processed.",
+    "从模板挑一个，或者点「添加步骤」。": "Pick a template, or add a step.",
+    "输出目录不可用": "Output folder is not usable",
+    "处理失败": "Run failed", "正在停下…": "Stopping…",
+    "输出目录还不存在": "Output folder does not exist yet",
+    "还没有产出文件，或者目录被移走了。":
+        "Nothing has been produced yet, or the folder was moved.",
+    "导出失败": "Export failed", "记录不见了": "Record is gone",
+    "这次执行的日志已经清理，没法再撤销。":
+        "This run's journal has been cleaned up; it can no longer be undone.",
+    "撤销这次执行": "Undo this run",
+    "没能全部还原": "Could not restore everything",
+    "报告已导出：%s": "Report saved: %s",
+    "没有开始": "Nothing ran", "准备中…": "Preparing…",
+    "替换现有步骤": "Replace current steps",
+    "把文件移出列表（不删磁盘文件）": "Remove from the list (files stay)",
+    "从列表移除（不会删除磁盘文件）": "Remove from the list (the file stays)",
+    "移除这一步（不影响磁盘文件）": "Remove this step (files are untouched)",
+    "上移": "Move up", "下移": "Move down", "编辑这一步": "Edit this step",
+    "手工加一步": "Add a step by hand",
+    "移除全部步骤（不删文件）": "Remove every step (files stay)",
+    "这一步会改动原文件": "This step changes the originals",
 }
 
 
@@ -382,9 +443,15 @@ _PATTERNS = (
 )
 
 
-def translate(text: str) -> str:
-    if not text or i18n.LANG != "en":
-        return text
+def _lookup(text: str) -> str | None:
+    """查一遍所有表，没命中返回 None。
+
+    顺序有讲究：文件处理页自己的表在最前。它那张表里有「删除」「执行」这类
+    通用词，和全局表撞车时以页内表为准（那里的英文是按这一页的语境写的）。
+    """
+    hit = localize_convert.translate(text)
+    if hit is not None:
+        return hit
     if text in _EN:
         return _EN[text]
     if text in _BASE:
@@ -393,7 +460,38 @@ def translate(text: str) -> str:
         match = pattern.match(text)
         if match:
             result = replacement(match)
-            return result if isinstance(result, str) else text
+            if isinstance(result, str):
+                return result
+    return None
+
+
+def translate(text: str) -> str:
+    if not text or i18n.LANG != "en":
+        return text
+    hit = _lookup(text)
+    if hit is not None:
+        return hit
+    # 「· 图片」这种带前导点的短标签：点留在外面，翻后半句
+    if text.startswith("· "):
+        rest = _lookup(text[2:])
+        if rest is not None:
+            return "· " + rest
+    # 拼出来的句子（「前缀 "a" · 带序号」「按年月分目录，保留原名」）：拆开逐段翻，
+    # 有一段翻出来了就按英文的标点拼回去。逐段查表不会误伤用户数据——只有整段
+    # 命中词条才会被替换。
+    for sep, joiner in ((" · ", " · "), ("，", ", ")):
+        if sep not in text:
+            continue
+        pieces = text.split(sep)
+        done = []
+        for piece in pieces:
+            # 「· 前缀 "a" · 带序号」：拆完第一段还带着句首那个点，先摘掉再查
+            lead = "· " if piece.startswith("· ") else ""
+            core = piece[len(lead):]
+            hit = _lookup(core)
+            done.append(lead + (hit if hit is not None else core))
+        if done != pieces:
+            return joiner.join(done)
     return text
 
 
@@ -438,10 +536,25 @@ def localize_widget(root) -> None:
                 if isinstance(original, str):
                     widget.setItemText(index, original)
 
+    from .widgets import ElidedLabel
+
     widgets = [root] + list(root.findChildren(QWidget)) if isinstance(root, QWidget) else []
     for widget in widgets:
         if not english:
             restore(widget)
+            continue
+        if widget.isWindow():
+            # 对话框和主窗口的标题栏也是界面文字，别让它留在中文
+            _apply_text(widget, "vb_title", widget.windowTitle,
+                        widget.setWindowTitle)
+        if widget.isWindow():
+            # 对话框和主窗口的标题栏也是界面文字，别让它留在中文
+            _apply_text(widget, "vb_title", widget.windowTitle,
+                        widget.setWindowTitle)
+        if isinstance(widget, ElidedLabel):
+            # 自绘控件，不继承 QLabel：只有声明过要翻的那几个才进表
+            if widget.translatable:
+                _apply_text(widget, "vb_text", widget.text, widget.setText)
             continue
         if isinstance(widget, (QLabel, QAbstractButton)):
             _apply_text(widget, "vb_text", widget.text, widget.setText)

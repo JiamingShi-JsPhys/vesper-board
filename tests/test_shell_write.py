@@ -124,15 +124,15 @@ def test_convert_plugin_opens_convert_page(app, tmp_data):
 
     shell.open_page("plugin:vesper.convert")
     assert shell.stack.currentWidget() is shell.convert
-    assert shell.convert._target.count() >= 5
-    assert shell.convert._target.currentData()
+    # 页面拿到的是插件声明的目标格式表（宿主只负责把它喂给「格式转换」步骤）
+    assert len(shell.convert._targets) >= 4
+    assert dict(shell.convert._targets).get("PDF") == "pdf"
+
 
 
 def test_convert_page_falls_back_when_plugin_is_gone(app, tmp_data):
-    """插件没了/坏了，下拉框要退回内置格式表，而不是空着。"""
-    from wsdock.ui.pages.convert import FALLBACK_TARGETS
+    """插件没了/坏了，格式表要退回内置那一份，而不是空着。"""
 
     shell = _shell()
     shell.convert.set_plugin("no.such.plugin")
-    assert shell.convert._target.count() == len(FALLBACK_TARGETS)
-    assert shell.convert._target.currentData() == "pdf"
+    assert shell.convert._targets == [("PDF", "pdf")]

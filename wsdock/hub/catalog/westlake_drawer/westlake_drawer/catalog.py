@@ -69,6 +69,9 @@ def is_stale(api, max_age: float = DEFAULT_MAX_AGE) -> bool:
     try:
         last = float(sync.get("lastSuccess") or 0)
     except (TypeError, ValueError):
+        last = None                        # 记录坏了：下面按过期处理
+    if last is None:
+        # 时间戳读不出来就当过期。方向不能反：当成新鲜会让坏掉的缓存永远不刷新。
         return True
     return (time.time() - last) > max_age
 

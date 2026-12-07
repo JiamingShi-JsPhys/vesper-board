@@ -1,4 +1,4 @@
-"""内置转换引擎：转换在本进程里完成，不依赖任何外部可执行文件。
+"""格式转换步骤：转换在本进程里完成，不依赖任何外部可执行文件。
 
 覆盖范围（都只用 Python 标准库 + PySide6，不需要额外装东西）：
 
@@ -11,10 +11,11 @@
 
 刻意**不**做的事：音视频（mp3/mp4）、PDF 版式还原、Office 复杂排版。这些
 要么需要 ffmpeg 这类外部引擎，要么需要一整套排版实现；遇到时 `supports()`
-返回假，由宿主回退到插件声明并已准备好的外部引擎，而不是给一个「看起来成功」的坏结果。
+返回假，`convert()` 这一步就跳过这个文件并说明原因，而不是给一个「看起来成功」
+的坏结果。
 
-线程模型：所有函数都是同步的，由 `convert_many` 在工作线程里逐个调用。
-`cancel` 在每个文件、每一页之间检查一次，长文档也能及时停下。
+线程模型：所有函数都是同步的，由 `executor` 在工作线程里逐个调用。`cancel`
+在每个文件、每一页之间检查一次，长文档也能及时停下。
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ from PySide6.QtGui import (QFont, QImage, QImageReader, QImageWriter, QPageLayou
 from PySide6.QtPdf import QPdfDocument
 
 from . import ooxml
-from .runner import Cancelled, ConvertError
+from .errors import Cancelled, ConvertError
+from .model import human_size
+from .ops_general import Context, OpResult, _fail, _ok, _skip
 
 log = logging.getLogger("wsdock.convert")
 
@@ -414,15 +417,16 @@ def _csv_rows(path: Path) -> list[list[str]]:
     return rows[:100000]
 
 
-# ------------------------------------------------------------------ 主入口
-def convert(source: Path, target: str, out_dir: Path, *,
-            quality: int | None = None, cancel=None) -> list[Path]:
+# ------------------------------------------------------------------ 干活的部分
+def render(source: Path, target: str, out_dir: Path, *,
+           quality: int | None = None, cancel=None) -> list[Path]:
+    """把 `source` 转成 `target`，返回写出的文件（PDF 转图片会是一批）。"""
     source = Path(source)
     target = str(target or "").lower().strip()
     if not source.is_file():
         raise ConvertError("找不到这个文件：%s" % source.name)
     if not supports(source, target):
-        raise ConvertError("内置引擎不支持把 .%s 转成 %s"
+        raise ConvertError("不支持把 .%s 转成 %s"
                            % (source.suffix.lstrip("."), target.upper()))
     out = Path(out_dir)
     try:
@@ -473,4 +477,45 @@ def convert(source: Path, target: str, out_dir: Path, *,
     except OSError as exc:
         raise ConvertError("写文件失败：%s" % exc) from exc
 
-    raise ConvertError("内置引擎不支持这个转换：%s → %s" % (source.name, target))
+    raise ConvertError("不支持这个转换：%s → %s" % (source.name, target))
+
+
+# ------------------------------------------------------------------ 步骤入口
+def convert(ctx: Context, src: Path, params: dict, step_id: str = "") -> OpResult:
+    """流水线里的「格式转换」一步。不支持的组合直接跳过，不算失败。"""
+    src = Path(src)
+    target = str(params.get("target") or "pdf").lower().strip()
+    if not ctx.exists(src):
+        return _skip(src, "convert", "不是普通文件", step_id)
+    if not supports(src, target):
+        suffix = src.suffix.lstrip(".").upper() or "?"
+        return _skip(src, "convert", "%s 不能转成 %s" % (suffix, target.upper()),
+                     step_id)
+    if ctx.dry_run:
+        name = "%s.%s" % (src.stem, _ext(target))
+        return _ok(src, "convert", "→ %s" % name, ctx.out_dir / name, step_id)
+    raw_quality = params.get("quality")
+    try:
+        quality = int(raw_quality) if raw_quality else None
+    except (TypeError, ValueError):
+        quality = None
+    try:
+        outputs = render(src, target, ctx.out_dir, quality=quality,
+                         cancel=ctx.cancel)
+    except Cancelled:
+        raise
+    except ConvertError as exc:
+        return _fail(src, "convert", str(exc), step_id)
+    if not outputs:
+        return _skip(src, "convert", "没有产出文件", step_id)
+    for path in outputs:
+        ctx.journal.record("write", dst=path, note="convert")
+    first = outputs[0]
+    detail = "→ %s" % first.name
+    if len(outputs) > 1:
+        detail = "→ %d 个文件（%s …）" % (len(outputs), first.name)
+    try:
+        detail += "（%s）" % human_size(first.stat().st_size)
+    except OSError:
+        pass
+    return _ok(src, "convert", detail, first, step_id)

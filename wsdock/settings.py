@@ -113,8 +113,11 @@ class Settings:
     quiet_end: int = 7
     last_brief_day: str = ""   # YYYY-MM-DD，早报每天只发一次
     use_embedded_login: bool = True
-    convert_dir: str = ""         # 上次选的文件转换输出目录
-    convert_target: str = "pdf"   # 上次选的目标格式
+    convert_dir: str = ""         # 上次选的文件处理输出目录
+    convert_target: str = "pdf"   # 旧版遗留字段，只为兼容已有配置
+    fileproc_rule: str = ""       # 旧版：单份步骤（只为兼容已有配置，读到就迁到 doc）
+    fileproc_rules: str = ""      # 三个模式各自的步骤（规则 JSON 字符串）
+    fileproc_delete_quiet: str = ""   # YYYY-MM-DD，这天不再问「删除记录」
 
     @classmethod
     def load(cls) -> "Settings":

@@ -44,11 +44,16 @@ def due_tone(dt: datetime | None) -> QColor:
 class ElidedLabel(QWidget):
     """A label that shortens itself with an ellipsis instead of widening."""
 
-    def __init__(self, text: str, font: QFont, color: QColor, parent=None):
+    def __init__(self, text: str, font: QFont, color: QColor, parent=None,
+                 translatable: bool = False):
+        # `translatable=True` 只给「自己写的界面文字」用（步骤行的变更说明）。
+        # 文件路径、课程名这些是用户数据，不能进英文层——一个叫「删除」的文件
+        # 不该在英文模式下变成 Delete。
         super().__init__(parent)
         self._text = text
         self._font = font
         self._color = color
+        self.translatable = translatable
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(QFontMetrics(font).height() + 2)
 

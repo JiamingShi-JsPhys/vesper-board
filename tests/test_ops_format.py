@@ -1,4 +1,4 @@
-"""Python 版转换引擎：能力表、图片/文档互转、以及「不支持就明说」。
+"""格式转换步骤：能力表、图片/文档互转、以及「不支持就明说」。
 
 这里只验证「产出存在、结构能被自己读回来、不该做的事会报错」。排版是否好看
 属于人工验收：CI 里没有中文字体，渲染出来是方块，断言像素没有意义。
@@ -14,8 +14,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
-from wsdock.convert import native, ooxml
-from wsdock.convert.runner import ConvertError
+from wsdock.convert import ooxml, ops_format
+from wsdock.convert.errors import ConvertError
 
 
 @pytest.fixture(scope="module")
@@ -103,22 +103,22 @@ def _pptx(path: Path) -> Path:
     ("a.png", "pptx", False),
 ])
 def test_supports_matrix(source, target, expected):
-    assert native.supports(source, target) is expected
+    assert ops_format.supports(source, target) is expected
 
 
 # ------------------------------------------------------------------ 图片
 def test_image_to_image_and_pdf(qt_app, tmp_path):
     source = _image(tmp_path / "照片.png")
-    jpg = native.convert(source, "jpg", tmp_path / "out")[0]
+    jpg = ops_format.render(source, "jpg", tmp_path / "out")[0]
     assert jpg.suffix == ".jpg" and jpg.stat().st_size > 0
-    pdf = native.convert(source, "pdf", tmp_path / "out")[0]
+    pdf = ops_format.render(source, "pdf", tmp_path / "out")[0]
     assert pdf.suffix == ".pdf" and pdf.read_bytes().startswith(b"%PDF")
 
 
 def test_pdf_renders_one_png_per_page(qt_app, tmp_path):
     source = _image(tmp_path / "page.png")
-    pdf = native.convert(source, "pdf", tmp_path / "out")[0]
-    pages = native.convert(pdf, "png", tmp_path / "pages")
+    pdf = ops_format.render(source, "pdf", tmp_path / "out")[0]
+    pages = ops_format.render(pdf, "png", tmp_path / "pages")
     assert len(pages) == 1
     assert pages[0].name == "page-001.png"
     assert pages[0].read_bytes().startswith(b"\x89PNG")
@@ -126,8 +126,8 @@ def test_pdf_renders_one_png_per_page(qt_app, tmp_path):
 
 def test_same_name_never_overwrites(qt_app, tmp_path):
     source = _image(tmp_path / "同名.png")
-    first = native.convert(source, "jpg", tmp_path / "out")[0]
-    second = native.convert(source, "jpg", tmp_path / "out")[0]
+    first = ops_format.render(source, "jpg", tmp_path / "out")[0]
+    second = ops_format.render(source, "jpg", tmp_path / "out")[0]
     assert first != second
     assert second.name == "同名 (1).jpg"
 
@@ -136,7 +136,7 @@ def test_same_name_never_overwrites(qt_app, tmp_path):
 def test_markdown_to_pdf(qt_app, tmp_path):
     source = tmp_path / "说明.md"
     source.write_text("# 标题\n\n正文\n\n- 一项\n", encoding="utf-8")
-    pdf = native.convert(source, "pdf", tmp_path / "out")[0]
+    pdf = ops_format.render(source, "pdf", tmp_path / "out")[0]
     assert pdf.stat().st_size > 0
 
 
@@ -150,7 +150,7 @@ def test_docx_reader_keeps_heading_bold_table_and_image(qt_app, tmp_path):
 
 def test_docx_to_pdf(qt_app, tmp_path):
     source = _docx(tmp_path / "稿子.docx")
-    pdf = native.convert(source, "pdf", tmp_path / "out")[0]
+    pdf = ops_format.render(source, "pdf", tmp_path / "out")[0]
     assert pdf.stat().st_size > 0
 
 
@@ -162,7 +162,7 @@ def test_pptx_reader_extracts_title_and_lines(qt_app, tmp_path):
 def test_csv_to_xlsx_round_trip(qt_app, tmp_path):
     source = tmp_path / "表格.csv"
     source.write_text("名字,分数\n张三,90\n李四,85\n", encoding="utf-8")
-    book = native.convert(source, "xlsx", tmp_path / "out")[0]
+    book = ops_format.render(source, "xlsx", tmp_path / "out")[0]
     sheets = ooxml.read_xlsx(book)
     assert sheets[0].rows == [["名字", "分数"], ["张三", "90"], ["李四", "85"]]
 
@@ -170,7 +170,7 @@ def test_csv_to_xlsx_round_trip(qt_app, tmp_path):
 def test_text_to_docx_and_back(qt_app, tmp_path):
     source = tmp_path / "笔记.md"
     source.write_text("# 大标题\n\n## 小标题\n\n- 要点\n", encoding="utf-8")
-    docx = native.convert(source, "docx", tmp_path / "out")[0]
+    docx = ops_format.render(source, "docx", tmp_path / "out")[0]
     blocks, _media = ooxml.read_docx(docx)
     assert [block.kind for block in blocks][:2] == ["h1", "h2"]
     # 项目符号写成字面量「• 」，重读时按普通段落回来，但内容不能丢。
@@ -181,7 +181,7 @@ def test_broken_ooxml_is_reported_not_raised_as_zip_error(qt_app, tmp_path):
     source = tmp_path / "坏文件.docx"
     source.write_bytes(b"not a zip")
     with pytest.raises(ConvertError) as exc:
-        native.convert(source, "pdf", tmp_path / "out")
+        ops_format.render(source, "pdf", tmp_path / "out")
     assert "Office" in str(exc.value) or "XML" in str(exc.value)
 
 
@@ -189,10 +189,10 @@ def test_broken_ooxml_is_reported_not_raised_as_zip_error(qt_app, tmp_path):
 def test_media_is_refused_with_a_reason(qt_app, tmp_path):
     source = _image(tmp_path / "a.png")
     with pytest.raises(ConvertError) as exc:
-        native.convert(source, "mp3", tmp_path / "out")
-    assert "内置引擎不支持" in str(exc.value)
+        ops_format.render(source, "mp3", tmp_path / "out")
+    assert "不支持把" in str(exc.value)
 
 
 def test_missing_source_is_refused(qt_app, tmp_path):
     with pytest.raises(ConvertError):
-        native.convert(tmp_path / "没有.png", "jpg", tmp_path / "out")
+        ops_format.render(tmp_path / "没有.png", "jpg", tmp_path / "out")

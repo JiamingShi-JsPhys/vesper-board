@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
+  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
@@ -59,7 +59,7 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 - **形象**：小西七种状态（idle / hover / syncing / class / urgent / done / error），卡片式切换，64–200 px 可调；支持导入自己的形象，格式见 [docs/custom-skin.md](docs/custom-skin.md)。
 - **院徽球**：Alpha / Beta / Gamma / Delta 四个书院各一个。
 - **主题**：跟随系统 / 浅色 / 深色，切换即时生效；光晕与右上角标点默认关闭。
-- **文件转换**：图片互转、图片/文档转 PDF、PDF 转图片、文本与 Office 转 PDF 都由内置 Python 引擎在本机完成，不用另外下载外部程序；队列里的文件可以逐个移除，转换历史可单条删除或清空。
+- **文件处理**：把一串步骤排在一批文件上——改名、按类型归档、删重、打包解压、图片压缩与水印、文档转文本或 Markdown、格式互转都能连着跑。可选操作按加进来的文件类型给，步骤可以拖动排序，行右侧直接写明这一步会带来什么变化；跑完可整批撤销，导出的报告跟随界面语言。
 - **其它**：专注 25 分钟、导出 `.ics`、中英双语、开机自启、托盘菜单、气泡说话。
 
 ## 主窗口
@@ -106,24 +106,24 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ### Windows
 
-- **安装包**：运行 `VesperBoard-1.1.0-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 `VesperBoard-1.2.0-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装程序会先读注册表里已安装的版本：**装过旧版就直接覆盖安装到原来的目录**（登录状态、设置与转换历史都在 `%LOCALAPPDATA%\VesperBoard`，不受影响），
   安装位置可以在向导里自由改到其它磁盘。同一个版本再跑一次则按「修复」处理。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 `VesperBoard-1.1.0-win-x64.zip`，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
-- **静默安装**：`VesperBoard-1.1.0-setup.exe /S`（默认沿用上次目录并保留数据）；
+- **免安装**：解压 `VesperBoard-1.2.0-win-x64.zip`，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
+- **静默安装**：`VesperBoard-1.2.0-setup.exe /S`（默认沿用上次目录并保留数据）；
   指定目录用 `/S /D=D:\Apps\VesperBoard`，`/D` 必须是最后一个参数、路径不加引号。
 
 ### Linux
 
-- 解压 `VesperBoard-1.1.0-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
+- 解压 `VesperBoard-1.2.0-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
   zip 里保留了符号链接，请用会保留链接的 `unzip`、`bsdtar` 或文件管理器解压；
   用 Python 的 `zipfile` 解压会把链接写成文本文件，程序起不来。
 - 或者安装 `.deb`（由 `packaging/build_deb.sh` 生成）。
 
 ### macOS
 
-从 Release 下载 `VesperBoard-v1.1.0-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
+从 Release 下载 `VesperBoard-v1.2.0-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
 
 - 这是**未签名、未公证**的 `.app`：解压后首次打开会被 Gatekeeper 拦下，
   右键 →「打开」→「打开」，或执行 `xattr -dr com.apple.quarantine "Vesper Board.app"`。
@@ -157,7 +157,7 @@ python main.py
 - **右键球**：菜单（打开面板 / 立即刷新 / 设置 / 置顶显示 · 普通窗口层 · 贴桌面 / 退出）。
 - **作业行**：点「提交」选文件 → 确认后上传；点行本身打开详情；右键可归档或设提醒。
 - **课表行**：显示时间、课程、教室、老师；正在上的课高亮。
-- **文件转换**：添加文件 → 选目标格式 → 开始。文件行右侧的 × 只把文件移出列表，原文件不动；转换完成后历史区会留一条记录，点它打开输出目录，× 只删记录。
+- **文件处理**：加文件 → 排步骤 → 执行。文件行右侧的 × 只把文件移出列表，原文件不动；会改动原文件的步骤在行内标一个「改」字，执行前再逐条确认，跑完能在「最近执行」里整批撤销，也可以只删掉那条记录。只处理一个文件时不再按类型建子目录，直接放进「输出到」。
 - **Esc**：收起面板。
 - 托盘图标有同样的菜单。
 

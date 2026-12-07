@@ -1,22 +1,23 @@
 id = "vesper.convert"
-name = "文件转换"
-version = "1.1.0"
+name = "文件处理"
+version = "1.2.0"
 api = 1
 kind = "inproc"
 entry = "plugin"
-description = "把文档、图片和媒体转成别的格式。内置 Python 引擎，不需要额外下载。"
+description = "重命名、整理、删重、打包解压、图片压缩、文档转文本、格式互转。多步流水线，执行前可预览，事后可整批撤销。"
 activation = ["onStartup", "onView:convert"]
 
+# `files` 只能声明 none/read——真正的写操作由宿主进程执行，先过执行前的确认框，
+# 每一步都记进回滚日志、可从备份还原。插件本身永远拿不到写权限。
 [permissions]
 files = "read"
 
-# 1.1.0-beta.7 起转换由宿主的 Python 引擎完成（wsdock/convert/native.py），
-# 不再强制下载任何外部程序。外部引擎是可选项，需要时在「设置 → 高级」里指定；
-# 这里故意不写 [[requires]]——写上去就等于「装插件先下几百 MB」。
+# 故意不写 [[requires]]：转换、图片、文档、文本都在本进程完成，不需要额外下载。
+# 只有音频步骤要用系统里的 ffmpeg，找不到时会跳过并说明，不强制安装。
 
 [[views]]
 id = "convert"
-title = "文件转换"
+title = "文件处理"
 icon = "grid"
 order = 30
 kind = "convert"
