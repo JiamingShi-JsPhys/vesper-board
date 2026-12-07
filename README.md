@@ -15,6 +15,7 @@
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab">
+  <a href="https://github.com/JiamingShi-JsPhys/vesper-board/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-1.2.0-2ea44f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-8b8b8f"></a>
 </p>
 
@@ -106,11 +107,11 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ### Windows
 
-- **安装包**：运行 `VesperBoard-1.2.0-setup.exe`。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 [`VesperBoard-1.2.0-setup.exe`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.2.0/VesperBoard-1.2.0-setup.exe)。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装程序会先读注册表里已安装的版本：**装过旧版就直接覆盖安装到原来的目录**（登录状态、设置与转换历史都在 `%LOCALAPPDATA%\VesperBoard`，不受影响），
   安装位置可以在向导里自由改到其它磁盘。同一个版本再跑一次则按「修复」处理。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 `VesperBoard-1.2.0-win-x64.zip`，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
+- **免安装**：解压 [`VesperBoard-1.2.0-win-x64.zip`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.2.0/VesperBoard-1.2.0-win-x64.zip)，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
 - **静默安装**：`VesperBoard-1.2.0-setup.exe /S`（默认沿用上次目录并保留数据）；
   指定目录用 `/S /D=D:\Apps\VesperBoard`，`/D` 必须是最后一个参数、路径不加引号。
 

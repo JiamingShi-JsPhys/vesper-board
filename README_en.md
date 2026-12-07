@@ -15,6 +15,7 @@
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab">
+  <a href="https://github.com/JiamingShi-JsPhys/vesper-board/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-1.2.0-2ea44f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-8b8b8f"></a>
 </p>
 
@@ -79,13 +80,13 @@ You need **Windows 10 / 11** or a 64-bit Linux desktop. macOS has an unsigned Ap
 
 ### Windows
 
-- **Installer**: run `VesperBoard-1.2.0-setup.exe`. It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
+- **Installer**: run [`VesperBoard-1.2.0-setup.exe`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.2.0/VesperBoard-1.2.0-setup.exe). It installs to `%LOCALAPPDATA%\Programs\VesperBoard` without admin rights and creates desktop and Start Menu shortcuts.
   It reads the installed version from the registry first: **an older install is upgraded in place**
   (login sessions, settings and conversion history live in `%LOCALAPPDATA%\VesperBoard` and are
   left alone), and the install location can be changed to another drive in the wizard. Running
   the same version again is treated as a repair.
   The installer is not code-signed, so SmartScreen may warn; choose "More info" → "Run anyway".
-- **Portable**: unzip `VesperBoard-1.2.0-win-x64.zip`, open the `VesperBoard` folder and run `VesperBoard.exe`.
+- **Portable**: unzip [`VesperBoard-1.2.0-win-x64.zip`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.2.0/VesperBoard-1.2.0-win-x64.zip), open the `VesperBoard` folder and run `VesperBoard.exe`.
 - **Silent**: `VesperBoard-1.2.0-setup.exe /S` reuses the previous folder and keeps data;
   pick a folder with `/S /D=D:\Apps\VesperBoard` (`/D` must be last and unquoted).
 
