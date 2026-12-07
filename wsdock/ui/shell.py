@@ -2146,6 +2146,9 @@ class Shell(QWidget):
         self.settings_changed.emit()
         self._apply_window_title()
         localize_widget(self)          # 语言切换后立刻重译/还原
+        # 文件处理页的行是按数据拼出来的，光翻控件树不够：切语言后重建一遍，
+        # 否则下一次重绘会把旧语言的原文又拼回去。
+        self.convert.refresh_language()
 
     def _request_login(self) -> None:
         self.login_requested.emit("canvas" if not self._canvas_ok else "ams")

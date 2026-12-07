@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from ... import campus, paths, security, session as session_store, update_trust, vault
 from ...autostart import is_enabled as autostart_enabled, set_enabled as set_autostart
-from ...i18n import set_language, t
+from ...i18n import set_language, t, zh
 from ...redact import redact_sensitive_data
 from ...settings import Settings
 from ...version import VERSION, version_line, version_tuple
@@ -136,11 +136,14 @@ def _combo(items: list[tuple[str, object]]) -> QComboBox:
     return box
 
 
-def _spin(maximum: int, suffix: str = "", minimum: int = 0) -> QSpinBox:
+def _spin(maximum: int, suffix_key: str = "", minimum: int = 0) -> QSpinBox:
+    """`suffix_key` 是 i18n 的键而不是成品文字：切语言时 `_sync_suffixes()`
+    会拿它重设一次（英文层只翻控件文字，不碰 QSpinBox 的后缀）。"""
     box = QSpinBox()
     box.setRange(minimum, maximum)
-    if suffix:
-        box.setSuffix(" " + suffix)
+    if suffix_key:
+        box.setSuffix(" " + t(suffix_key))
+        box.setProperty("vb_suffix_zh", suffix_key)
     box.setFont(theme.font(8.5))
     box.setFixedHeight(30)
     box.setMinimumWidth(104)
@@ -375,7 +378,7 @@ class SettingsPage(Page):
 
         language = SettingsGroup("语言")
         self.language = _combo([
-            (t("set.lang_system"), "system"),
+            (zh("set.lang_system"), "system"),
             ("中文", "zh"),
             ("English", "en"),
         ])
@@ -421,16 +424,16 @@ class SettingsPage(Page):
         look.add(SettingsRow("右上角状态点", self.badge_switch))
 
         self.badge_mode = _combo([
-            (t("set.badge_count"), "count"),
-            (t("set.badge_due"), "due"),
+            (zh("set.badge_count"), "count"),
+            (zh("set.badge_due"), "due"),
         ])
         self.badge_mode.currentIndexChanged.connect(self._on_badge_mode)
         look.add(SettingsRow("角标内容", self.badge_mode))
 
         self.level = _combo([
-            (t("level.top"), "top"),
-            (t("level.normal"), "normal"),
-            (t("level.desktop"), "desktop"),
+            (zh("level.top"), "top"),
+            (zh("level.normal"), "normal"),
+            (zh("level.desktop"), "desktop"),
         ])
         self.level.currentIndexChanged.connect(self._on_level)
         look.add(SettingsRow("悬浮球层级", self.level))
@@ -448,9 +451,9 @@ class SettingsPage(Page):
         look.add(SettingsRow("字号", self.font_size))
 
         self.theme_box = _combo([
-            (t("theme.system"), "system"),
-            (t("theme.light"), "light"),
-            (t("theme.dark"), "dark"),
+            (zh("theme.system"), "system"),
+            (zh("theme.light"), "light"),
+            (zh("theme.dark"), "dark"),
         ])
         self.theme_box.currentIndexChanged.connect(self._on_theme)
         look.add(SettingsRow("主题", self.theme_box))
@@ -541,7 +544,7 @@ class SettingsPage(Page):
     def _token_edit(self) -> QLineEdit:
         self.token_edit = QLineEdit(security.load_secret(paths.canvas_token_file()))
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token_edit.setPlaceholderText(t("set.token_hint"))
+        self.token_edit.setPlaceholderText(zh("set.token_hint"))
         self.token_edit.setFixedHeight(30)
         self.token_edit.setMinimumWidth(260)
         self.token_edit.setStyleSheet(self._edit_qss())
@@ -552,7 +555,7 @@ class SettingsPage(Page):
         self.session_edit = QLineEdit(
             session_store.load_ams_cookies().get("SESSION", ""))
         self.session_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.session_edit.setPlaceholderText(t("set.session_hint"))
+        self.session_edit.setPlaceholderText(zh("set.session_hint"))
         self.session_edit.setFixedHeight(30)
         self.session_edit.setMinimumWidth(260)
         self.session_edit.setStyleSheet(self._edit_qss())
@@ -578,10 +581,10 @@ class SettingsPage(Page):
         self.show_reminders = Switch()
         self.show_reminders.toggled.connect(self._on_display)
         display.add(SettingsRow("仅提醒、不用交的作业", self.show_reminders))
-        self.overdue_days = _spin(60, t("set.days"), 1)
+        self.overdue_days = _spin(60, "set.days", 1)
         self.overdue_days.valueChanged.connect(self._on_display)
         display.add(SettingsRow("「更早」阈值", self.overdue_days))
-        self.ahead_days = _spin(90, t("set.days"), 1)
+        self.ahead_days = _spin(90, "set.days", 1)
         self.ahead_days.valueChanged.connect(self._on_display)
         display.add(SettingsRow("「更晚」阈值", self.ahead_days))
         box.addWidget(display)
@@ -593,7 +596,7 @@ class SettingsPage(Page):
         care_row.setSpacing(8)
         self.class_remind = Switch()
         self.class_remind.toggled.connect(self._on_reminders)
-        self.class_minutes = _spin(60, t("set.min_before"), 1)
+        self.class_minutes = _spin(60, "set.min_before", 1)
         self.class_minutes.valueChanged.connect(self._on_reminders)
         care_row.addWidget(self.class_remind)
         care_row.addWidget(self.class_minutes)
@@ -605,8 +608,8 @@ class SettingsPage(Page):
         quiet_row = QHBoxLayout(quiet)
         quiet_row.setContentsMargins(0, 0, 0, 0)
         quiet_row.setSpacing(6)
-        self.quiet_start = _spin(23, t("set.oclock"))
-        self.quiet_end = _spin(23, t("set.oclock"))
+        self.quiet_start = _spin(23, "set.oclock")
+        self.quiet_end = _spin(23, "set.oclock")
         quiet_row.addWidget(self.quiet_start)
         quiet_row.addWidget(_muted("–", 8))
         quiet_row.addWidget(self.quiet_end)
@@ -622,7 +625,7 @@ class SettingsPage(Page):
         page, box = self._make_page()
 
         sync = SettingsGroup("同步")
-        self.interval = _spin(60, t("set.minutes"), 1)
+        self.interval = _spin(60, "set.minutes", 1)
         self.interval.valueChanged.connect(self._on_interval)
         sync.add(SettingsRow("刷新间隔", self.interval))
         self.autostart_switch = Switch()
@@ -653,7 +656,7 @@ class SettingsPage(Page):
         # 否则 `<b>` 一类字符能让标签显示成完全不同的东西。
         self.update_msg.setTextFormat(Qt.TextFormat.PlainText)
         status_box.addWidget(self.update_msg)
-        self.update_install = _pill(t("set.install_update"), self._install_update,
+        self.update_install = _pill(zh("set.install_update"), self._install_update,
                                     "primary")
         self.update_install.hide()
         status_box.addWidget(self.update_install, 0, Qt.AlignmentFlag.AlignLeft)
@@ -685,14 +688,14 @@ class SettingsPage(Page):
 
         has_canvas = session_store.has_any_canvas_auth()
         has_ams = session_store.has_ams_session()
-        self.login_btn.setText(t("set.relogin") if (has_canvas and has_ams)
-                               else t("set.login"))
+        self.login_btn.setText(zh("set.relogin") if (has_canvas and has_ams)
+                               else zh("set.login"))
         self.logout_btn.setEnabled(has_canvas or has_ams)
-        self.account_title.setText(t("set.signed_both") if (has_canvas and has_ams)
-                                   else t("set.signed_out")
+        self.account_title.setText(zh("set.signed_both") if (has_canvas and has_ams)
+                                   else zh("set.signed_out")
                                    if not (has_canvas or has_ams)
-                                   else t("set.signed_canvas_only")
-                                   if has_canvas else t("set.signed_ams_only"))
+                                   else zh("set.signed_canvas_only")
+                                   if has_canvas else zh("set.signed_ams_only"))
         self._dot(self.canvas_dot, has_canvas)
         self._dot(self.ams_dot, has_ams)
         self._set_switch(self.embedded_switch, bool(getattr(s, "use_embedded_login", True)))
@@ -793,7 +796,15 @@ class SettingsPage(Page):
         self.settings.language = code
         set_language(code)
         self.language_changed.emit(code)
+        self._sync_suffixes()
         self._persist()
+
+    def _sync_suffixes(self) -> None:
+        """数字框的后缀不在英文层的处理范围里，切语言时自己重设一遍。"""
+        for box in self.findChildren(QSpinBox):
+            key = box.property("vb_suffix_zh")
+            if key:
+                box.setSuffix(" " + t(str(key)))
 
     def _on_theme(self, _index: int) -> None:
         # 只改设置、发信号。真正切主题的是 Dock：它要在切换前记下旧模式，
@@ -1000,7 +1011,7 @@ class SettingsPage(Page):
         if self._release_thread is not None and self._release_thread.isRunning():
             return
         self.update_btn.setEnabled(False)
-        self.update_btn.setText(t("set.checking"))
+        self.update_btn.setText(zh("set.checking"))
         self.update_status.hide()
         self.update_install.setVisible(False)
         self.update_open.setVisible(False)
@@ -1015,7 +1026,7 @@ class SettingsPage(Page):
 
     def _on_update_finished(self) -> None:
         self.update_btn.setEnabled(True)
-        self.update_btn.setText(t("set.check_update"))
+        self.update_btn.setText(zh("set.check_update"))
         if self.sender() is self._update_thread:
             self._update_thread = None
 
@@ -1027,7 +1038,7 @@ class SettingsPage(Page):
                 self.update_msg.setText(t("set.update_available") % tag)
                 self.update_install.setVisible(True)
                 self.update_install.setEnabled(True)
-                self.update_install.setText(t("set.install_update"))
+                self.update_install.setText(zh("set.install_update"))
                 # 等状态文字先画出来，再问；否则用户先看到弹窗、不知道背景发生了什么。
                 QTimer.singleShot(0, self._ask_install)
             else:
@@ -1113,7 +1124,7 @@ class SettingsPage(Page):
 
     def _reset_install_button(self) -> None:
         self.update_install.setEnabled(True)
-        self.update_install.setText(t("set.install_update"))
+        self.update_install.setText(zh("set.install_update"))
 
     def _start_download(self, asset) -> None:
         if self._download_thread is not None and self._download_thread.isRunning():

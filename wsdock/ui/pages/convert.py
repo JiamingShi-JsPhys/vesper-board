@@ -1709,7 +1709,7 @@ class ConvertPage(Page, DropArea):
         for button, text in ((self._undo_many, "撤销选中"),
                              (self._forget_many, "删除选中")):
             button.setEnabled(bool(count))
-            button.setText(text + (" (%d)" % count if count else ""))
+            button.setText(translate(text + (" (%d)" % count if count else "")))
         runs = cvt.listing(5)
         self._all_box.blockSignals(True)
         self._all_box.setChecked(bool(runs) and count >= len(runs))
@@ -1790,6 +1790,18 @@ class ConvertPage(Page, DropArea):
             self._settings.fileproc_delete_quiet = today
             self._save()
         return True
+
+    def refresh_language(self) -> None:
+        """切了界面语言：把按数据拼出来的那几块重建一遍，再整体翻一次。
+
+        行里的文字是渲染时拼的（步骤名 + 变更说明 + 计数），只靠控件树翻译的话，
+        切语言当下能对，但下一次重绘又会按新语言之外的那份原文拼回去。
+        """
+        self._render_files()
+        self._render_steps()
+        self._render_history()
+        self._refresh_header()
+        self._relocalize()
 
     def _relocalize(self) -> None:
         """重建过控件树就补翻一次。
@@ -2156,7 +2168,9 @@ class ConvertPage(Page, DropArea):
         self._progress("正在停下…")
 
     def _toggle_history(self, expanded: bool) -> None:
-        self._history_toggle.setText(("▾ 最近执行" if expanded else "▸ 最近执行"))
+        # 就地翻：这里换文案之后不会再走一遍控件树翻译，写中文就等于把英文顶掉
+        self._history_toggle.setText(
+            translate("▾ 最近执行" if expanded else "▸ 最近执行"))
         self._history_body.setVisible(expanded)
         self._sync_history_head(self._history_box.count() > 0)
         if expanded:

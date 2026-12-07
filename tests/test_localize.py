@@ -416,3 +416,172 @@ def test_report_detail_strings_are_translated():
             if CJK.search(filled(text)) and CJK.search(translate(filled(text))):
                 missed.append("%s: %s" % (path.name, text))
     assert missed == [], missed
+
+
+def _page_texts(page, lang: str) -> list[str]:
+    """页面上的可见文字：标签、按钮、下拉项。"""
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel
+
+    out = [w.text() for w in page.findChildren(QLabel)
+           + page.findChildren(QAbstractButton) if w.text()]
+    for combo in page.findChildren(QComboBox):
+        out += [combo.itemText(i) for i in range(combo.count())]
+    return sorted(out)
+
+
+def test_settings_page_survives_a_language_round_trip(tmp_path, monkeypatch):
+    """设置页在英文模式下建出来，切回中文要和「一开始就是中文」一模一样。
+
+    这一页的下拉框与数字框在构造时填文字。英文模式下建出来的实例，切回中文后
+    那些值会一直停在英文（构造时写进去的就是英文，没有中文原文可还原）。
+    """
+    from PySide6.QtWidgets import QApplication
+
+    from wsdock import paths as app_paths, vault
+    from wsdock.settings import Settings
+    from wsdock.ui import theme
+    from wsdock.ui.shell import Shell
+
+    monkeypatch.setattr(app_paths, "data_dir", lambda: tmp_path / "data")
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+
+    def build(lang: str):
+        i18n.set_language(lang)
+        vault.reset_cache()
+        shell = Shell(settings=Settings())
+        shell.resize(1080, 900)
+        shell.show()
+        QApplication.instance().processEvents()
+        shell.open_page("settings")
+        QApplication.instance().processEvents()
+        return shell
+
+    zh_shell = build("zh")
+    baseline = _page_texts(zh_shell._pages["settings"], "zh")
+    zh_shell.deleteLater()
+
+    en_shell = build("en")
+    page = en_shell._pages["settings"]
+    assert _chinese(_page_texts(page, "en")) == set()
+
+    i18n.set_language("zh")
+    localize_widget(en_shell)
+    QApplication.instance().processEvents()
+    after = _page_texts(page, "zh")
+    en_shell.deleteLater()
+
+    assert [text for text in after if text not in baseline] == []
+
+
+def test_history_toggle_stays_english_after_collapsing(tmp_path, monkeypatch, app):
+    """折叠一次再展开，标题不能又变回中文。
+
+    `_toggle_history` 是重新写一遍标题（写的是中文原文）；英文模式下不补翻一次，
+    收起之后就会一直挂着「▸ 最近执行」。
+    """
+    from wsdock import convert as cvt, paths as app_paths, vault
+    from wsdock.settings import Settings
+    from wsdock.ui.pages.convert import ConvertPage
+
+    monkeypatch.setattr(app_paths, "data_dir", lambda: tmp_path / "data")
+    vault.reset_cache()
+    i18n.set_language("en")
+
+    page = ConvertPage(settings=Settings())
+    try:
+        work = tmp_path / "src"
+        work.mkdir()
+        (work / "a.txt").write_text("x", encoding="utf-8")
+        cvt.execute([work / "a.txt"], [cvt.Step("rename", {"prefix": "p_"})],
+                    out_dir=page._out_dir())
+        page._render_history()
+        assert not page._history_toggle.isHidden()
+
+        for expanded in (True, False, True, False):
+            page._history_toggle.setChecked(expanded)
+            page._toggle_history(expanded)
+            app.processEvents()
+            assert _chinese([page._history_toggle.text()]) == set(), expanded
+        assert "Recent runs" in page._history_toggle.text()
+        assert _chinese(_all_texts(page)) == set()
+    finally:
+        page._worker = None
+        page.shutdown()
+        page.deleteLater()
+
+
+def test_switching_language_updates_the_whole_window(tmp_path, monkeypatch):
+    """用设置页那个下拉真真切切切一遍：整窗（含文件处理页与设置页）都得跟着变。
+
+    这条盯的是「切了之后没人重译」「行是按数据拼的、翻控件树管不到」「点了
+    折叠按钮又把英文顶回中文」这一类问题——它们都不出现在首次构建的路径里。
+    """
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel
+
+    from wsdock import paths as app_paths, vault
+    from wsdock.convert.model import Step
+    from wsdock.settings import Settings
+    from wsdock.ui import theme
+    from wsdock.ui.shell import Shell
+
+    monkeypatch.setattr(app_paths, "data_dir", lambda: tmp_path / "data")
+    vault.reset_cache()
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+    i18n.set_language("zh")
+
+    shell = Shell(settings=Settings())
+    page = shell.convert
+    try:
+        work = tmp_path / "src"
+        work.mkdir()
+        for name in ("a.jpg", "b.txt"):
+            (work / name).write_bytes(b"x")
+        page._files = [work / "a.jpg", work / "b.txt"]
+        page._steps = [Step("rename", {"prefix": "p_"}), Step("move")]
+        page._render_files()
+        page._render_steps()
+        shell.resize(1080, 760)
+        shell.open_page("settings")
+        app_localize(shell)
+
+        def leftovers(root):
+            out = set()
+            for widget in root.findChildren(QLabel) + root.findChildren(QAbstractButton):
+                if widget.text() and CJK.search(widget.text()):
+                    out.add(widget.text())
+            for combo in root.findChildren(QComboBox):
+                for index in range(combo.count()):
+                    if CJK.search(combo.itemText(index)):
+                        out.add("combo: " + combo.itemText(index))
+            return out
+
+        settings_page = shell._pages["settings"]
+        assert leftovers(settings_page)          # 中文界面本来就有中文
+
+        # 1) 切到英文：设置页、文件处理页、整个窗口都不许再有汉字
+        settings_page.language.setCurrentIndex(2)
+        assert i18n.LANG == "en"
+        assert leftovers(shell) == set(), leftovers(shell)
+
+        # 2) 英文下点几下：折叠历史、勾一条记录——这些会就地改文案
+        page._toggle_history(True)
+        page._toggle_history(False)
+        page._pick("run-1", True)
+        assert page._history_toggle.text() == "▸ Recent runs"
+        assert CJK.search(page._undo_many.text()) is None
+
+        # 3) 切回中文：同一批文字要变回中文
+        settings_page.language.setCurrentIndex(1)
+        assert i18n.LANG == "zh"
+        assert "▸ 最近执行" == page._history_toggle.text()
+        assert leftovers(settings_page)           # 设置页回到中文
+        assert leftovers(page)                    # 文件处理页也回到中文
+    finally:
+        shell.deleteLater()
+
+
+def app_localize(root):
+    from wsdock.ui.localize import localize_widget
+    localize_widget(root)

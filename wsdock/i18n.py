@@ -300,6 +300,31 @@ def set_language(code: str) -> None:
     LANG = resolve(code)
 
 
+def zh(key: str) -> str:
+    """始终取中文那一列。
+
+    界面按「先摆中文、再由 ui.localize 换字」的规矩写：切语言时 localize 会把
+    控件上的中文换成英文，切回来再还原。构建时如果直接用 `t()` 按当前语言取值，
+    那些控件就没有中文原文可还原——英文模式下建出来的页面切回中文会一直是英文
+    （设置页的下拉框以前就是这样）。
+    """
+    pair = _TABLE.get(key)
+    return pair[0] if pair else key
+
+
+def zh(key: str, default: str | None = None) -> str:
+    """中文原文。
+
+    控件在**构造时**就填好的文字（下拉项、占位符）要用这个，不能用 `t()`：
+    `t()` 按当前语言取值，英文模式下建出来的控件里存的就是英文，切回中文时
+    英文层没有中文原文可还原，那些字会一直停在英文。
+    """
+    pair = _TABLE.get(key)
+    if pair is None:
+        return default if default is not None else key
+    return pair[0]
+
+
 def t(key: str, default: str | None = None) -> str:
     pair = _TABLE.get(key)
     if pair is None:
