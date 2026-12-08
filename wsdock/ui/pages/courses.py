@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from ... import events as events_store
 from ... import vault
 from ...models import Lesson, Snapshot
+from ... import timefmt
 from ...timefmt import to_local
 from .. import theme
 from ..kit import Page, _label, _muted, ams_hint
@@ -136,15 +137,22 @@ class WeekView(QWidget):
         self.range_end = 18 * 60
         self.scale = PX_PER_MIN
 
+    def refresh_language(self) -> None:
+        """星期名是画上去的，英文层扫不到；切语言时按当前语言重算一遍。"""
+        names = timefmt.weekdays()
+        self.day_labels = [(names[i], label) for i, (_old, label)
+                           in enumerate(self.day_labels)]
+        self.update()
+
     # ------------------------------------------------------------- 数据
     def set_week(self, monday: date, today: date,
                  buckets: dict[int, list[tuple[datetime, datetime, Lesson]]]) -> None:
         self.monday = monday
         self.today_index = today.weekday() if monday <= today < monday + timedelta(days=7) else None
         self.day_labels = [
-            (WEEKDAYS[i], "%d/%d" % ((monday + timedelta(days=i)).month,
-                                     (monday + timedelta(days=i)).day))
-            for i in range(7)
+            (text, "%d/%d" % ((monday + timedelta(days=i)).month,
+                              (monday + timedelta(days=i)).day))
+            for i, text in enumerate(timefmt.weekdays())
         ]
         self.buckets = buckets
 
@@ -557,6 +565,13 @@ class AgendaPage(Page):
             QMessageBox.warning(self, "没能保存", str(exc))
             return
         self._render()
+
+    def refresh_language(self) -> None:
+        """切语言时把自绘的星期名重算一遍（其余文字英文层会处理）。"""
+        view = getattr(self, "view", None)
+        if view is not None:
+            view.refresh_language()
+        self.update()
 
     def _delete_event(self, event_id: str) -> None:
         try:

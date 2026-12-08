@@ -619,3 +619,58 @@ def test_no_chinese_tooltips_anywhere_in_english_mode(tmp_path, monkeypatch, app
         assert _chinese(tips) == set(), _chinese(tips)
     finally:
         shell.deleteLater()
+
+
+def test_skin_cards_follow_the_language(tmp_path, monkeypatch, app):
+    """形象卡片的标题是画上去的（自绘 QFrame），英文层扫不到，得自己跟着语言走。
+
+    以前 `SkinPicker.reload()` 只在构造时跑一次，把当时的语言写进了卡片；
+    切到英文后标题仍是「图标球 / 晚星看板 / 院徽球」。
+    """
+    from wsdock import paths as app_paths, vault
+    from wsdock.settings import Settings
+    from wsdock.ui import theme
+    from wsdock.ui.pages.settings import SettingsPage
+
+    monkeypatch.setattr(app_paths, "data_dir", lambda: tmp_path / "data")
+    vault.reset_cache()
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+
+    i18n.set_language("zh")
+    page = SettingsPage(Settings())
+    try:
+        labels = page.skin.labels()
+        assert labels and _chinese([t for pair in labels for t in pair])
+        assert _chinese([], ) == set()
+
+        page.language.setCurrentIndex(2)          # English
+        assert i18n.LANG == "en"
+        app.processEvents()
+        assert _chinese([t for pair in page.skin.labels() for t in pair]) == set()
+
+        page.language.setCurrentIndex(1)          # 中文
+        assert _chinese([t for pair in page.skin.labels() for t in pair])
+    finally:
+        page.deleteLater()
+
+
+def test_timetable_weekday_names_follow_the_language(app):
+    """周视图的星期名是画上去的，英文层扫不到，切语言要自己重算。"""
+    from datetime import date
+
+    from wsdock import timefmt
+    from wsdock.ui.pages.courses import WeekView
+
+    i18n.set_language("zh")
+    view = WeekView()
+    monday = date(2026, 12, 7)
+    view.set_week(monday, monday, {day: [] for day in range(7)})
+    assert view.day_labels[0][0] == timefmt.WEEKDAYS_ZH[0]
+
+    i18n.set_language("en")
+    view.refresh_language()
+    assert [name for name, _ in view.day_labels] == timefmt.WEEKDAYS_EN
+    # 日期那一列不受影响
+    assert view.day_labels[0][1] == "12/7"
+    view.deleteLater()

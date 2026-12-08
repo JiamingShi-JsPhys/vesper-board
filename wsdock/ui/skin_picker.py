@@ -12,7 +12,8 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
-from ..i18n import LANG, t
+from .. import i18n
+from ..i18n import t
 from ..skins import all_characters
 from . import theme
 
@@ -180,6 +181,16 @@ class SkinPicker(QWidget):
         self._grid.setColumnStretch(PER_ROW, 1)
         self.reload()
 
+    def showEvent(self, event):  # noqa: N802
+        # 卡片上的字是画上去的，英文层看不见；切过语言就得重扫一遍。
+        if getattr(self, "_lang", None) != i18n.LANG:
+            self.reload()
+        super().showEvent(event)
+
+    def labels(self) -> list[tuple[str, str]]:
+        """当前卡片上的（标题, 副标题），给测试与无障碍用。"""
+        return [(card._title, card._subtitle) for card in self._cards.values()]
+
     def reload(self) -> None:
         """重扫一遍角色清单（导入新形象后调用）。"""
         while self._grid.count():
@@ -188,6 +199,7 @@ class SkinPicker(QWidget):
             if w is not None:
                 w.deleteLater()
         self._cards.clear()
+        self._lang = i18n.LANG
 
         from .ball import pet_root
         from .. import paths as _paths
@@ -209,8 +221,9 @@ class SkinPicker(QWidget):
                 elif v.kind == "emblem":
                     thumb = _emblem_thumb(v.key)
                 glyph = "W" if v.key == "crest" else "西"
-                card = SkinCard(v.key, v.en if LANG == "en" else v.zh,
-                                ch.en if LANG == "en" else ch.zh,
+                card = SkinCard(v.key,
+                                v.en if i18n.LANG == "en" else v.zh,
+                                ch.en if i18n.LANG == "en" else ch.zh,
                                 thumb, True, glyph)
                 card.picked.connect(self._pick)
                 self._cards[v.key] = card

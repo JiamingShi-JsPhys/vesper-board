@@ -797,6 +797,8 @@ class SettingsPage(Page):
         set_language(code)
         self.language_changed.emit(code)
         self._sync_suffixes()
+        # 形象卡片是自绘的，英文层看不见，切语言要自己重扫一遍
+        self.skin.reload()
         self._persist()
 
     def _sync_suffixes(self) -> None:
