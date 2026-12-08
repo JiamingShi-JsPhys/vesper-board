@@ -585,3 +585,37 @@ def test_switching_language_updates_the_whole_window(tmp_path, monkeypatch):
 def app_localize(root):
     from wsdock.ui.localize import localize_widget
     localize_widget(root)
+
+
+def test_no_chinese_tooltips_anywhere_in_english_mode(tmp_path, monkeypatch, app):
+    """整窗扫一遍提示气泡。
+
+    提示文字不在第一轮的整页用例里（那条只看文字与下拉项），侧栏那个「安装」
+    就是这么漏掉的：它走的是 `translate()`，可表里只有「安装 %s」没有「安装」。
+    """
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    from wsdock import paths as app_paths, vault
+    from wsdock.settings import Settings
+    from wsdock.ui import theme
+    from wsdock.ui.shell import Shell
+
+    monkeypatch.setattr(app_paths, "data_dir", lambda: tmp_path / "data")
+    vault.reset_cache()
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+    i18n.set_language("en")
+
+    shell = Shell(settings=Settings())
+    try:
+        shell.resize(1080, 760)
+        shell.show()
+        app.processEvents()
+        tips = set()
+        for widget in shell.findChildren(QLabel) + shell.findChildren(QAbstractButton):
+            if widget.toolTip():
+                tips.add(widget.toolTip())
+        assert tips
+        assert _chinese(tips) == set(), _chinese(tips)
+    finally:
+        shell.deleteLater()

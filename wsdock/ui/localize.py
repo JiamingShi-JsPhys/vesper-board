@@ -225,6 +225,7 @@ _EN = {
     "提交 %d 个文件": "Submit %d files",
     "（%d 个）": "(%d)",
     "卸载 %s": "Uninstall %s", "启用 %s": "Enable %s", "安装 %s": "Install %s",
+    "安装": "Install", "卸载": "Uninstall",
     "已卸载插件 %s": "Uninstalled %s", "已安装插件 %s": "Installed %s",
     "%s 已经在插件列表里。": "%s is already installed.",
     "插件 id 不合法。": "Invalid plugin id.",
