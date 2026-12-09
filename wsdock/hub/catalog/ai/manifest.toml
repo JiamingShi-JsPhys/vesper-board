@@ -1,0 +1,19 @@
+id = "vesper.ai"
+name = "AI 助手"
+version = "1.1.0"
+api = 1
+kind = "inproc"
+entry = "plugin"
+description = "像 Orca 一样驱动本机已登录的命令行代理（codex/claude/qwen…）对话。不保存、也不需要任何密钥。"
+activation = ["onStartup", "onView:chat"]
+
+[permissions]
+# 引擎是本机 CLI，网络由它们自己出；本应用不做任何网络请求。
+files = "none"
+
+[[views]]
+id = "chat"
+title = "AI 助手"
+icon = "chat"
+order = 35
+kind = "chat"

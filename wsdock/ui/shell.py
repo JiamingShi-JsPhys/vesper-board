@@ -39,6 +39,7 @@ from .kit import (CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
                   _label, _muted, _score_text, ams_hint, brand_pixmap)
 from .loading import LoadingOverlay
 from .localize import localize_widget, translate
+from .pages.ai_chat import AiChatPage
 from .pages.assignments import AssignmentsPage
 from .pages.convert import ConvertPage
 from .pages.courses import AgendaPage
@@ -1954,10 +1955,11 @@ class Shell(QWidget):
         self.plugin_page.load_finished.connect(self._on_plugin_loaded)
         self.plugin_page.load_started.connect(self._on_plugin_reload)
         self.convert = ConvertPage(self.registry, self._settings)
+        self.ai_chat = AiChatPage(self.registry, self._settings)
 
         for page in (self.today, self.courses, self.assignments, self.messages,
                      self.plugins, self.settings_page, self.plugin_page,
-                     self.convert):
+                     self.convert, self.ai_chat):
             self.stack.addWidget(page)
         self._pages = {"today": self.today, "courses": self.courses,
                        "assign": self.assignments, "messages": self.messages,
@@ -2199,6 +2201,15 @@ class Shell(QWidget):
                 self._cancel_plugin_load()
                 self.convert.set_plugin(plugin_id, view_id)
                 page = self.convert
+                self.stack.setCurrentWidget(page)
+                self._current_key = key
+                localize_widget(page)
+                return
+            if kind == "chat":
+                # AI 助手同款：页面在宿主，插件只贡献侧栏入口。
+                self._cancel_plugin_load()
+                self.ai_chat.set_plugin(plugin_id, view_id)
+                page = self.ai_chat
                 self.stack.setCurrentWidget(page)
                 self._current_key = key
                 localize_widget(page)

@@ -46,6 +46,31 @@ _EN = {
         "Delete all %d conversion records?\n\n"
         "Only the records are deleted; converted files stay in the output folder.",
     "添加文件": "Add files", "开始": "Start", "停止": "Stop",
+    "AI 助手": "AI assistant", "新会话": "New chat", "发送": "Send",
+    "引擎": "Engine", "系统提示": "System prompt", "测试": "Test",
+    "删除会话": "Delete chat",
+    "（还没有会话）": "(no chats yet)",
+    "还没有对话": "No conversations yet",
+    "问点什么，Enter 发送": "Ask something; press Enter to send",
+    "问点什么…（Enter 发送，Shift+Enter 换行）":
+        "Ask something… (Enter to send, Shift+Enter for a new line)",
+    "可选。例如：你是西湖大学的学习助手，回答简洁、用中文、给结论前先给理由。":
+        "Optional. e.g. You are a Westlake study assistant; answer "
+        "concisely in Chinese, reason before conclusions.",
+    "删除当前会话及其全部消息": "Delete this chat and all its messages",
+    "发一条最小消息验证引擎可用":
+        "Send a minimal message to verify the engine",
+    "引擎是本机装好并各自登录过的命令行代理；本应用不保存、也不需要任何密钥。":
+        "Engines are locally installed command-line agents already logged "
+        "in on their own; this app stores and needs no API keys.",
+    "（没有找到可用的引擎）": "(no usable engine found)",
+    "先选择一个可用的引擎": "Pick a usable engine first",
+    "没有可测试的引擎": "No engine to test",
+    "测试中…（发一条最小消息）": "Testing… (sending a minimal message)",
+    "正在取消…": "Cancelling…",
+    "本机没有找到 codex / claude / qwen / opencode 任何一个；请先安装并登录其中一个。":
+        "No codex / claude / qwen / opencode found on this machine; "
+        "install and log in to one of them first.",
     "转为": "Convert to", "输出到": "Output", "更改": "Change",
     "选择": "Choose", "选择文件": "Choose files",
     "选择输出目录": "Choose output folder",
@@ -380,6 +405,11 @@ def _notice_counts(match: re.Match) -> str:
 
 
 _PATTERNS = (
+    (re.compile(r"^正在思考…（(.+) · 可能要几十秒）$"),
+     _fmt("Thinking… (%s — may take a while)")),
+    (re.compile(r"^完成 · ([\d.]+) 秒$"), _fmt("Done · %s s")),
+    (re.compile(r"^删除「(.+)」和它的全部消息？删除后无法恢复。$"),
+     _fmt('Delete "%s" and all its messages? This cannot be undone.')),
     (re.compile(r"^(\d+) 月 (\d+) 日 · 周(.)$"), _weekday),
     (re.compile(r"^(.+) (\d+)月(\d+)日$"), _fmt("%s %s/%s")),
     (re.compile(r"^(\d+)月(\d+)日$"), _fmt("%s/%s")),

@@ -25,7 +25,7 @@ RESERVED_IDS = frozenset({"audit", "state", "integrity", "plugins"})
 _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
-VIEW_KINDS = ("list", "table", "cards", "timeline", "convert")
+VIEW_KINDS = ("list", "table", "cards", "timeline", "convert", "chat")
 PLUGIN_KINDS = ("inproc", "process")
 
 # 公共后缀（以及常见的「注册局级」后缀）。只写 `cn` / `edu.cn` 这类值会让
