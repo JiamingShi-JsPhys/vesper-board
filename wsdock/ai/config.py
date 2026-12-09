@@ -18,9 +18,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from .. import paths, vault
-from .engines import ENGINES
+from .engines import CLI_COMMAND_MAP
 
-_ENGINE_IDS = frozenset(e["id"] for e in ENGINES) | {"school"}
+_ENGINE_IDS = frozenset({"school"} | set(CLI_COMMAND_MAP))
 
 
 def config_path() -> Path:

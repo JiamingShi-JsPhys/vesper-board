@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from .client import AiError, chat, ping, trim_messages
 from .config import load_config, save_config, school_key, school_model
-from .engines import ENGINES, found, run, version_of, work_dir
+from .engines import found, run, version_of, work_dir
 from .errors import AiCancelled, AiError
 from .history import (MAX_MESSAGES, MAX_SESSIONS, append_message,
                       load_sessions, new_session, remove_session)
@@ -39,7 +39,7 @@ SCHOOL_MODEL = SCHOOL_MODELS[0]["id"]
 
 __all__ = ["AiError", "AiCancelled", "chat", "ping", "trim_messages",
            "load_config", "save_config", "school_key", "school_model",
-           "ENGINES", "found", "run", "version_of", "work_dir",
+           "found", "run", "version_of", "work_dir",
            "SCHOOL_BASE", "SCHOOL_MODELS", "SCHOOL_MODEL",
            "SCHOOL_KEY_PAGE", "MAX_SESSIONS", "MAX_MESSAGES",
            "load_sessions", "new_session", "append_message",

@@ -1,20 +1,22 @@
 """本机 agent CLI 引擎——像 Orca 一样：完全不碰 API key。
 
-认证在各自 CLI 的用户配置里（~/.codex/auth.json、claude 的托管代理、
-qwen 的账号缓存…）；本模块只负责找到它们、按各家的非交互参数拼命令、
-起进程、收文本。子进程复用 convert.proc 的同一套约束：环境白名单
-（令牌类变量不进子进程）、不弹窗、cwd 用中性工作目录（不让 agent 把
-用户当前目录当成它的项目去读）。
+引擎发现的来源就是 Orca 自己：``orca agent installed --json`` 列出本机
+装好并登录过的全部命令行代理（claude / codex / opencode2 / antigravity /
+qwen-code / copilot / dsh / zcode / kimi …）。Orca 清单之外，再按 PATH
+探测已知 CLI 兜底（Orca 不可用时）。
 
-各家 CLI 的本地配置怪癖用「rescue 重试」处理：先按标准参数跑；失败
-输出命中已知特征时，自动带修正参数重试一次（例如 codex 配置里的
-reasoning effort 与当前接口不匹配 → 补
-``-c model_reasoning_effort="low"``）。特征与修正是纯数据，加一家
-CLI 的怪癖不用改流程。
+认证在各自 CLI 的用户配置里；本模块只负责找到它们、按各家的非交互
+参数拼命令、起进程、收文本。子进程复用 convert.proc 的环境白名单与
+不弹窗约束；cwd 用中性工作目录。
+
+各家的本地配置怪癖用「rescue 重试」处理：标准参数失败且输出命中特征
+时，自动带修正参数重试一次（codex 的 reasoning effort 是真实案例）。
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import shutil
 import subprocess
 import time
@@ -24,33 +26,47 @@ from .. import paths
 from ..convert.proc import child_env, no_window_flags
 from .errors import AiCancelled, AiError
 
-log = __import__("logging").getLogger("wsdock.ai")
+log = logging.getLogger("wsdock.ai")
 
-# 一次调用的读上限与默认超时。LLM 很慢，超时给足；取消随时生效。
 MAX_OUTPUT = 2 * 1024 * 1024
 DEFAULT_TIMEOUT = 300.0
 
-ENGINES = (
-    {"id": "codex", "label": "Codex", "cmd": "codex",
-     "base_argv": ["exec", "--skip-git-repo-check"],
-     "rescue": {"needle": "reasoning effort",
-                "argv": ["-c", 'model_reasoning_effort="low"']}},
+# Orca agent id → 本机 CLI 命令与非交互参数。清单里映射不到命令的
+# agent（如纯 IDE 集成）不会成为可选引擎。
+CLI_COMMAND_MAP: dict[str, dict] = {
+    "claude": {"cmd": "claude", "base_argv": ["-p", "--output-format", "text"]},
+    "codex": {"cmd": "codex",
+              "base_argv": ["exec", "--skip-git-repo-check"],
+              "rescue": {"needle": "reasoning effort",
+                         "argv": ["-c", 'model_reasoning_effort="low"']}},
+    "qwen-code": {"cmd": "qwen", "base_argv": ["-p"]},
+    "opencode2": {"cmd": "opencode", "base_argv": ["run"]},
+    "kimi": {"cmd": "kimi", "base_argv": ["-p"]},
+    "dsh": {"cmd": "dsh", "base_argv": []},
+}
+
+# PATH 兜底探测的已知 CLI（Orca 不可用时）。
+_FALLBACK_ENGINES = (
     {"id": "claude", "label": "Claude", "cmd": "claude",
      "base_argv": ["-p", "--output-format", "text"]},
-    {"id": "qwen", "label": "Qwen Code", "cmd": "qwen", "base_argv": ["-p"]},
-    {"id": "opencode", "label": "OpenCode", "cmd": "opencode",
+    {"id": "codex", "label": "Codex", "cmd": "codex",
+     "base_argv": ["exec", "--skip-git-repo-check"]},
+    {"id": "qwen-code", "label": "Qwen Code", "cmd": "qwen",
+     "base_argv": ["-p"]},
+    {"id": "opencode2", "label": "OpenCode", "cmd": "opencode",
      "base_argv": ["run"]},
 )
 
-_ENGINE_IDS = frozenset(e["id"] for e in ENGINES)
+_AGENT_LABELS = {
+    "claude": "Claude", "codex": "Codex", "opencode2": "OpenCode",
+    "antigravity": "Antigravity", "qwen-code": "Qwen Code",
+    "copilot": "Copilot", "dsh": "DeepSeek Harness", "zcode": "ZCode",
+    "kimi": "Kimi",
+}
 
 
 def work_dir() -> Path:
-    """agent 的工作目录：数据目录下的 ``ai-work/``。
-
-    codex/claude 这类 CLI 会把 cwd 当成它们的项目：指到中性的专用目录，
-    用户想让它看什么文件，把文件放进这里即可。
-    """
+    """agent 的工作目录：数据目录下的 ``ai-work/``。"""
     d = paths.data_dir() / "ai-work"
     try:
         d.mkdir(parents=True, exist_ok=True)
@@ -59,22 +75,67 @@ def work_dir() -> Path:
     return d
 
 
+def _orca_agent_ids() -> list[str]:
+    """Orca 的已装 agent 清单（id 列表）；Orca 不可用返回空。"""
+    orca = None
+    try:
+        import os
+        orca = os.environ.get("ORCA_CLI_COMMAND") or shutil.which("orca")
+    except Exception:                   # noqa: BLE001
+        return []
+    if not orca:
+        return []
+    try:
+        raw = subprocess.run([orca, "agent", "installed", "--json"],
+                             capture_output=True, text=True, timeout=30,
+                             env=child_env(), creationflags=no_window_flags())
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("读 Orca agent 清单失败：%s", exc)
+        return []
+    try:
+        payload = json.loads(raw.stdout or "{}")
+        agents = payload.get("result", {}).get("agents", [])
+        return [str(a.get("id")) for a in agents if a.get("id")]
+    except (ValueError, AttributeError) as exc:
+        log.warning("Orca agent 清单解析失败：%s", exc)
+        return []
+
+
 def found() -> list[dict]:
-    """PATH 上找得到的引擎，[ENGINES 项 + "path"]，保持清单顺序。"""
-    out = []
-    for engine in ENGINES:
-        path = shutil.which(engine["cmd"])
-        if path:
-            out.append({**engine, "path": path})
+    """全部可用引擎：[{id, label, cmd, base_argv, path, rescue?}]。
+
+    顺序：Orca agent 清单（有命令映射的）→ PATH 兜底探测。同一个 CLI
+    两个来源都命中时只留一份。
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(engine_id: str, label: str) -> None:
+        template = CLI_COMMAND_MAP.get(engine_id)
+        if template is None:
+            return
+        cmd = template["cmd"]
+        path = shutil.which(cmd)
+        if not path or engine_id in seen:
+            return
+        seen.add(engine_id)
+        out.append({"id": engine_id, "label": label, "cmd": cmd,
+                    "base_argv": list(template["base_argv"]),
+                    "rescue": template.get("rescue"), "path": path})
+
+    for agent_id in _orca_agent_ids():
+        add(agent_id, _AGENT_LABELS.get(agent_id, agent_id))
+    for engine in _FALLBACK_ENGINES:
+        add(engine["id"], engine["label"])
     return out
 
 
 def engine_by_id(engine_id: str) -> dict | None:
-    return next((e for e in ENGINES if e["id"] == engine_id), None)
+    return next((e for e in found() if e["id"] == engine_id), None)
 
 
 def version_of(cmd: str) -> str:
-    """``<cmd> --version`` 的首行输出；失败返回空串（有界，不挂 UI）。"""
+    """``<cmd> --version`` 首行；失败返回空串（有界，不挂 UI）。"""
     path = shutil.which(cmd)
     if not path:
         return ""
@@ -91,7 +152,7 @@ def version_of(cmd: str) -> str:
 
 
 def _communicate(process, cancel, timeout: float) -> tuple[str, str, int | None]:
-    """有界的轮询等待：取消即杀树，超时即杀树，不留孤儿。"""
+    """有界轮询等待：取消即杀树，超时即杀树，不留孤儿。"""
     started = time.monotonic()
     while True:
         try:
@@ -110,17 +171,11 @@ def _communicate(process, cancel, timeout: float) -> tuple[str, str, int | None]
 
 def run(engine_id: str, prompt: str, *, cancel=None,
         timeout: float = DEFAULT_TIMEOUT) -> tuple[str, float]:
-    """一次非交互调用，返回 (回答文本, 耗时秒)。
-
-    失败抛 AiError（中文，可直接展示）；取消抛 AiCancelled。命中 rescue
-    特征时自动带修正参数重试一次——重试结果就是最终结果。
-    """
+    """一次非交互调用，返回 (回答文本, 耗时秒)。"""
     engine = engine_by_id(engine_id)
     if engine is None:
-        raise AiError("未知的引擎：%s" % engine_id)
-    cmd = shutil.which(engine["cmd"])
-    if not cmd:
-        raise AiError("本机没有安装 %s（%s）" % (engine["label"], engine["cmd"]))
+        raise AiError("引擎不可用或未安装：%s" % engine_id)
+    cmd = engine["cmd"]
     prompt = (prompt or "").strip()
     if not prompt:
         raise AiError("问题是空的")
@@ -133,10 +188,6 @@ def run(engine_id: str, prompt: str, *, cancel=None,
             env=child_env(), creationflags=no_window_flags())
         try:
             return _communicate(process, cancel, timeout)
-        except AiCancelled:
-            raise
-        except AiError:
-            raise
         finally:
             try:
                 process.kill()

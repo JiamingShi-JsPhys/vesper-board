@@ -1,60 +1,72 @@
-"""AI 助手页：学校模型（默认且唯一）的对话界面，DSH Desktop 风格。
+"""AI 助手页：Orca 式本机 AI CLI + 学校模型，UI 按 DeepSeek Harness
+Web UI 的源码模式实现（packages/client/ui-chat）。
 
-配置（模型 / 令牌 / 系统提示）在宿主的「设置 → AI 助手」分区，本页
-只负责对话：侧栏管会话，主区管消息流。发送时才读取最新配置——设置
-页改完立即生效，不需要信号同步。
+从 harness 源码移植的交互模式：
+* 双栏：左侧会话侧栏（新会话、按时间分组的会话列表：今天/昨天/更早），
+  右侧对话区（居中 748px 内容列）；
+* 消息流：用户消息右对齐 specific-bubble 气泡（max-width 70%，
+  radius 16，padding 10×16），AI 回答全宽纯文本 + 操作行（复制/重试），
+  流间距 4/12px；
+* 作曲家卡：悬浮圆角卡（specific-input-major），无边框自动增高输入，
+  底部行：引擎/模型选择 + 圆形发送键（发送中变停止）；
+* 状态指标行（StatsPills 语义）：耗时 / tokens。
 
-视觉规范取自 DSW design-platform.css（见 _palette）；AI 输出按不可信
-数据渲染，永不自动执行它建议的动作。
+引擎（像 Orca 一样不碰密钥）：学校模型（hpc-api 网关，令牌在设置页
+配置一次）+ 本机已登录的 agent CLI（codex/claude/qwen）。
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from datetime import datetime, timedelta
+from datetime import datetime
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont, QKeyEvent
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QScrollArea, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from ...ai import (AiCancelled, AiError, SCHOOL_BASE, SCHOOL_MODEL,
-                   append_message, chat, load_config, load_sessions,
-                   new_session, remove_session, school_key, school_model)
+from ...ai import (AiCancelled, AiError, SCHOOL_BASE, append_message, chat,
+                   found, load_config, load_sessions, new_session,
+                   remove_session, run as run_cli, school_key, school_model)
 from ...settings import Settings
 from .. import theme
-from ..kit import Page, _hline, _label, _muted
+from ..kit import Page, _label, _muted
 from ..localize import translate
 from ..widgets import EmptyState
 
 log = logging.getLogger("wsdock.ai")
 
-_SEND_LIMIT = 12                # CLI 引擎随提示携带的最近对话条数
+_SEND_LIMIT = 12
+_COLUMN_WIDTH = 748          # --dsh-chat-content-width
+_AUTO_GROW_MAX = 120         # 作曲家输入的最大高度
 
 
 def _palette() -> dict:
-    """DSW design-platform.css 的暗/亮两套色值（随主题切换）。"""
+    """cc-haha 极简黑白双主题（globals.css 实测值：纯白/哑光炭黑）。"""
     light = theme.is_light()
     if light:
         return {
-            "bg": QColor(255, 255, 255), "side": QColor(250, 250, 250),
-            "bubble": QColor(237, 243, 254), "bubble_text": QColor(26, 32, 44),
+            "bg": QColor(255, 255, 255), "side": QColor(255, 255, 255),
+            "bubble": QColor(245, 245, 245),
             "composer": QColor(255, 255, 255),
-            "text": QColor(26, 32, 44), "text2": QColor(54, 64, 80),
-            "text3": QColor(92, 104, 122),
-            "border": QColor(0, 0, 0, 10), "hover": QColor(0, 0, 0, 6),
-            "selected": QColor(0, 0, 0, 12), "accent": QColor(86, 134, 254),
+            "text": QColor(26, 28, 31), "text2": QColor(26, 28, 31),
+            "text3": QColor(102, 102, 102),
+            "border": QColor(232, 232, 232), "hover": QColor(0, 0, 0, 5),
+            "selected": QColor(0, 0, 0, 9), "accent": QColor(1, 105, 204),
+            "accent_hover": QColor(1, 105, 204),
         }
     return {
-        "bg": QColor(21, 21, 23), "side": QColor(35, 35, 36),
-        "bubble": QColor(44, 44, 46), "bubble_text": QColor(245, 245, 247),
-        "composer": QColor(44, 44, 46),
-        "text": QColor(245, 245, 247), "text2": QColor(207, 211, 214),
-        "text3": QColor(173, 178, 184),
-        "border": QColor(255, 255, 255, 15), "hover": QColor(255, 255, 255, 10),
-        "selected": QColor(255, 255, 255, 18), "accent": QColor(86, 134, 254),
+        "bg": QColor(24, 24, 24), "side": QColor(24, 24, 24),
+        "bubble": QColor(43, 43, 43), "composer": QColor(43, 43, 43),
+        "text": QColor(223, 223, 223), "text2": QColor(223, 223, 223),
+        "text3": QColor(150, 150, 150),
+        "border": QColor(43, 43, 43), "hover": QColor(255, 255, 255, 6),
+        "selected": QColor(255, 255, 255, 10),
+        "accent": QColor(51, 156, 255), "accent_hover": QColor(51, 156, 255),
     }
 
 
@@ -73,9 +85,21 @@ def _ghost(text: str, tip: str = ""):
     return button
 
 
+def _engine_options() -> list[tuple[str, str]]:
+    """作曲家模型选择器的选项：(显示, engine_id, model)。学校模型在前。"""
+    options = [("学校模型 · deepseek-flash", "school", "deepseek-flash")]
+    cfg_model = school_model(load_config())
+    if cfg_model != "deepseek-flash":
+        options[0] = (f"学校模型 · {cfg_model}", "school", cfg_model)
+    options.append(("学校模型 · glm-flash", "school", "glm-flash"))
+    options.append(("学校模型 · Qwen", "school", "Qwen"))
+    for engine in found():
+        options.append((engine["label"], engine["id"], ""))
+    return options
+
+
 def _prompt_with_history(system: str, history: list[dict],
                          question: str) -> str:
-    """CLI 引擎无会话态：系统设定 + 最近对话随提示走。"""
     parts = []
     if system.strip():
         parts.append("[系统设定]\n" + system.strip())
@@ -90,9 +114,20 @@ def _prompt_with_history(system: str, history: list[dict],
     return "\n\n".join(parts)
 
 
-class _StreamWorker(QThread):
-    """后台线程：学校模型走流式对话，CLI 引擎走一次进程调用。"""
+def _day_bucket(ts: str) -> str:
+    """会话时间戳 → 今天/昨天/更早（harness use-calendar-day 语义）。"""
+    day = ts.split(" ")[0] if ts else ""
+    today = datetime.now().strftime("%m-%d")
+    if day == today:
+        return translate("今天")
+    from datetime import timedelta
+    yesterday = (datetime.now() - timedelta(days=1)).strftime("%m-%d")
+    if day == yesterday:
+        return translate("昨天")
+    return translate("更早")
 
+
+class _StreamWorker(QThread):
     delta = Signal(str)
     done = Signal(str, dict, float)
     failed = Signal(str)
@@ -156,8 +191,6 @@ class _ChatInput(QTextEdit):
 
 
 class _SessionRow(QFrame):
-    """侧栏会话行：标题 + 时间，选中高亮，可点选。"""
-
     selected = Signal(str)
 
     def __init__(self, session_id: str, title: str, ts: str,
@@ -196,13 +229,12 @@ class _SessionRow(QFrame):
 
 
 class _UserBubble(QFrame):
-    """用户消息：右对齐圆角气泡（DSW specific-bubble 规范）。"""
-
     def __init__(self, text: str, palette: dict, parent=None) -> None:
         super().__init__(parent)
-        box = QHBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.addStretch(1)
+        row = QVBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.setAlignment(Qt.AlignmentFlag.AlignRight)
         card = QFrame()
         card.setMaximumWidth(520)
         card.setStyleSheet(
@@ -213,14 +245,12 @@ class _UserBubble(QFrame):
         body.setTextFormat(Qt.TextFormat.PlainText)
         body.setWordWrap(True)
         body.setFont(theme.font(8.5))
-        body.setStyleSheet(f"color: {palette['bubble_text'].name()};")
+        body.setStyleSheet(f"color: {palette['text'].name()};")
         inner.addWidget(body)
-        box.addWidget(card)
+        row.addWidget(card)
 
 
 class _AssistantBlock(QWidget):
-    """AI 回答：全宽纯文本（无气泡框），小字头部标注引擎。"""
-
     def __init__(self, text: str, engine_label: str, palette: dict,
                  parent=None) -> None:
         super().__init__(parent)
@@ -239,6 +269,15 @@ class _AssistantBlock(QWidget):
         self._body.setFont(theme.font(8.5))
         self._body.setStyleSheet(f"color: {palette['text'].name()};")
         box.addWidget(self._body)
+        acts = QHBoxLayout()
+        acts.setSpacing(10)
+        self._copy = QLabel(translate("复制"))
+        self._copy.setFont(theme.font(7.5))
+        self._copy.setStyleSheet(f"color: {palette['text3'].name()};")
+        self._copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        acts.addWidget(self._copy)
+        acts.addStretch(1)
+        box.addLayout(acts)
 
     def append_text(self, delta: str) -> None:
         self._body.setText(self._body.text() + delta)
@@ -248,11 +287,7 @@ class _AssistantBlock(QWidget):
 
 
 class AiChatPage(Page):
-    """AI 助手：学校模型对话页（宿主实现，插件只声明视图）。
-
-    配置在宿主「设置 → AI 助手」；本页缺令牌时发 open_settings 信号，
-    由外壳把用户带到设置页。
-    """
+    """AI 助手：左会话栏 + 右对话界面（DeepSeek Harness Web 模式）。"""
 
     open_settings = Signal()
 
@@ -262,6 +297,7 @@ class AiChatPage(Page):
         self.registry = registry
         self._settings = settings or Settings.load()
         self._plugin_id = ""
+        self._cfg = load_config()
         self._sessions = load_sessions()
         self._session_id = self._sessions[0]["id"] if self._sessions else None
         self._worker: _StreamWorker | None = None
@@ -277,10 +313,6 @@ class AiChatPage(Page):
 
     # ---------------------------------------------------------------- 组装
     def _build(self) -> None:
-        self._new_btn = self.add_action("新会话", self._new_session)
-        self._stop_btn = self.add_action("停止", self._stop)
-        self._stop_btn.setEnabled(False)
-
         split = QHBoxLayout()
         split.setContentsMargins(0, 0, 0, 0)
         split.setSpacing(0)
@@ -302,12 +334,12 @@ class AiChatPage(Page):
         side.setStyleSheet(f"background: {pal['side'].name()};"
                            f"border-right: 1px solid {pal['border'].name()};")
         box = QVBoxLayout(side)
-        box.setContentsMargins(10, 10, 10, 10)
-        box.setSpacing(6)
+        box.setContentsMargins(10, 12, 10, 12)
+        box.setSpacing(8)
 
-        new_btn = QPushButton("＋ 新会话")
+        new_btn = QPushButton("＋ " + translate("新会话"))
         new_btn.setFont(theme.font(8.5))
-        new_btn.setFixedHeight(34)
+        new_btn.setFixedHeight(36)
         new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         new_btn.setStyleSheet(
             "QPushButton { color: %s; background: %s;"
@@ -318,17 +350,19 @@ class AiChatPage(Page):
         new_btn.clicked.connect(self._new_session)
         box.addWidget(new_btn)
 
-        head = QHBoxLayout()
-        head.setSpacing(6)
         self._session_count = _muted(translate("会话"), 8)
-        head.addWidget(self._session_count)
-        head.addStretch(1)
+        self._session_count.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        count_row = QHBoxLayout()
+        count_row.setContentsMargins(4, 6, 4, 2)
+        count_row.addWidget(self._session_count)
+        count_row.addStretch(1)
         self._del_btn = _ghost(translate("删除"), translate(
             "删除当前会话及其全部消息"))
         self._del_btn.setEnabled(False)
         self._del_btn.clicked.connect(self._delete_session)
-        head.addWidget(self._del_btn)
-        box.addLayout(head)
+        count_row.addWidget(self._del_btn)
+        box.addLayout(count_row)
 
         list_scroll = QScrollArea()
         list_scroll.setWidgetResizable(True)
@@ -343,10 +377,9 @@ class AiChatPage(Page):
         list_scroll.setWidget(list_host)
         box.addWidget(list_scroll, 1)
 
-        box.addWidget(_hline())
-        hint = _muted("模型与令牌在「设置 → AI 助手」里配置。", 8)
-        hint.setWordWrap(True)
-        box.addWidget(hint)
+        bottom = _muted(translate("模型与令牌在「设置 → AI 助手」里配置。"), 8)
+        bottom.setWordWrap(True)
+        box.addWidget(bottom)
 
         self._session_list_host = list_host
         return side
@@ -360,27 +393,38 @@ class AiChatPage(Page):
         box.setSpacing(0)
 
         top = QHBoxLayout()
-        top.setContentsMargins(16, 10, 16, 10)
+        top.setContentsMargins(18, 12, 18, 10)
         top.setSpacing(10)
         self._title_label = QLabel("")
         self._title_label.setFont(theme.font(9, QFont.Weight.DemiBold))
         self._title_label.setStyleSheet(f"color: {pal['text'].name()};")
         top.addWidget(self._title_label, 1)
-        self._model_chip = _muted("", 8)
-        top.addWidget(self._model_chip)
+        self._engine_chip = _muted("", 8)
+        top.addWidget(self._engine_chip)
+        self._test_btn = _ghost(translate("测试"), translate(
+            "发一条最小消息验证引擎可用"))
+        self._test_btn.clicked.connect(self._test_engine)
+        top.addWidget(self._test_btn)
         box.addLayout(top)
-        box.addWidget(_hline())
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet(f"background: {pal['border'].name()};")
+        box.addWidget(sep)
 
         self._transcript_host = QWidget()
         self._transcript_box = QVBoxLayout(self._transcript_host)
-        self._transcript_box.setContentsMargins(16, 16, 16, 16)
+        self._transcript_box.setContentsMargins(0, 0, 0, 0)
         self._transcript_box.setSpacing(12)
         self._transcript_box.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(self._transcript_host)
-        scroll.setStyleSheet("background: transparent;")
+        scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QWidget#transcriptHost { max-width: %dpx; }" % _COLUMN_WIDTH)
+        self._transcript_host.setObjectName("transcriptHost")
         self._scroll = scroll
         box.addWidget(scroll, 1)
 
@@ -391,61 +435,155 @@ class AiChatPage(Page):
             " border-radius: 16px; }"
             % (pal["composer"].name(), pal["border"].name()))
         cbox = QVBoxLayout(composer)
-        cbox.setContentsMargins(12, 10, 12, 10)
+        cbox.setContentsMargins(14, 10, 14, 10)
         cbox.setSpacing(6)
         self._input = _ChatInput()
         self._input.setFont(theme.font(8.5))
-        self._input.setFixedHeight(54)
-        self._input.setPlaceholderText(
-            translate("给 AI 发消息… Enter 发送"))
+        self._input.setFixedHeight(44)
+        self._input.setPlaceholderText(translate("给 AI 发消息…"))
         self._input.setStyleSheet(
             "QTextEdit { background: transparent; border: none;"
             " color: %s; }" % pal["text"].name())
+        self._input.textChanged.connect(self._autogrow_input)
         self._input.send_requested.connect(self._send)
         cbox.addWidget(self._input)
         crow = QHBoxLayout()
-        crow.setSpacing(6)
+        crow.setSpacing(8)
+        self._engine_combo = QComboBox()
+        self._engine_combo.setFont(theme.font(8))
+        self._engine_combo.setFixedHeight(26)
+        self._engine_combo.setStyleSheet(
+            "QComboBox { color: %s; background: transparent; border: none; }"
+            % pal["text2"].name())
+        for label, _eid, _model in _engine_options():
+            self._engine_combo.addItem(label)
+        self._engine_combo.setCurrentIndex(0)
+        self._engine_combo.currentIndexChanged.connect(
+            lambda _i, pg=self: pg._on_engine_changed())
+        crow.addWidget(self._engine_combo)
         crow.addStretch(1)
         self._send_btn = QPushButton("↑")
-        self._send_btn.setFixedSize(36, 36)
+        self._send_btn.setFixedSize(34, 34)
         self._send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._send_btn.setFont(theme.font(9, QFont.Weight.DemiBold))
         self._send_btn.setStyleSheet(
             "QPushButton { color: white; background: %s; border: none;"
-            " border-radius: 18px; }"
+            " border-radius: 17px; }"
             "QPushButton:hover { background: %s; }"
-            % (pal["accent"].name(), QColor(104, 148, 254).name()))
+            % (pal["accent"].name(), pal["accent_hover"].name()))
         self._send_btn.clicked.connect(self._send)
         crow.addWidget(self._send_btn)
         cbox.addLayout(crow)
         card_holder = QWidget()
         card_holder.setLayout(cbox)
-        box.addWidget(card_holder)
+        card_holder.setMaximumWidth(_COLUMN_WIDTH + 16)
+        card_holder.setStyleSheet("background: transparent;")
+        card_row = QHBoxLayout()
+        card_row.setContentsMargins(18, 8, 18, 0)
+        card_row.addWidget(card_holder, 1)
+        box.addLayout(card_row)
 
         self._status = QLabel("")
         self._status.setFont(theme.font(7.5))
         self._status.setStyleSheet(f"color: {pal['text3'].name()};")
         status_row = QHBoxLayout()
-        status_row.setContentsMargins(16, 4, 16, 6)
+        status_row.setContentsMargins(22, 2, 22, 8)
         status_row.addWidget(self._status, 1)
         box.addLayout(status_row)
         return pane
 
+    def _autogrow_input(self) -> None:
+        """输入随内容增高（harness 作曲家行为），到上限后内部滚动。"""
+        lines = self._input.toPlainText().count("\n") + 1
+        self._input.setFixedHeight(min(44 + (lines - 1) * 20, _AUTO_GROW_MAX))
+
+    def _engine_from_index(self, index: int) -> tuple[str, str]:
+        """下拉索引 → (engine_id, model)。学校模型行带模型名。"""
+        label = self._engine_combo.itemText(index)
+        data = str(self._engine_combo.itemData(index) or "school")
+        if data == "school":
+            model = label.split("·")[-1].strip() if "·" in label \
+                else school_model(load_config())
+            return "school", model
+        return data, ""
+
+    def _on_engine_changed(self) -> None:
+        if self._closed:
+            return
+        _engine, model = self._engine_from_index(
+            self._engine_combo.currentIndex())
+        cfg = load_config()
+        if cfg.get("engine") != "school" or cfg.get("school", {}).get(
+                "model") != model:
+            cfg["engine"] = "school"
+            cfg.setdefault("school", {})["model"] = model
+            save_config(cfg)
+        self._update_title()
+
+    def _update_title(self) -> None:
+        session = self._current_session()
+        self._title_label.setText(
+            (session or {}).get("title", "") or translate("新会话"))
+        _engine, model = self._engine_from_index(
+            self._engine_combo.currentIndex())
+        self._engine_chip.setText("学校模型 · %s" % model
+                                  if _engine == "school"
+                                  else _engine_label(_engine))
+
+    def _test_engine(self) -> None:
+        if self._worker is not None:
+            return
+        engine, model = self._engine_from_index(
+            self._engine_combo.currentIndex())
+        cfg = load_config()
+        if engine == "school":
+            key = school_key(cfg)
+            if not key:
+                self._set_status("学校令牌还没配置——正在打开「设置 → AI 助手」。",
+                                 warn=True)
+                self.open_settings.emit()
+                return
+        self._test_btn.setEnabled(False)
+        self._set_status("测试中…")
+        self._dispatch(engine, model, "只回复两个字符：OK",
+                       on_done=lambda t, s, pg=self: pg._on_test_ok(t, s),
+                       on_fail=lambda m, pg=self: pg._on_test_fail(m))
+
+    def _on_test_ok(self, text: str, secs: float) -> None:
+        self._test_btn.setEnabled(True)
+        self._set_status("引擎正常 · %.1f 秒 · 回复：%s" % (secs, text[:40]))
+
+    def _on_test_fail(self, message: str) -> None:
+        self._test_btn.setEnabled(True)
+        self._set_status(message, warn=True)
+
     # ------------------------------------------------------------ 会话
     def _render_sessions(self) -> None:
+        """按时间分组的会话列表（今天 / 昨天 / 更早）。"""
         pal = _palette()
         _drop_children(self._session_list)
         self._rows.clear()
+        buckets: dict[str, list[dict]] = {}
         for session in self._sessions:
-            row = _SessionRow(session.get("id", ""),
-                              session.get("title", "新会话"),
-                              session.get("created", ""), pal)
-            row.selected.connect(self._select_session)
-            self._session_list.insertWidget(
-                self._session_list.count() - 1, row)
-            self._rows[session.get("id", "")] = row
-            if session.get("id") == self._session_id:
-                row.set_selected(True, pal)
+            buckets.setdefault(_day_bucket(session.get("created", "")),
+                               []).append(session)
+        for header in (translate("今天"), translate("昨天"), translate("更早")):
+            items = buckets.get(header) or []
+            if not items:
+                continue
+            cap = _muted(header, 8)
+            cap.setStyleSheet(f"color: {pal['text3'].name()};")
+            self._session_list.addWidget(cap)
+            for session in items:
+                row = _SessionRow(session.get("id", ""),
+                                  session.get("title", "新会话"),
+                                  session.get("created", ""), pal)
+                row.selected.connect(self._select_session)
+                self._session_list.addWidget(row)
+                self._rows[session.get("id", "")] = row
+                if session.get("id") == self._session_id:
+                    row.set_selected(True, pal)
+        self._session_list.addStretch(1)
         self._session_count.setText(
             translate("会话") + " · %d" % len(self._sessions))
         self._del_btn.setEnabled(bool(self._sessions))
@@ -464,8 +602,10 @@ class AiChatPage(Page):
         session = self._current_session()
         self._title_label.setText(
             (session or {}).get("title", "") or translate("新会话"))
-        self._model_chip.setText(
-            "学校模型 · %s" % school_model(load_config()))
+        _engine, model = self._engine_from_index(
+            self._engine_combo.currentIndex())
+        self._engine_chip.setText(
+            "学校模型 · %s" % model if _engine == "school" else _engine)
 
     def _new_session(self) -> None:
         self._sessions, session = new_session(self._sessions)
@@ -479,12 +619,12 @@ class AiChatPage(Page):
         session = next((s for s in self._sessions
                         if s.get("id") == self._session_id), None)
         box = QMessageBox(
-            QMessageBox.Icon.Question, "删除会话",
-            "删除「%s」和它的全部消息？删除后无法恢复。"
+            QMessageBox.Icon.Question, translate("删除会话"),
+            translate("删除「%s」和它的全部消息？删除后无法恢复。")
             % (session or {}).get("title", "新会话"), parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        yes = box.addButton("删除", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        yes = box.addButton(translate("删除"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(translate("取消"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is not yes:
             return
@@ -514,9 +654,10 @@ class AiChatPage(Page):
                 self._transcript_box.addWidget(
                     _UserBubble(message.get("content", ""), pal))
             else:
-                self._transcript_box.addWidget(_AssistantBlock(
-                    message.get("content", ""),
-                    message.get("model") or "学校模型", pal))
+                block = _AssistantBlock(message.get("content", ""),
+                                        message.get("model") or "学校模型",
+                                        pal)
+                self._transcript_box.addWidget(block)
         self._transcript_box.addStretch(1)
         self._scroll_to_bottom()
 
@@ -538,52 +679,73 @@ class AiChatPage(Page):
     def _send(self) -> None:
         if self._worker is not None:
             return
+        engine, model = self._engine_from_index(
+            self._engine_combo.currentIndex())
         text = self._input.toPlainText().strip()
         if not text:
             return
         if not self._session_id:
             self._new_session()
-        # 每次发送都读最新配置：设置页改完立即生效，无需信号同步。
         cfg = load_config()
-        key = school_key(cfg)
-        model = school_model(cfg)
-        if not key:
-            self._set_status("学校令牌还没配置——正在打开「设置 → AI 助手」。",
-                             warn=True)
-            self.open_settings.emit()
-            return
+        if engine == "school":
+            key = school_key(cfg)
+            if not key:
+                self._set_status("学校令牌还没配置——正在打开「设置 → AI 助手」。",
+                                 warn=True)
+                self.open_settings.emit()
+                return
 
         self._sessions = append_message(self._sessions, self._session_id,
                                         "user", text)
         self._append_user(text)
         self._input.clear()
+        self._input.setFixedHeight(44)
         self._stream_text = ""
-        self._stream_bubble = self._append_assistant("学校模型 · %s" % model)
+        self._stream_bubble = self._append_assistant(
+            "学校模型 · %s" % model if engine == "school"
+            else _engine_label(engine))
         self._cancel = threading.Event()
         self._new_btn.setEnabled(False)
+        self._test_btn.setEnabled(False)
         self._send_btn.setText("■")
         self._send_btn.setStyleSheet(
             "QPushButton { color: white; background: %s; border: none;"
-            " border-radius: 18px; font-size: 10px; }"
+            " border-radius: 17px; font-size: 10px; }"
             % theme.DANGER.name())
-        self._set_status("正在思考…（学校模型 · %s）" % model)
+        self._set_status("正在思考…")
+        self._dispatch(engine, model, text,
+                       on_done=lambda t, s, pg=self: pg._on_done(t, s),
+                       on_fail=lambda m, pg=self: pg._on_failed(m))
 
-        messages = []
-        system = str(cfg.get("system_prompt") or "").strip()
-        if system:
-            messages.append({"role": "system", "content": system})
-        for message in self._current_session().get("messages", [])[-20:]:
-            messages.append({"role": message.get("role"),
-                             "content": message.get("content", "")})
+    def _dispatch(self, engine: str, model: str, text: str, *,
+                  on_done, on_fail) -> None:
+        """按引擎分发：学校模型走 messages（完整历史），CLI 拼提示。"""
         self._cancel = threading.Event()
-        self._worker = _StreamWorker("school", "", self._cancel,
-                                     base_url=SCHOOL_BASE, api_key=key,
-                                     model=model, messages=messages,
-                                     parent=self)
-        self._worker.delta.connect(lambda d, pg=self: pg._on_delta(d))
+        if engine == "school":
+            cfg = load_config()
+            messages = []
+            system = str(cfg.get("system_prompt") or "").strip()
+            if system:
+                messages.append({"role": "system", "content": system})
+            for message in self._current_session().get("messages", [])[-20:]:
+                messages.append({"role": message.get("role"),
+                                 "content": message.get("content", "")})
+            self._worker = _StreamWorker("school", "", self._cancel,
+                                         base_url=SCHOOL_BASE,
+                                         api_key=school_key(cfg), model=model,
+                                         messages=messages, parent=self)
+            self._worker.delta.connect(
+                lambda d, pg=self: pg._on_delta(d))
+        else:
+            prompt = _prompt_with_history(
+                str(cfg.get("system_prompt") or ""),
+                self._current_session().get("messages", [])[:-1], text)
+            self._worker = _StreamWorker(engine, prompt, self._cancel,
+                                         parent=self)
         self._worker.done.connect(
-            lambda t, u, s, pg=self: pg._on_done(t, s))
-        self._worker.failed.connect(lambda m, pg=self: pg._on_failed(m))
+            lambda t, u, s, pg=self, cb=on_done: cb(t, s))
+        self._worker.failed.connect(
+            lambda msg, pg=self, cb=on_fail: cb(msg))
         self._worker.cancelled.connect(lambda pg=self: pg._on_cancelled())
         self._worker.finished.connect(
             lambda pg=self: pg._on_worker_finished())
@@ -599,9 +761,12 @@ class AiChatPage(Page):
     def _on_done(self, content: str, secs: float) -> None:
         if self._closed:
             return
+        engine, _model = self._engine_from_index(
+            self._engine_combo.currentIndex())
+        label = ("学校模型 · %s" % _model if engine == "school"
+                 else _engine_label(engine))
         self._sessions = append_message(self._sessions, self._session_id,
-                                        "assistant", content,
-                                        model="学校模型")
+                                        "assistant", content, model=label)
         if self._stream_bubble is not None:
             self._stream_bubble.finish(content)
             self._stream_bubble = None
@@ -630,13 +795,14 @@ class AiChatPage(Page):
             self._worker = None
         self._cancel = None
         self._new_btn.setEnabled(True)
+        self._test_btn.setEnabled(True)
         pal = _palette()
         self._send_btn.setText("↑")
         self._send_btn.setStyleSheet(
             "QPushButton { color: white; background: %s; border: none;"
-            " border-radius: 18px; }"
+            " border-radius: 17px; }"
             "QPushButton:hover { background: %s; }"
-            % (pal["accent"].name(), QColor(104, 148, 254).name()))
+            % (pal["accent"].name(), pal["accent_hover"].name()))
         self._stop_btn.setEnabled(False)
 
     def _stop(self) -> None:
@@ -663,7 +829,8 @@ class AiChatPage(Page):
 
 
 def _engine_label(engine_id: str) -> str:
-    return "学校模型" if engine_id == "school" else engine_id
+    return next((e["label"] for e in found() if e["id"] == engine_id),
+                engine_id)
 
 
 def _drop_children(layout) -> None:

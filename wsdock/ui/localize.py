@@ -47,6 +47,8 @@ _EN = {
         "Only the records are deleted; converted files stay in the output folder.",
     "添加文件": "Add files", "开始": "Start", "停止": "Stop",
     "AI 助手": "AI assistant", "新会话": "New chat", "发送": "Send",
+    "昨天": "Yesterday", "更早": "Earlier",
+    "给 AI 发消息…": "Message the AI…", "重试": "Retry",
     "＋ 新会话": "+ New chat",
     "会话": "Chats", "还没有会话": "No chats yet", "获取": "Get",
     "给 AI 发消息… Enter 发送": "Message the AI… Enter to send",

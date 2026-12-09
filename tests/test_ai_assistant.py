@@ -27,9 +27,10 @@ def test_found_filters_by_path(monkeypatch):
     installed = {"codex": "C:/x/codex.cmd", "claude": "C:/x/claude.cmd"}
     monkeypatch.setattr(engines.shutil, "which",
                         lambda cmd: installed.get(cmd))
+    monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
     found = engines.found()
-    assert [e["id"] for e in found] == ["codex", "claude"]
-    assert found[0]["path"] == "C:/x/codex.cmd"
+    assert sorted(e["id"] for e in found) == ["claude", "codex"]
+    assert found[0]["path"] == "C:/x/claude.cmd"
 
 
 def test_version_of_returns_empty_on_failure(monkeypatch):
@@ -64,9 +65,11 @@ def _install_engine_popen(monkeypatch, calls: list, outputs: list):
     起 icacls，那类无关调用直接放行成功，免得污染计数。"""
     from wsdock.ai import engines
 
+    known_cmds = ("codex", "claude", "qwen", "opencode", "dsh", "kimi")
+
     def fake_popen(argv, **kw):
         calls.append((list(argv), kw.get("cwd")))
-        if not any(e["cmd"] in argv[0] for e in engines.ENGINES):
+        if not any(name in argv[0] for name in known_cmds):
             return _FakeProcess(argv, "OK", "", 0)
         out, err, rc = outputs.pop(0) if outputs else ("OK", "", 0)
         return _FakeProcess(argv, out, err, rc)
@@ -78,6 +81,7 @@ def test_run_success(monkeypatch):
     from wsdock.ai import engines
 
     calls: list = []
+    monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
     _install_engine_popen(monkeypatch, calls,
                           [("回答文本\n", "", 0)])
     text, secs = engines.run("codex", "你好")
@@ -94,6 +98,7 @@ def test_run_rescue_retry_on_quirk(monkeypatch):
     from wsdock.ai import engines
 
     calls: list = []
+    monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
     _install_engine_popen(
         monkeypatch, calls,
         [("", '{"error": "Unexpected reasoning effort high."}', 1),
@@ -111,6 +116,7 @@ def test_run_failure_raises_with_tail(monkeypatch):
     calls: list = []
     _install_engine_popen(monkeypatch, calls,
                           [("", "模型不存在，请检查配置", 1)])
+    monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
     monkeypatch.setattr(engines.shutil, "which", lambda cmd: "C:/x/claude.cmd")
     with pytest.raises(AiError) as exc:
         engines.run("claude", "你好")
@@ -143,6 +149,7 @@ def test_run_cancel_kills(monkeypatch):
             pass
 
     monkeypatch.setattr(engines.shutil, "which", lambda cmd: "C:/x/codex.cmd")
+    monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
     monkeypatch.setattr(engines.subprocess, "Popen", _Hanging)
     with pytest.raises(AiCancelled):
         engines.run("codex", "你好", cancel=cancel)
