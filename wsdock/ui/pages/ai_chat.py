@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
     QMessageBox, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from ...ai import (AiCancelled, AiError, ENGINES, append_message, found,
+from ...ai import (AiCancelled, AiError, SCHOOL_BASE, SCHOOL_KEY_PAGE,
+                   SCHOOL_MODELS, SCHOOL_MODEL, append_message, chat, found,
                    load_config, load_sessions, new_session, remove_session,
-                   run, save_config)
+                   run as run_cli, save_config, school_key, school_model)
 from ...settings import Settings
 from .. import theme
 from ..kit import Card, Page, _hline, _label, _muted
@@ -74,30 +75,59 @@ def _prompt_with_history(system: str, history: list[dict],
 
 
 class _StreamWorker(QThread):
-    """一个后台线程跑一次引擎调用；结果用信号切回 UI 线程。"""
+    """一个后台线程跑一次引擎调用；结果用信号切回 UI 线程。
 
-    done = Signal(str, float)                # 全文, 秒
+    两种引擎走不同的服务层：学校模型是流式对话（delta 逐段回调），
+    CLI 引擎是一次非交互进程调用（整段返回）。
+    """
+
+    delta = Signal(str)
+    done = Signal(str, dict, float)          # 全文, usage, 秒
     failed = Signal(str)
     cancelled = Signal()
 
     def __init__(self, engine: str, prompt: str, cancel,
-                 parent=None) -> None:
+                 *, base_url: str = "", api_key: str = "", model: str = "",
+                 messages: list[dict] | None = None, parent=None) -> None:
         super().__init__(parent)
         self._engine = engine
         self._prompt = prompt
         self._cancel = cancel
+        self._base = base_url
+        self._key = api_key
+        self._model = model
+        self._messages = messages or []
 
     def run(self) -> None:                  # noqa: D401 - Qt 入口
+        if self._engine == "school":
+            self._run_school()
+            return
         try:
             text, elapsed = run(self._engine, self._prompt,
                                 cancel=self._cancel)
-            self.done.emit(text, elapsed)
+            self.done.emit(text, {}, elapsed)
         except AiCancelled:
             self.cancelled.emit()
         except AiError as exc:
             self.failed.emit(str(exc))
         except Exception as exc:            # noqa: BLE001 - 线程里必须兜住
             log.exception("AI 引擎调用出现未预期异常")
+            self.failed.emit("%s: %s" % (type(exc).__name__, exc))
+
+    def _run_school(self) -> None:
+        try:
+            result = chat(self._base, self._key, self._model,
+                          self._messages, cancel=self._cancel,
+                          on_delta=lambda d: self.delta.emit(d))
+            self.done.emit(result.get("content", ""),
+                           result.get("usage") or {},
+                           float(result.get("elapsed") or 0.0))
+        except AiCancelled:
+            self.cancelled.emit()
+        except AiError as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:            # noqa: BLE001 - 线程里必须兜住
+            log.exception("学校模型调用出现未预期异常")
             self.failed.emit("%s: %s" % (type(exc).__name__, exc))
 
 
@@ -220,6 +250,10 @@ class AiChatPage(Page):
         self._engine_combo = QComboBox()
         self._engine_combo.setFont(theme.font(8.5))
         self._engine_combo.setFixedHeight(30)
+        # 默认引擎：学校模型（校园网/VPN 内可达）。CLI 引擎是可选补充。
+        self._engine_combo.addItem("学校模型", "school")
+        for engine in found():
+            self._engine_combo.addItem(engine["label"], engine["id"])
         self._engine_combo.currentIndexChanged.connect(
             lambda _i, pg=self: pg._on_engine_changed())
         controls.addWidget(self._engine_combo, 1)
@@ -229,22 +263,67 @@ class AiChatPage(Page):
         erow.addLayout(controls, 1)
         box.addLayout(erow)
 
-        srow = QHBoxLayout()
-        srow.setSpacing(10)
-        slabel = _label("系统提示", 9)
-        slabel.setFixedWidth(72)
-        srow.addWidget(slabel, 0, Qt.AlignmentFlag.AlignVCenter)
+        # ---- 学校模型专属：模型选择 + NewAPI 令牌（学校自动发放）
+        self._school_rows = QWidget()
+        sbox = QVBoxLayout(self._school_rows)
+        sbox.setContentsMargins(0, 0, 0, 0)
+        sbox.setSpacing(0)
+
+        mrow = QHBoxLayout()
+        mrow.setSpacing(10)
+        mlabel = _label("模型", 9)
+        mlabel.setFixedWidth(72)
+        mrow.addWidget(mlabel, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._school_model_combo = QComboBox()
+        self._school_model_combo.setFont(theme.font(8.5))
+        self._school_model_combo.setFixedHeight(30)
+        for model in SCHOOL_MODELS:
+            # 官方目录：模型 id + 官方名（Westlake DeepSeek V4.1 Flash …）
+            self._school_model_combo.addItem(
+                "%s · %s" % (model["id"], model["name"]), model["id"])
+        self._school_model_combo.currentIndexChanged.connect(
+            lambda _i, pg=self: pg._on_school_changed())
+        mrow.addWidget(self._school_model_combo, 1)
+        sbox.addLayout(mrow)
+
+        krow = QHBoxLayout()
+        krow.setSpacing(10)
+        klabel = _label("令牌", 9)
+        klabel.setFixedWidth(72)
+        krow.addWidget(klabel, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._school_key_edit = QLineEdit()
+        self._school_key_edit.setFont(theme.font(8.5))
+        self._school_key_edit.setFixedHeight(30)
+        self._school_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._school_key_edit.setPlaceholderText(
+            "学校 NewAPI 令牌（粘贴一次，加密保存）")
+        self._school_key_edit.editingFinished.connect(
+            lambda pg=self: pg._on_school_changed())
+        krow.addWidget(self._school_key_edit, 1)
+        self._get_key_btn = _ghost("获取令牌",
+                                   "打开学校的发钥页面，需校园网/VPN 与校内登录")
+        self._get_key_btn.clicked.connect(self._open_key_page)
+        krow.addWidget(self._get_key_btn)
+        sbox.addLayout(krow)
+        box.addWidget(self._school_rows)
+
+        srow2 = QHBoxLayout()
+        srow2.setSpacing(10)
+        slabel2 = _label("系统提示", 9)
+        slabel2.setFixedWidth(72)
+        srow2.addWidget(slabel2, 0, Qt.AlignmentFlag.AlignVCenter)
         self._system_edit = QLineEdit()
         self._system_edit.setFont(theme.font(8.5))
         self._system_edit.setFixedHeight(30)
         self._system_edit.setPlaceholderText(_SYSTEM_HINT)
         self._system_edit.editingFinished.connect(
             lambda pg=self: pg._on_system_changed())
-        srow.addWidget(self._system_edit, 1)
-        box.addLayout(srow)
+        srow2.addWidget(self._system_edit, 1)
+        box.addLayout(srow2)
 
-        note = _muted("引擎是本机装好并各自登录过的命令行代理；"
-                      "本应用不保存、也不需要任何密钥。", 8)
+        note = _muted("学校模型走 hpc-api.westlake.edu.cn，校园网/VPN 内可达；"
+                      "本应用不保存、也不需要任何商业密钥。CLI 引擎的登录在"
+                      "它们自己的配置里。", 8)
         note.setWordWrap(True)
         box.addWidget(note)
 
@@ -323,30 +402,50 @@ class AiChatPage(Page):
 
     # ------------------------------------------------------------ 引擎
     def _refresh_engine_status(self) -> None:
-        """探测 PATH 上的引擎并填下拉。shutil.which 是纯内存操作，不阻塞。"""
-        engines = found()
+        """回填持久化的引擎选择与学校配置。which 是纯内存操作，不阻塞。"""
         self._engine_combo.blockSignals(True)
         try:
-            self._engine_combo.clear()
-            if not engines:
-                self._engine_combo.addItem("（没有找到可用的引擎）", "")
-            for engine in engines:
-                self._engine_combo.addItem(engine["label"], engine["id"])
-            wanted = str(self._cfg.get("engine") or "")
+            wanted = str(self._cfg.get("engine") or "school")
             index = next((i for i in range(self._engine_combo.count())
                           if self._engine_combo.itemData(i) == wanted), 0)
             self._engine_combo.setCurrentIndex(index)
         finally:
             self._engine_combo.blockSignals(False)
-        if not engines:
-            self._set_status("本机没有找到 codex / claude / qwen / opencode "
-                             "任何一个；请先安装并登录其中一个。", warn=True)
+        school = self._cfg.get("school") or {}
+        self._school_key_edit.setText(str(school.get("key") or ""))
+        model = str(school.get("model") or SCHOOL_MODEL)
+        sindex = next((i for i in range(self._school_model_combo.count())
+                       if self._school_model_combo.itemData(i) == model), 0)
+        self._school_model_combo.setCurrentIndex(sindex)
+        self._system_edit.setText(str(self._cfg.get("system_prompt") or ""))
+        self._update_school_rows()
+        self._render_sessions()
+
+    def _update_school_rows(self) -> None:
+        self._school_rows.setVisible(
+            str(self._engine_combo.currentData() or "") == "school")
 
     def _on_engine_changed(self) -> None:
         if self._closed:
             return
-        self._cfg["engine"] = str(self._engine_combo.currentData() or "")
+        self._cfg["engine"] = str(self._engine_combo.currentData() or "school")
         save_config(self._cfg)
+        self._update_school_rows()
+
+    def _on_school_changed(self) -> None:
+        if self._closed:
+            return
+        school = self._cfg.setdefault("school", {})
+        school["key"] = self._school_key_edit.text().strip()
+        school["model"] = str(self._school_model_combo.currentData()
+                              or SCHOOL_MODEL)
+        save_config(self._cfg)
+
+    def _open_key_page(self) -> None:
+        """打开学校的发钥页面：学校 SSO 登录后自动发放 NewAPI 令牌。"""
+        from PySide6.QtGui import QDesktopServices, QUrl
+        QDesktopServices.openUrl(QUrl(SCHOOL_KEY_PAGE))
+        self._set_status("浏览器已打开发钥页：登录后复制令牌，粘贴到上面。")
 
     def _on_system_changed(self) -> None:
         if self._closed:
@@ -359,18 +458,27 @@ class AiChatPage(Page):
         self._system_edit.setText(str(self._cfg.get("system_prompt") or ""))
 
     def _test_engine(self) -> None:
-        engine = str(self._engine_combo.currentData() or "")
-        if not engine:
-            self._set_status("没有可测试的引擎", warn=True)
-            return
+        engine = str(self._engine_combo.currentData() or "school")
         if self._worker is not None:
+            return
+        if engine == "school":
+            key = school_key(self._cfg)
+            if not key:
+                self._set_status("先点「获取令牌」粘贴学校令牌", warn=True)
+                return
+            self._test_btn.setEnabled(False)
+            self._set_status("测试中…（发一条最小消息）")
+            self._run_school([{"role": "user", "content": "只回复两个字符：OK"}],
+                             on_done=lambda text, secs, pg=self: pg._on_test_ok(
+                                 text, secs),
+                             on_fail=lambda msg, pg=self: pg._on_test_fail(msg))
             return
         self._test_btn.setEnabled(False)
         self._set_status("测试中…（发一条最小消息）")
-        self._run_engine(engine, "只回复两个字符：OK",
-                         on_done=lambda text, secs, pg=self: pg._on_test_ok(
-                             text, secs),
-                         on_fail=lambda msg, pg=self: pg._on_test_fail(msg))
+        self._run_cli(engine, "只回复两个字符：OK",
+                      on_done=lambda text, secs, pg=self: pg._on_test_ok(
+                          text, secs),
+                      on_fail=lambda msg, pg=self: pg._on_test_fail(msg))
 
     def _on_test_ok(self, text: str, secs: float) -> None:
         self._test_btn.setEnabled(True)
@@ -470,27 +578,29 @@ class AiChatPage(Page):
     def _send(self) -> None:
         if self._worker is not None:
             return
-        engine = str(self._engine_combo.currentData() or "")
-        if not engine:
-            self._set_status("先选择一个可用的引擎", warn=True)
-            return
+        engine = str(self._engine_combo.currentData() or "school")
         text = self._input.toPlainText().strip()
         if not text:
             return
         if not self._session_id:
             self._new_session()
-        session = self._current_session()
 
-        # 用户消息先落会话与气泡；提示 = 系统设定 + 最近对话 + 新问题
+        if engine == "school":
+            key = school_key(self._cfg)
+            if not key:
+                self._set_status("先点「获取令牌」粘贴学校令牌（只粘贴一次）",
+                                 warn=True)
+                return
+            model = school_model(self._cfg)
+        else:
+            model = ""
+
+        # 用户消息先落会话与气泡
         self._sessions = append_message(self._sessions, self._session_id,
                                         "user", text)
         session = self._current_session()
         self._append_bubble("user", text)
         self._input.clear()
-        prompt = _prompt_with_history(
-            str(self._cfg.get("system_prompt") or ""),
-            session.get("messages", [])[:-1], text)
-
         self._stream_text = ""
         self._stream_bubble = self._append_bubble("assistant", "",
                                                   engine=_engine_label(engine),
@@ -498,15 +608,54 @@ class AiChatPage(Page):
         self._cancel = threading.Event()
         self._send_btn.setEnabled(False)
         self._stop_btn.setEnabled(True)
+
+        if engine == "school":
+            # 学校模型是真对话接口：系统提示 + 完整历史直接进 messages
+            messages = []
+            system = str(self._cfg.get("system_prompt") or "").strip()
+            if system:
+                messages.append({"role": "system", "content": system})
+            for message in session.get("messages", [])[-20:]:
+                messages.append({"role": message.get("role"),
+                                 "content": message.get("content", "")})
+            self._set_status("正在思考…（学校模型 · %s）" % model)
+            self._run_school(messages, key, model,
+                             on_done=lambda t, s, pg=self: pg._on_done(t, s),
+                             on_fail=lambda msg, pg=self: pg._on_failed(msg))
+            return
+
+        # CLI 引擎无会话态：提示 = 系统设定 + 最近对话 + 新问题
         self._set_status("正在思考…（%s · 可能要几十秒）"
                          % _engine_label(engine))
-        self._run_engine(engine, prompt,
-                         on_done=lambda t, s, pg=self: pg._on_done(t, s),
-                         on_fail=lambda msg, pg=self: pg._on_failed(msg))
+        prompt = _prompt_with_history(
+            str(self._cfg.get("system_prompt") or ""),
+            session.get("messages", [])[:-1], text)
+        self._run_cli(engine, prompt,
+                      on_done=lambda t, s, pg=self: pg._on_done(t, s),
+                      on_fail=lambda msg, pg=self: pg._on_failed(msg))
 
-    def _run_engine(self, engine: str, prompt: str, *, on_done, on_fail) -> None:
-        """发一次引擎调用：worker 信号统一连 lambda（发送方持有引用，
-        派发行为确定），完成回调落地到页面。"""
+    def _run_school(self, prompt_or_messages, key: str, model: str, *,
+                    on_done, on_fail) -> None:
+        """学校模型：messages 形式（真对话接口，流式增量实时上屏）。"""
+        self._cancel = threading.Event()
+        self._worker = _StreamWorker("school", "", self._cancel,
+                                     base_url=SCHOOL_BASE, api_key=key,
+                                     model=model,
+                                     messages=prompt_or_messages, parent=self)
+        self._worker.delta.connect(
+            lambda d, pg=self: pg._on_delta(d))
+        self._worker.done.connect(
+            lambda text, usage, secs, pg=self, cb=on_done: cb(text, secs))
+        self._worker.failed.connect(
+            lambda msg, pg=self, cb=on_fail: cb(msg))
+        self._worker.cancelled.connect(
+            lambda pg=self: pg._on_cancelled())
+        self._worker.finished.connect(
+            lambda pg=self: pg._on_worker_finished())
+        self._worker.start()
+
+    def _run_cli(self, engine: str, prompt: str, *, on_done, on_fail) -> None:
+        """CLI 引擎：一次非交互进程调用，整段返回。"""
         self._cancel = threading.Event()
         self._worker = _StreamWorker(engine, prompt, self._cancel, parent=self)
         self._worker.done.connect(
@@ -573,8 +722,8 @@ class AiChatPage(Page):
 
 
 def _engine_label(engine_id: str) -> str:
-    return next((e["label"] for e in ENGINES if e["id"] == engine_id),
-                engine_id)
+    return "学校模型" if engine_id == "school" else next(
+        (e["label"] for e in found() if e["id"] == engine_id), engine_id)
 
 
 def _drop_children(layout) -> None:

@@ -71,6 +71,14 @@ _EN = {
     "本机没有找到 codex / claude / qwen / opencode 任何一个；请先安装并登录其中一个。":
         "No codex / claude / qwen / opencode found on this machine; "
         "install and log in to one of them first.",
+    "学校模型": "School model", "令牌": "Token", "模型": "Model",
+    "获取令牌": "Get token",
+    "打开学校的发钥页面，需校园网/VPN 与校内登录":
+        "Open the school key page; campus network/VPN and campus login required",
+    "学校模型走 hpc-api.westlake.edu.cn，校园网/VPN 内可达；本应用不保存、也不需要任何商业密钥。CLI 引擎的登录在它们自己的配置里。":
+        "School models go through hpc-api.westlake.edu.cn, reachable on "
+        "campus network/VPN; this app stores and needs no commercial keys. "
+        "CLI engines are logged in via their own configs.",
     "转为": "Convert to", "输出到": "Output", "更改": "Change",
     "选择": "Choose", "选择文件": "Choose files",
     "选择输出目录": "Choose output folder",
