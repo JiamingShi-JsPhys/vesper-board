@@ -182,7 +182,7 @@ def run(engine_id: str, prompt: str, *, cancel=None,
 
     def _attempt(extra: list[str]) -> tuple[str, str, int | None]:
         process = subprocess.Popen(
-            [cmd] + engine["base_argv"] + extra + [prompt],
+            _resolve_cmd(cmd) + engine["base_argv"] + extra + [prompt],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL, cwd=str(work_dir()),
             env=child_env(), creationflags=no_window_flags())
@@ -213,3 +213,155 @@ def run(engine_id: str, prompt: str, *, cancel=None,
     if not text:
         raise AiError("%s 没有返回内容" % engine["label"])
     return text, elapsed
+
+
+# ---------------------------------------------------------------- 会话化流式
+# claude / codex 的 -p/--exec 模式支持 JSONL 流式输出与会话延续（resume），
+# 这是 Orca 进程宿主的实现逻辑：每个会话一个 CLI 子进程，增量读 stdout，
+# 会话 id 记下来供下一轮 resume。
+
+_SESSION_ENGINES = ("claude", "codex")
+
+
+def supports_sessions(engine_id: str) -> bool:
+    return engine_id in _SESSION_ENGINES
+
+
+def _resolve_cmd(cmd: str) -> list[str]:
+    """Windows 上 .cmd/.bat 垫片必须经 cmd.exe 起进程（Popen 不认）。"""
+    path = shutil.which(cmd)
+    if not path:
+        raise AiError("本机没有安装 %s" % cmd)
+    if path.lower().endswith((".cmd", ".bat")):
+        return ["cmd", "/c", path]
+    return [path]
+
+
+def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
+                cancel=None, on_text=None, timeout: float = DEFAULT_TIMEOUT
+                ) -> dict:
+    """会话化调用：增量回调 + 会话延续。
+
+    返回 {"text", "session_ref", "usage", "elapsed"}——session_ref 传回
+    下一轮（claude 的 session_id / codex 的 thread_id）。取消抛
+    AiCancelled；失败抛 AiError。
+    """
+    engine = engine_by_id(engine_id)
+    if engine is None:
+        raise AiError("引擎不可用或未安装：%s" % engine_id)
+    cmd = engine["cmd"]
+    prompt = (prompt or "").strip()
+    if not prompt:
+        raise AiError("问题是空的")
+
+    argv = _resolve_cmd(cmd) + list(engine["base_argv"])
+    if engine_id == "claude":
+        argv += ["--output-format", "stream-json", "--verbose"]
+        if session_ref:
+            argv += ["--resume", session_ref]
+        argv += [prompt]
+    elif engine_id == "codex":
+        argv += ["--json"]
+        if session_ref:
+            argv += ["resume", session_ref]
+        argv += [prompt]
+    else:
+        raise AiError("该引擎不支持会话：%s" % engine_id)
+
+    process = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, cwd=str(work_dir()),
+        env=child_env(), creationflags=no_window_flags())
+
+    texts: list[str] = []
+    usage: dict = {}
+    ref = session_ref
+    started = time.monotonic()
+    deadline = started + timeout
+
+    def _cancelled() -> bool:
+        return cancel is not None and cancel.is_set()
+
+    def _emit(chunk: str) -> None:
+        if chunk and on_text is not None:
+            on_text(chunk)
+
+    try:
+        assert process.stdout is not None
+        for raw_line in process.stdout:
+            if _cancelled():
+                process.kill()
+                raise AiCancelled("已取消")
+            if time.monotonic() > deadline:
+                process.kill()
+                raise AiError(f"超过 {int(timeout)} 秒还没有完成，已中止")
+            line = raw_line.decode("utf-8", "replace").strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            etype = event.get("type")
+            if engine_id == "codex":
+                if etype == "thread.started" and event.get("thread_id"):
+                    ref = str(event["thread_id"])
+                elif etype == "item.completed":
+                    item = event.get("item") or {}
+                    if item.get("type") == "agent_message":
+                        chunk = str(item.get("text") or "").strip("\n")
+                        if chunk:
+                            texts.append(chunk)
+                            _emit(chunk)
+                elif etype == "turn.completed":
+                    u = event.get("usage")
+                    if isinstance(u, dict):
+                        usage = u
+            elif engine_id == "claude":
+                if etype == "system" and event.get("subtype") == "init":
+                    if event.get("session_id"):
+                        ref = str(event["session_id"])
+                elif etype == "assistant":
+                    message = event.get("message") or {}
+                    for block in message.get("content") or []:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            chunk = str(block.get("text") or "")
+                            if chunk:
+                                texts.append(chunk)
+                                _emit(chunk)
+                elif etype == "result":
+                    if event.get("session_id"):
+                        ref = str(event["session_id"])
+                    if isinstance(event.get("usage"), dict):
+                        usage = event["usage"]
+                    final = str(event.get("result") or "")
+                    if final and not texts:
+                        texts.append(final)
+    except AiCancelled:
+        raise
+    except AiError:
+        raise
+    except OSError as exc:
+        log.warning("会话流中断：%s", exc)
+        if not texts:
+            raise AiError(f"响应中断：{exc}") from exc
+    finally:
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+    content = "\n\n".join(t.strip() for t in texts if t.strip())
+    if not content:
+        stderr_tail = ""
+        try:
+            err = process.stderr.read()[:600].decode("utf-8", "replace") \
+                if process.stderr else ""
+            stderr_tail = err.strip().splitlines()[-1] if err.strip() else ""
+        except Exception:               # noqa: BLE001
+            pass
+        raise AiError("%s 没有返回内容%s"
+                      % (engine["label"],
+                         ("：" + stderr_tail) if stderr_tail else ""))
+    return {"text": content, "session_ref": ref, "usage": usage,
+            "elapsed": time.monotonic() - started}

@@ -128,14 +128,18 @@ def _day_bucket(ts: str) -> str:
 
 
 class _StreamWorker(QThread):
+    """后台线程：学校模型流式对话 / CLI 会话化子进程（Orca 逻辑）。"""
+
     delta = Signal(str)
     done = Signal(str, dict, float)
     failed = Signal(str)
     cancelled = Signal()
+    session_ref_ready = Signal(str)
 
     def __init__(self, engine: str, prompt: str, cancel,
                  *, base_url: str = "", api_key: str = "", model: str = "",
-                 messages: list[dict] | None = None, parent=None) -> None:
+                 messages: list[dict] | None = None, session_ref: str = "",
+                 parent=None) -> None:
         super().__init__(parent)
         self._engine = engine
         self._prompt = prompt
@@ -144,13 +148,24 @@ class _StreamWorker(QThread):
         self._key = api_key
         self._model = model
         self._messages = messages or []
+        self._session_ref = session_ref
 
     def run(self) -> None:                  # noqa: D401 - Qt 入口
         if self._engine == "school":
             self._run_school()
             return
         try:
-            from ...ai import run as run_cli
+            from ...ai import engines as ai_engines
+            if ai_engines.supports_sessions(self._engine):
+                result = ai_engines.run_session(
+                    self._engine, self._prompt,
+                    session_ref=self._session_ref, cancel=self._cancel,
+                    on_text=lambda d: self.delta.emit(d))
+                self.session_ref_ready.emit(result.get("session_ref", ""))
+                self.done.emit(result.get("text", ""),
+                               result.get("usage") or {},
+                               float(result.get("elapsed") or 0.0))
+                return
             text, elapsed = run_cli(self._engine, self._prompt,
                                     cancel=self._cancel)
             self.done.emit(text, {}, elapsed)
@@ -306,6 +321,7 @@ class AiChatPage(Page):
         self._stream_bubble: _AssistantBlock | None = None
         self._stream_text = ""
         self._rows: dict[str, _SessionRow] = {}
+        self._queued: list[str] = []
         self._build()
         app = QApplication.instance()
         if app is not None:
@@ -678,6 +694,12 @@ class AiChatPage(Page):
     # ------------------------------------------------------------ 发送
     def _send(self) -> None:
         if self._worker is not None:
+            # Orca 队列语义：agent 忙时消息排队，本轮结束自动发出
+            queued = self._input.toPlainText().strip()
+            if queued:
+                self._input.clear()
+                self._set_status("已排队（当前回答完成后发送）")
+                self._queued.append(queued)
             return
         engine, model = self._engine_from_index(
             self._engine_combo.currentIndex())
@@ -737,11 +759,21 @@ class AiChatPage(Page):
             self._worker.delta.connect(
                 lambda d, pg=self: pg._on_delta(d))
         else:
+            # CLI 会话化（Orca 逻辑）：带上上一轮的 session_ref（resume），
+            # 流式增量回调，完成后把新 ref 存回会话
             prompt = _prompt_with_history(
                 str(cfg.get("system_prompt") or ""),
                 self._current_session().get("messages", [])[:-1], text)
+            refs = (self._current_session().get("refs") or {})
             self._worker = _StreamWorker(engine, prompt, self._cancel,
+                                         session_ref=str(refs.get(engine, "")),
                                          parent=self)
+            self._worker.delta.connect(
+                lambda d, pg=self: pg._on_delta(d))
+            self._worker.done.connect(
+                lambda t, u, s, pg=self, cb=on_done: cb(t, s))
+            self._worker.session_ref_ready.connect(
+                lambda ref, pg=self: pg._store_session_ref(engine, ref))
         self._worker.done.connect(
             lambda t, u, s, pg=self, cb=on_done: cb(t, s))
         self._worker.failed.connect(
@@ -750,6 +782,19 @@ class AiChatPage(Page):
         self._worker.finished.connect(
             lambda pg=self: pg._on_worker_finished())
         self._worker.start()
+
+    def _store_session_ref(self, engine: str, ref: str) -> None:
+        """把 CLI 的会话 id 存进当前会话——下一轮用它 resume（Orca 的
+        会话延续逻辑：CLI 进程管状态，UI 只存引用）。"""
+        if not ref or self._closed or not self._session_id:
+            return
+        for session in self._sessions:
+            if session.get("id") == self._session_id:
+                refs = dict(session.get("refs") or {})
+                refs[engine] = ref
+                session["refs"] = refs
+        from ...ai import history as ai_history
+        ai_history.save(self._sessions)
 
     def _on_delta(self, delta: str) -> None:
         if self._closed or self._stream_bubble is None:

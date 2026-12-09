@@ -68,8 +68,9 @@ def _install_engine_popen(monkeypatch, calls: list, outputs: list):
     known_cmds = ("codex", "claude", "qwen", "opencode", "dsh", "kimi")
 
     def fake_popen(argv, **kw):
+        joined = " ".join(str(a) for a in argv)
         calls.append((list(argv), kw.get("cwd")))
-        if not any(name in argv[0] for name in known_cmds):
+        if not any(name in joined for name in known_cmds):
             return _FakeProcess(argv, "OK", "", 0)
         out, err, rc = outputs.pop(0) if outputs else ("OK", "", 0)
         return _FakeProcess(argv, out, err, rc)
@@ -88,7 +89,7 @@ def test_run_success(monkeypatch):
     assert text == "回答文本"
     assert secs >= 0
     # cwd 是数据目录下的 ai-work，不是用户当前目录
-    codex_calls = [c for c in calls if "codex" in c[0][0]]
+    codex_calls = [c for c in calls if "codex" in " ".join(c[0])]
     assert codex_calls and "ai-work" in str(codex_calls[0][1])
 
 
@@ -105,7 +106,7 @@ def test_run_rescue_retry_on_quirk(monkeypatch):
          ("OK", "", 0)])
     text, _secs = engines.run("codex", "你好")
     assert text == "OK"
-    codex_calls = [c for c in calls if "codex" in c[0][0]]
+    codex_calls = [c for c in calls if "codex" in " ".join(c[0])]
     assert len(codex_calls) == 2
     assert 'model_reasoning_effort="low"' in " ".join(codex_calls[1][0])
 
