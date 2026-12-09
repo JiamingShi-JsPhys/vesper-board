@@ -47,6 +47,13 @@ _EN = {
         "Only the records are deleted; converted files stay in the output folder.",
     "添加文件": "Add files", "开始": "Start", "停止": "Stop",
     "AI 助手": "AI assistant", "新会话": "New chat", "发送": "Send",
+    "＋ 新会话": "+ New chat",
+    "会话": "Chats", "还没有会话": "No chats yet", "获取": "Get",
+    "给 AI 发消息… Enter 发送": "Message the AI… Enter to send",
+    "先获取并粘贴学校令牌": "Get and paste the school token first",
+    "浏览器已打开发钥页：登录后复制令牌，粘贴到上面。":
+        "The key page opened in your browser: copy the token and paste it above.",
+    "测试中…": "Testing…",
     "引擎": "Engine", "系统提示": "System prompt", "测试": "Test",
     "删除会话": "Delete chat",
     "（还没有会话）": "(no chats yet)",
@@ -72,6 +79,10 @@ _EN = {
         "No codex / claude / qwen / opencode found on this machine; "
         "install and log in to one of them first.",
     "学校模型": "School model", "令牌": "Token", "模型": "Model",
+    "模型与令牌在「设置 → AI 助手」里配置。":
+        "Model and token live in Settings → AI assistant.",
+    "学校令牌还没配置——正在打开「设置 → AI 助手」。":
+        "School token is not configured yet — opening Settings → AI assistant.",
     "获取令牌": "Get token",
     "打开学校的发钥页面，需校园网/VPN 与校内登录":
         "Open the school key page; campus network/VPN and campus login required",
@@ -416,6 +427,8 @@ _PATTERNS = (
     (re.compile(r"^正在思考…（(.+) · 可能要几十秒）$"),
      _fmt("Thinking… (%s — may take a while)")),
     (re.compile(r"^完成 · ([\d.]+) 秒$"), _fmt("Done · %s s")),
+    (re.compile(r"^引擎正常 · ([\d.]+) 秒 · 回复：(.+)$"),
+     _fmt("Engine OK · %s s · reply: %s")),
     (re.compile(r"^删除「(.+)」和它的全部消息？删除后无法恢复。$"),
      _fmt('Delete "%s" and all its messages? This cannot be undone.')),
     (re.compile(r"^(\d+) 月 (\d+) 日 · 周(.)$"), _weekday),

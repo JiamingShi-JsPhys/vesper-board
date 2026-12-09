@@ -1945,7 +1945,7 @@ class Shell(QWidget):
         self.messages.unread_changed.connect(self.sidebar.set_message_badge)
         self.plugins = PluginsPage(self.registry)
         self.plugins.changed.connect(self._reload_plugins)
-        self.settings_page = SettingsView(self._settings)
+        self.settings_page = SettingsView(self._settings, registry=self.registry)
         self.settings_page.changed.connect(self._on_settings_changed)
         self.settings_page.logged_in.connect(lambda _mode: self._request_refresh())
         self.settings_page.logged_out.connect(lambda _mode: self._request_refresh())
@@ -1956,6 +1956,8 @@ class Shell(QWidget):
         self.plugin_page.load_started.connect(self._on_plugin_reload)
         self.convert = ConvertPage(self.registry, self._settings)
         self.ai_chat = AiChatPage(self.registry, self._settings)
+        self.ai_chat.open_settings.connect(
+            lambda: self.open_page("settings"))
 
         for page in (self.today, self.courses, self.assignments, self.messages,
                      self.plugins, self.settings_page, self.plugin_page,

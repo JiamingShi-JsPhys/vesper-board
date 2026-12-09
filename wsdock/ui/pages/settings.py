@@ -266,9 +266,11 @@ class SettingsPage(Page):
     export_requested = Signal()
     language_changed = Signal(str)
 
-    def __init__(self, settings: Settings | None = None, parent=None) -> None:
+    def __init__(self, settings: Settings | None = None, registry=None,
+                 parent=None) -> None:
         super().__init__("", "", parent)
         self.settings = settings or Settings.load()
+        self._registry = registry
         # 设置页不再写第二遍「设置」标题；内容放不下时才纵向滚动。
         self.title.hide()
         self.subtitle.hide()
@@ -293,23 +295,110 @@ class SettingsPage(Page):
         self._save_timer.setInterval(250)
         self._save_timer.timeout.connect(self._save_now)
 
-        self._build_nav()
-        self.stack = QStackedWidget()
-        self.body.addWidget(self.stack, 1)
         self._pages = {
             "general": self._build_general(),
             "account": self._build_account(),
             "assign": self._build_assignments(),
             "advanced": self._build_advanced(),
         }
-        for key in SECTION_KEYS:
+        if self._ai_section_visible():
+            # 插件边界：AI 助手是目录插件（vesper.ai），设置分区只在该
+            # 插件已安装时出现；配置本体由宿主的 wsdock.ai 模块存 vault。
+            self._pages["ai"] = self._build_ai()
+        self._section_keys = list(self._pages.keys())
+        self._build_nav(self._section_keys)
+        self.stack = QStackedWidget()
+        self.body.addWidget(self.stack, 1)
+        for key in self._section_keys:
             self.stack.addWidget(self._pages[key])
         self._segments.button(0).setChecked(True)
         self.stack.setCurrentIndex(0)
         self.refresh()
 
+    def _ai_section_visible(self) -> bool:
+        """vesper.ai 插件已安装（无论启用与否）才显示配置分区。"""
+        if self._registry is None:
+            return False
+        try:
+            manifests = self._registry.manifests()
+        except Exception:               # noqa: BLE001 - 清单坏了按不可见处理
+            return False
+        return any(getattr(m, "id", "") == "vesper.ai" for m in manifests)
+
+    def _build_ai(self) -> QWidget:
+        """AI 助手分区：学校模型（默认）的模型 / 令牌 / 系统提示。"""
+        from ...ai import (SCHOOL_KEY_PAGE, SCHOOL_MODELS, load_config,
+                           save_config, school_key)
+
+        page, box = self._make_page()
+        cfg = load_config()
+        school = cfg.get("school") or {}
+
+        group = SettingsGroup("学校模型")
+        hint = _muted("仅校园网/VPN 内可用。令牌在学校发钥页登录后自动发放："
+                      "点「获取令牌」打开页面，复制后粘贴到这里——"
+                      "本应用不保存、也不需要任何商业密钥。", 8)
+        hint.setWordWrap(True)
+        hint.setTextFormat(Qt.TextFormat.PlainText)
+        group.add(SettingsRow("说明", hint))
+
+        self._ai_model = QComboBox()
+        self._ai_model.setFont(theme.font(8.5))
+        self._ai_model.setFixedHeight(30)
+        for model in SCHOOL_MODELS:
+            self._ai_model.addItem("%s · %s" % (model["id"], model["name"]),
+                                   model["id"])
+        current = str(school.get("model") or "deepseek-flash")
+        mindex = next((i for i in range(self._ai_model.count())
+                       if self._ai_model.itemData(i) == current), 0)
+        self._ai_model.setCurrentIndex(mindex)
+        group.add(SettingsRow("模型", self._ai_model))
+
+        token_row = QWidget()
+        trow = QHBoxLayout(token_row)
+        trow.setContentsMargins(0, 0, 0, 0)
+        trow.setSpacing(8)
+        self._ai_token = QLineEdit()
+        self._ai_token.setFont(theme.font(8.5))
+        self._ai_token.setFixedHeight(30)
+        self._ai_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self._ai_token.setPlaceholderText("学校 NewAPI 令牌（粘贴一次，加密保存）")
+        self._ai_token.setText(str(school.get("key") or ""))
+        trow.addWidget(self._ai_token, 1)
+        get_btn = _pill("获取令牌", lambda _checked=False: self._open_site(
+            SCHOOL_KEY_PAGE))
+        trow.addWidget(get_btn)
+        group.add(SettingsRow("令牌", token_row))
+
+        self._ai_system = QLineEdit()
+        self._ai_system.setFont(theme.font(8.5))
+        self._ai_system.setFixedHeight(30)
+        self._ai_system.setPlaceholderText(
+            "可选。例如：你是西湖大学的学习助手，回答简洁、用中文。")
+        self._ai_system.setText(str(cfg.get("system_prompt") or ""))
+        group.add(SettingsRow("系统提示", self._ai_system))
+        box.addWidget(group)
+
+        def _persist() -> None:
+            cfg = load_config()
+            cfg["engine"] = "school"
+            cfg.setdefault("school", {})
+            cfg["school"]["key"] = self._ai_token.text().strip()
+            cfg["school"]["model"] = str(self._ai_model.currentData()
+                                         or "deepseek-flash")
+            cfg["system_prompt"] = self._ai_system.text().strip()
+            save_config(cfg)
+
+        self._ai_model.currentIndexChanged.connect(lambda _i: _persist())
+        self._ai_token.editingFinished.connect(_persist)
+        self._ai_system.editingFinished.connect(_persist)
+        box.addStretch(1)
+        return page
+
     # ------------------------------------------------------------- 顶部导航
-    def _build_nav(self) -> None:
+    def _build_nav(self, keys: list[str]) -> None:
+        labels = dict(zip(SECTION_KEYS, SECTIONS))
+        labels.setdefault("ai", "AI 助手")
         trough = QFrame()
         trough.setObjectName("segTrough")
         trough.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -321,8 +410,8 @@ class SettingsPage(Page):
         row.setSpacing(2)
         self._segments = QButtonGroup(self)
         self._segments.setExclusive(True)
-        for index, text in enumerate(SECTIONS):
-            btn = QPushButton(text)
+        for index, key in enumerate(keys):
+            btn = QPushButton(labels.get(key, key))
             btn.setCheckable(True)
             btn.setFont(theme.font(8.5))
             btn.setFixedHeight(30)
@@ -343,8 +432,9 @@ class SettingsPage(Page):
 
     def show_section(self, key: str) -> None:
         """外部入口（点侧栏头像）直接跳到某一段：general / account /
-        assign / advanced。"""
-        index = SECTION_KEYS.index(key) if key in SECTION_KEYS else 0
+        assign / advanced / ai。"""
+        index = (self._section_keys.index(key)
+                 if key in self._section_keys else 0)
         button = self._segments.button(index)
         if button is not None:
             button.setChecked(True)
@@ -354,7 +444,8 @@ class SettingsPage(Page):
     def current_section(self) -> str:
         """当前停在哪一段；换主题重建窗口后据此回到原位。"""
         index = self.stack.currentIndex()
-        return SECTION_KEYS[index] if 0 <= index < len(SECTION_KEYS) else "general"
+        keys = getattr(self, "_section_keys", list(SECTION_KEYS))
+        return keys[index] if 0 <= index < len(keys) else "general"
 
     # ------------------------------------------------------------- 通用页
     def _make_page(self) -> tuple[QWidget, QVBoxLayout]:
