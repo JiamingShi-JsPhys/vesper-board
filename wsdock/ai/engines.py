@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -269,7 +271,7 @@ def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
         raise AiError("该引擎不支持会话：%s" % engine_id)
 
     process = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL, cwd=str(work_dir()),
         env=child_env(), creationflags=no_window_flags())
 
@@ -286,14 +288,55 @@ def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
         if chunk and on_text is not None:
             on_text(chunk)
 
+    # 后台泵：stdout 按行进队列，stderr 只留尾巴。主循环 0.25s 一拍，
+    # 这样引擎一行都不吐（挂死）时取消/超时也进得来——直接 for 迭代
+    # stdout 会永远卡在 readline 上，cancel 和 deadline 都轮不到检查。
+    lines: queue.Queue = queue.Queue()
+    err_tail: list[bytes] = [b""]
+
+    def _pump_out() -> None:
+        try:
+            for raw in process.stdout:
+                lines.put(raw)
+        except (OSError, ValueError):
+            pass
+        finally:
+            lines.put(None)             # EOF 哨兵
+
+    def _pump_err() -> None:
+        try:
+            if process.stderr is not None:
+                data = process.stderr.read()
+                if data:
+                    err_tail[0] = data[-8192:]
+        except (OSError, ValueError):
+            pass
+
+    threading.Thread(target=_pump_out, daemon=True).start()
+    threading.Thread(target=_pump_err, daemon=True).start()
+
+    def _stderr_detail(limit: int = 300) -> str:
+        text = err_tail[0].decode("utf-8", "replace").strip()
+        return text.splitlines()[-1][:limit] if text else ""
+
+    exit_code: int | None = None
     try:
-        assert process.stdout is not None
-        for raw_line in process.stdout:
+        while True:
+            try:
+                raw_line = lines.get(timeout=0.25)
+            except queue.Empty:
+                if _cancelled():
+                    raise AiCancelled("已取消") from None
+                if time.monotonic() > deadline:
+                    raise AiError(
+                        f"超过 {int(timeout)} 秒还没有完成，已中止")
+                continue
+            if raw_line is None:
+                break
+            # 一直有心跳行的引擎也逃不过截止时间
             if _cancelled():
-                process.kill()
-                raise AiCancelled("已取消")
+                raise AiCancelled("已取消") from None
             if time.monotonic() > deadline:
-                process.kill()
                 raise AiError(f"超过 {int(timeout)} 秒还没有完成，已中止")
             line = raw_line.decode("utf-8", "replace").strip()
             if not line.startswith("{"):
@@ -337,6 +380,14 @@ def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
                     final = str(event.get("result") or "")
                     if final and not texts:
                         texts.append(final)
+            if sum(map(len, texts)) > MAX_OUTPUT:
+                break                   # 输出超界：拿已有的收工，别吃爆内存
+        # stdout 已经 EOF，进程通常正在收尾；等它一下让退出码落定
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        exit_code = process.poll()
     except AiCancelled:
         raise
     except AiError:
@@ -352,16 +403,16 @@ def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
             pass
 
     content = "\n\n".join(t.strip() for t in texts if t.strip())
+    detail = _stderr_detail()
     if not content:
-        stderr_tail = ""
-        try:
-            err = process.stderr.read()[:600].decode("utf-8", "replace") \
-                if process.stderr else ""
-            stderr_tail = err.strip().splitlines()[-1] if err.strip() else ""
-        except Exception:               # noqa: BLE001
-            pass
+        if exit_code not in (0, None):
+            raise AiError("%s 退出码 %s：%s"
+                          % (engine["label"], exit_code,
+                             detail or "没有错误输出"))
         raise AiError("%s 没有返回内容%s"
                       % (engine["label"],
-                         ("：" + stderr_tail) if stderr_tail else ""))
+                         ("：" + detail) if detail else ""))
+    # 有部分输出就按部分成功交回去（与 client.py 的断流语义一致）；
+    # stderr 里有 ERROR 行本身不构成失败。
     return {"text": content, "session_ref": ref, "usage": usage,
             "elapsed": time.monotonic() - started}

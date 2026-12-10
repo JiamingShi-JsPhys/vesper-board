@@ -389,6 +389,42 @@ _EN = {
     "手工加一步": "Add a step by hand",
     "移除全部步骤（不删文件）": "Remove every step (files stay)",
     "这一步会改动原文件": "This step changes the originals",
+    # ---- 对话框/提示（点开才建，QMessageBox 现场翻译） ----
+    "打开本周课表": "Open this week's timetable",
+    "标题不能为空。": "Title cannot be empty.",
+    "结束时间要晚于开始时间。": "End time must be after the start time.",
+    "没能保存": "Could not save",
+    "没有删除": "Nothing deleted",
+    "这条日程已经不在了。": "This event is already gone.",
+    # ---- 全 APP 首次引导（shell._app_tour_steps，经 ui/coach.py 渲染） ----
+    "使用引导": "User guide",
+    "欢迎来到晚星看板": "Welcome to Vesper Board",
+    ("作业、课表、消息都收在这块板子里。左边一栏是各个页面的入口，"
+     "按 Ctrl K 全局搜索；不用的时候关掉窗口，悬浮球还在。"):
+        ("Assignments, timetable and messages all live on this board. The "
+         "column on the left leads to every page; Ctrl K searches everything. "
+         "Close the window when you are done — the floating ball stays."),
+    "作业在这里交": "Hand in assignments here",
+    ("点开一条作业能看详情、交作业、存附件。快到期的排在前面，"
+     "悬浮球也会提前提醒。"):
+        ("Open one to see details, hand it in and save attachments. Due soon "
+         "rises to the top, and the floating ball reminds you ahead of time."),
+    "通知、公告和成绩": "Notices, posts and grades",
+    ("新消息在这里攒着，看过自动记已读；成绩发布也会送进来。"
+     "侧栏的角标就是未读数。"):
+        ("New messages pile up here and count as read once seen; grades land "
+         "here too. The sidebar badge is the unread count."),
+    "别的能力在插件中心": "More abilities live in Plugins",
+    ("文件处理这类能力以插件提供：到「插件中心」挑选安装，"
+     "装好就会出现在侧栏。"):
+        ("Abilities like File tools ship as plugins: pick and install them in "
+         "Plugins, and they appear in the sidebar once installed."),
+    "外观、语言和账号": "Theme, language and account",
+    ("深浅色主题、中英文、登录状态都在设置里。"
+     "左下角点头像可以直达账号设置。"):
+        ("Light and dark themes, Chinese or English, and your login state all "
+         "live in Settings. Click the avatar at the bottom left for the "
+         "account page."),
 }
 
 
@@ -609,6 +645,11 @@ def localize_widget(root) -> None:
             # 自绘控件，不继承 QLabel：只有声明过要翻的那几个才进表
             if widget.translatable:
                 _apply_text(widget, "vb_text", widget.text, widget.setText)
+            if widget.toolTip():
+                # 行组件把原文放进 tooltip 兜底（省略后悬停看全文），
+                # 不处理的话文字翻了、悬停还是中文。
+                _apply_text(widget, "vb_tooltip", widget.toolTip,
+                            widget.setToolTip)
             continue
         if isinstance(widget, (QLabel, QAbstractButton)):
             _apply_text(widget, "vb_text", widget.text, widget.setText)

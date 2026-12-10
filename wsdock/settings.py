@@ -115,6 +115,8 @@ class Settings:
     use_embedded_login: bool = True
     convert_dir: str = ""         # 上次选的文件处理输出目录
     convert_tour_seen: bool = False   # 首次进入文件处理页的讲解看过没有
+    app_tour_seen: bool = False       # 首次使用的全 APP 引导看过没有
+    plugin_tour_seen: bool = False    # 首次进入插件页的讲解看过没有
     convert_target: str = "pdf"   # 旧版遗留字段，只为兼容已有配置
     fileproc_rule: str = ""       # 旧版：单份步骤（只为兼容已有配置，读到就迁到 doc）
     fileproc_rules: str = ""      # 三个模式各自的步骤（规则 JSON 字符串）

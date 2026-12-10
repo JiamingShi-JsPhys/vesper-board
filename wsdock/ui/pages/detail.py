@@ -19,6 +19,7 @@ from ...models import Assignment, AssignmentDetail
 from ...timefmt import to_local
 from .. import theme
 from ..kit import _label, _muted, _hline
+from ..localize import translate
 from ..widgets import DropArea, ElidedLabel
 
 
@@ -487,12 +488,15 @@ class DetailPanel(DropArea):
             return
         count = len(self._files)
         self.submit_btn.setEnabled(count > 0 and not self._busy)
+        # 这个按钮的文案随文件数动态重设，扫描追不上：这里直接按当前
+        # 语言翻（「重新提交（2 个）」这类拼串也走模式表）。
         if self._submitted:
-            self.submit_btn.setText("重新提交" + ("（%d 个）" % count if count else ""))
+            self.submit_btn.setText(translate("重新提交")
+                                    + ("（%d 个）" % count if count else ""))
         elif count:
-            self.submit_btn.setText("提交 %d 个文件" % count)
+            self.submit_btn.setText(translate("提交 %d 个文件") % count)
         else:
-            self.submit_btn.setText("提交文件")
+            self.submit_btn.setText(translate("提交文件"))
 
     # ------------------------------------------------------------- 动作
     def _on_submit(self) -> None:

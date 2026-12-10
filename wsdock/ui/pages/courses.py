@@ -29,6 +29,7 @@ from ...models import Lesson, Snapshot
 from ... import timefmt
 from ...timefmt import to_local
 from .. import theme
+from ..localize import translate
 from ..kit import Page, _label, _muted, ams_hint
 from ..widgets import ElidedLabel, EmptyState
 
@@ -390,7 +391,8 @@ class _EventDialog(QDialog):
 
     def __init__(self, parent=None, day: date | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("新建日程")
+        # 对话框是点按钮才创建的，父级扫描盖不到这里：文案在构造时自己翻。
+        self.setWindowTitle(translate("新建日程"))
         self.setModal(True)
         self.setMinimumWidth(380)
         self.setStyleSheet("QDialog { background: __CARD__; }")
@@ -404,7 +406,7 @@ class _EventDialog(QDialog):
             " color: __TEXT__; min-height: 30px; }")
 
         self.title_edit = QLineEdit()
-        self.title_edit.setPlaceholderText("标题")
+        self.title_edit.setPlaceholderText(translate("标题"))
         self.title_edit.setFont(theme.font(9))
         self.title_edit.setStyleSheet(field_qss)
         box.addWidget(self.title_edit)
@@ -432,7 +434,7 @@ class _EventDialog(QDialog):
         box.addLayout(row)
 
         self.where_edit = QLineEdit()
-        self.where_edit.setPlaceholderText("地点")
+        self.where_edit.setPlaceholderText(translate("地点"))
         self.where_edit.setFont(theme.font(9))
         self.where_edit.setStyleSheet(field_qss)
         box.addWidget(self.where_edit)
@@ -440,18 +442,22 @@ class _EventDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel
             | QDialogButtonBox.StandardButton.Ok)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("保存")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(
+            translate("取消"))
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(
+            translate("保存"))
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         box.addWidget(buttons)
 
     def _on_accept(self) -> None:
         if not self.title_edit.text().strip():
-            QMessageBox.warning(self, "还不能保存", "标题不能为空。")
+            QMessageBox.warning(self, translate("还不能保存"),
+                                translate("标题不能为空。"))
             return
         if self.start_edit.time() >= self.end_edit.time():
-            QMessageBox.warning(self, "还不能保存", "结束时间要晚于开始时间。")
+            QMessageBox.warning(self, translate("还不能保存"),
+                                translate("结束时间要晚于开始时间。"))
             return
         self.accept()
 
@@ -557,12 +563,15 @@ class AgendaPage(Page):
     def _new_event(self) -> None:
         today = datetime.now().date()
         dialog = _EventDialog(self, today)
+        # 对话框是点按钮才创建的，全局 localize 扫描不会经过它；
+        # 标题栏/占位文字/按钮都要在这里现场补翻译。
+        localize_widget(dialog)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
             events_store.add_event(*dialog.values())
         except (ValueError, OSError, vault.VaultError) as exc:
-            QMessageBox.warning(self, "没能保存", str(exc))
+            QMessageBox.warning(self, translate("没能保存"), str(exc))
             return
         self._render()
 
@@ -577,12 +586,13 @@ class AgendaPage(Page):
         try:
             removed = events_store.remove_event(event_id)
         except (OSError, ValueError, vault.VaultError) as exc:
-            QMessageBox.warning(self, "没能删除", str(exc))
+            QMessageBox.warning(self, translate("没能删除"), str(exc))
             return
         if not removed:
             # 已经不存在了（另一个窗口删过、或者读不出来）：说一声，
             # 别让用户对着一张没变化的页面以为右键没生效。
-            QMessageBox.information(self, "没有删除", "这条日程已经不在了。")
+            QMessageBox.information(self, translate("没有删除"),
+                                    translate("这条日程已经不在了。"))
         self._render()
 
     def resizeEvent(self, event) -> None:  # noqa: N802

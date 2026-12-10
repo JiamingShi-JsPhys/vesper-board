@@ -35,8 +35,10 @@ from ..hub.store import PluginStore
 from ..models import Snapshot
 from ..version import APP_VERSION
 from . import theme
+from .coach import Coach
 from .kit import (CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
                   _label, _muted, _score_text, ams_hint, brand_pixmap)
+from .widgets import ElidedLabel
 from .loading import LoadingOverlay
 from .localize import localize_widget, translate
 from .pages.ai_chat import AiChatPage
@@ -315,7 +317,8 @@ class Sidebar(QFrame):
         foot.setContentsMargins(0, 8, 0, 0)
         foot.setSpacing(2)
         foot.addWidget(_hline())
-        for key, text in (("plugins", "插件中心"), ("settings", "设置")):
+        for key, text in (("plugins", "插件中心"), ("settings", "设置"),
+                          ("tour", "使用引导")):
             item = NavItem(text)
             item.clicked.connect(lambda k=key: self.navigate.emit(k))
             foot.addWidget(item)
@@ -430,7 +433,7 @@ class TodayPage(Page):
         self.next_card = ClickRow()
         self.next_card.setObjectName("next")
         self.next_card.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.next_card.setToolTip("打开本周课表")
+        self.next_card.setToolTip(translate("打开本周课表"))
         self.next_card.clicked.connect(lambda: self.navigate.emit("courses"))
         self.next_card.setStyleSheet(
             "QFrame#next { background: %s;"
@@ -445,8 +448,14 @@ class TodayPage(Page):
         card.addWidget(self.next_time)
         col = QVBoxLayout()
         col.setSpacing(2)
-        self.next_name = _label("今天没有课", 9.5, weight=QFont.Weight.DemiBold)
-        self.next_meta = _muted("—", 8)
+        # 课名是用户数据、可能很长：用省略号收窄，别把两列布局撑出横向滚动。
+        # translatable=True：状态尾注（「正在进行/还有 N 分钟」）是界面文字，
+        # 要进 localize 扫描；课名本身是用户数据，查不到词条就原样保留。
+        self.next_name = ElidedLabel("今天没有课",
+                                     theme.font(9.5, QFont.Weight.DemiBold),
+                                     theme.TEXT, translatable=True)
+        self.next_meta = ElidedLabel("—", theme.font(8), theme.TEXT_MUTED,
+                                     translatable=True)
         col.addWidget(self.next_name)
         col.addWidget(self.next_meta)
         card.addLayout(col, 1)
@@ -557,7 +566,7 @@ class TodayPage(Page):
                 lesson.title,
                 " · ".join(x for x in (lesson.location, lesson.teacher) if x),
                 lesson.start.strftime("%H:%M") if lesson.start else "",
-                interactive=True, chevron=True)
+                interactive=True, chevron=True, elide=True)
             card.clicked.connect(lambda: self.navigate.emit("courses"))
             self.lessons_box.addWidget(card)
 
@@ -580,7 +589,8 @@ class TodayPage(Page):
             card = CardRow(
                 assignment.title, assignment.course_name,
                 due_text(assignment.due_at) if assignment.due_at else "",
-                due_tone(assignment.due_at), interactive=True, chevron=True)
+                due_tone(assignment.due_at), interactive=True, chevron=True,
+                elide=True)
             card.clicked.connect(
                 lambda a=assignment: self.detail_requested.emit(a))
             self.due_box.addWidget(card)
@@ -1990,9 +2000,26 @@ class Shell(QWidget):
         self._reload_plugins()
         self.open_page("today")
         localize_widget(self)          # 英文模式下把首次构建的文案统一翻译
+        # 首次使用的全 APP 导览（ui/coach.py）：等窗口真正显示出来再开讲，
+        # 构造时控件还没有几何，蒙版的洞会画在左上角。
+        self._tour = None
+        self._tour_return = ""
+        self._app_tour_pending = not bool(
+            getattr(self._settings, "app_tour_seen", False))
 
     def _apply_window_title(self) -> None:
         self.setWindowTitle("Vesper Board" if i18n.LANG == "en" else "晚星看板")
+
+    def showEvent(self, event) -> None:            # noqa: N802
+        super().showEvent(event)
+        if self._app_tour_pending:
+            self._app_tour_pending = False
+            QTimer.singleShot(0, self._show_app_tour)
+
+    def resizeEvent(self, event) -> None:          # noqa: N802
+        super().resizeEvent(event)
+        if self._tour is not None:
+            self._tour.setGeometry(self.rect())
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
@@ -2238,6 +2265,10 @@ class Shell(QWidget):
                 return
             self._begin_loading(plugin_id, name)
             return
+        if key == "tour":
+            # 「使用引导」不是页面：点亮导览浮层，停在当前页不动。
+            self._show_app_tour(force=True)
+            return
         page = self._pages.get(key)
         if page is None:
             log.warning("导航到未知页面：%s", key)
@@ -2246,6 +2277,67 @@ class Shell(QWidget):
         self.stack.setCurrentWidget(page)
         self._current_key = key
         localize_widget(page)
+
+    # ------------------------------------------------------------ 首次引导
+    def _app_tour_steps(self) -> list[tuple]:
+        """全 APP 的首次导览：顺着侧栏把各页面走一遍。
+
+        步骤是 ``(标题, 正文段, 目标, 页面 key)``——渲染时经 open_page 先切
+        到那一页再指，蒙版本身盖在窗口上不动。文件处理这类能力是插件、
+        不一定装着，所以这一步指向插件中心，而不是替用户假定它存在。
+        """
+        steps: list[tuple] = [
+            ("欢迎来到晚星看板",
+             ("作业、课表、消息都收在这块板子里。左边一栏是各个页面的入口，"
+              "按 Ctrl K 全局搜索；不用的时候关掉窗口，悬浮球还在。",),
+             self.sidebar, None),
+            ("作业在这里交",
+             ("点开一条作业能看详情、交作业、存附件。快到期的排在前面，"
+              "悬浮球也会提前提醒。",),
+             self.assignments, "assign"),
+            ("通知、公告和成绩",
+             ("新消息在这里攒着，看过自动记已读；成绩发布也会送进来。"
+              "侧栏的角标就是未读数。",),
+             self.messages, "messages"),
+            ("别的能力在插件中心",
+             ("文件处理这类能力以插件提供：到「插件中心」挑选安装，"
+              "装好就会出现在侧栏。",),
+             self.sidebar._items["plugins"], "plugins"),
+            ("外观、语言和账号",
+             ("深浅色主题、中英文、登录状态都在设置里。"
+              "左下角点头像可以直达账号设置。",),
+             self.sidebar._items["settings"], "settings"),
+        ]
+        return steps
+
+    def _show_app_tour(self, force: bool = False) -> None:
+        """首次使用盖上蒙版讲几步；`force` 是从侧栏「使用引导」再点开的。"""
+        if self._tour is not None:
+            return
+        if not force and getattr(self._settings, "app_tour_seen", False):
+            return
+        self._tour_return = self._current_key
+        coach = Coach(self, self._app_tour_steps(), goto=self.open_page)
+        coach.setGeometry(self.rect())
+        coach.closed.connect(self._close_app_tour)
+        self._tour = coach
+        coach.show()
+        coach.raise_()
+
+    def _close_app_tour(self) -> None:
+        tour = self._tour
+        self._tour = None
+        if tour is not None:
+            tour.hide()
+            tour.setParent(None)
+            tour.deleteLater()
+        # 引导带着用户翻了几页：看完回到出发页，别把人撂在设置里。
+        # 插件页不回跳（可能要重新加载），停在当前页就好。
+        if getattr(self, "_tour_return", "") in self._pages:
+            self.open_page(self._tour_return)
+        if not getattr(self._settings, "app_tour_seen", False):
+            self._settings.app_tour_seen = True
+            self._settings.save()
 
     # ------------------------------------------------------------ 插件加载
     def _begin_loading(self, plugin_id: str, name: str = "") -> None:

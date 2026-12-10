@@ -18,6 +18,7 @@ from ...agenda import local_due
 from ...models import Assignment, AssignmentDetail, Snapshot
 from .. import theme
 from ..kit import CardRow, Page, _drop_layout, _hline, _label, _muted
+from ..localize import localize_widget
 from ..widgets import EmptyState, due_text, due_tone
 from .detail import DetailPanel
 
@@ -252,6 +253,9 @@ class AssignmentsPage(Page):
             panel.set_result(notice[0], notice[1])
         self.detail_body.addWidget(panel)
         self.detail_panel = panel
+        # 详情面板是点开才建的，全局扫描不会再来第二遍；英文文案必须
+        # 现场补一遍（提交文件/在 Canvas 打开这些曾因此留在中文）。
+        localize_widget(panel)
         if detail is None:
             self.detail_requested.emit(assignment)
 

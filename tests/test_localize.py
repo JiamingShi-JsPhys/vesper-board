@@ -475,7 +475,11 @@ def test_settings_page_survives_a_language_round_trip(tmp_path, monkeypatch):
     assert _chinese(_page_texts(page, "en")) == set()
 
     i18n.set_language("zh")
+    # 账号标题/登录键这类由 refresh() 按当前语言重设的文字（t() 键表），
+    # 构造时写进去的就是英文、没有中文原文可还原——真机上的做法是换语言
+    # 整窗重建（main._rebuild_shell），重建即重跑 refresh()。这里照搬。
     localize_widget(en_shell)
+    page.refresh()
     QApplication.instance().processEvents()
     after = _page_texts(page, "zh")
     en_shell.deleteLater()

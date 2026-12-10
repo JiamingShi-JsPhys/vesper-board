@@ -110,14 +110,16 @@ class LinkRow(ClickRow):
         left = QVBoxLayout()
         left.setSpacing(2)
         if elide:
-            title_widget = ElidedLabel(title, theme.font(9), theme.TEXT)
+            title_widget = ElidedLabel(title, theme.font(9), theme.TEXT,
+                               translatable=True)
             title_widget.setToolTip(title)
         else:
             title_widget = _label(title, 9)
         left.addWidget(title_widget)
         if meta:
             if elide:
-                meta_widget = ElidedLabel(meta, theme.font(8), theme.TEXT_MUTED)
+                meta_widget = ElidedLabel(meta, theme.font(8), theme.TEXT_MUTED,
+                              translatable=True)
                 meta_widget.setToolTip(meta)
             else:
                 meta_widget = _muted(meta)
@@ -182,14 +184,16 @@ class CardRow(ClickRow):
         left = QVBoxLayout()
         left.setSpacing(2)
         if elide:
-            title_widget = ElidedLabel(title, theme.font(9), theme.TEXT)
+            title_widget = ElidedLabel(title, theme.font(9), theme.TEXT,
+                               translatable=True)
             title_widget.setToolTip(title)
         else:
             title_widget = _label(title, 9)
         left.addWidget(title_widget)
         if meta:
             if elide:
-                meta_widget = ElidedLabel(meta, theme.font(8), theme.TEXT_MUTED)
+                meta_widget = ElidedLabel(meta, theme.font(8), theme.TEXT_MUTED,
+                              translatable=True)
                 meta_widget.setToolTip(meta)
             else:
                 meta_widget = _muted(meta)

@@ -6,6 +6,7 @@ convert_history 的明文例外，整个文件走 vault。上限：30 个会话�
 
 结构：
     [{"id": "hex12", "title": "前 20 字", "created": "MM-DD HH:MM",
+      "refs": {engine: 会话id}（可选，CLI 引擎 resume 用）,
       "messages": [{"role": "user|assistant", "content": str,
                     "ts": "MM-DD HH:MM", "model": str(仅 assistant)}]}]
 """
@@ -54,10 +55,16 @@ def _clean_session(raw) -> dict | None:
                             for item in raw.get("messages") or [])
                 if m][-MAX_MESSAGES:]
     title = str(raw.get("title") or "").strip()[:40] or "新会话"
-    return {"id": str(raw.get("id") or uuid.uuid4().hex[:12]),
-            "title": title,
-            "created": str(raw.get("created") or "")[:16] or _now(),
-            "messages": messages}
+    session = {"id": str(raw.get("id") or uuid.uuid4().hex[:12]),
+               "title": title,
+               "created": str(raw.get("created") or "")[:16] or _now(),
+               "messages": messages}
+    # refs 是各 CLI 引擎的会话 id（claude session_id / codex thread_id），
+    # 下一轮靠它 resume——清洗时丢掉就等于每次启动都开新会话。
+    refs = raw.get("refs")
+    if isinstance(refs, dict) and refs:
+        session["refs"] = {str(k): str(v)[:200] for k, v in refs.items() if v}
+    return session
 
 
 def load_sessions() -> list[dict]:
@@ -69,7 +76,8 @@ def load_sessions() -> list[dict]:
 
 
 def save_sessions(sessions: list[dict]) -> None:
-    """裁剪后写盘。写失败不抛：历史写不进去不影响对话本身。"""
+    """裁剪后写盘。写失败不抛：历史写不进去不影响对话本身。（vault 对
+    解不开的旧密文会拒绝覆盖并抛 VaultError，一样按「写不进去」处理。）"""
     trimmed = []
     for session in sessions[:MAX_SESSIONS]:
         trimmed.append({**session,
@@ -77,7 +85,7 @@ def save_sessions(sessions: list[dict]) -> None:
     try:
         with _LOCK:
             vault.write_json("ai-sessions", path(), trimmed)
-    except OSError:
+    except (OSError, vault.VaultError):
         pass
 
 

@@ -25,6 +25,7 @@ from ... import paths, vault
 from ...models import CourseGrade, Snapshot
 from .. import theme
 from ..kit import CardRow, Page, _drop_layout, _hline, _label, _muted
+from ..localize import localize_widget
 from ..widgets import EmptyState
 
 READ_FILE = "msg_read.json"
@@ -360,6 +361,12 @@ class MessagesPage(Page):
 
     # -------------------------------------------------------------- 绘制
     def _render(self) -> None:
+        self._render_feed()
+        # 行和详情面板每次都是现场重建（切换分类/点开/已读都会重来），
+        # 全局 localize 扫描不会跟着跑：英文文案必须在这里补一遍。
+        localize_widget(self)
+
+    def _render_feed(self) -> None:
         _drop_layout(self.feed)
         self._rows = {}
         self._visible = []

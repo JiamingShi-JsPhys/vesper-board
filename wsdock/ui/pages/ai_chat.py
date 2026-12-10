@@ -29,9 +29,10 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from ...ai import (AiCancelled, AiError, SCHOOL_BASE, append_message, chat,
-                   found, load_config, load_sessions, new_session,
-                   remove_session, run as run_cli, school_key, school_model)
+from ...ai import (AiCancelled, AiError, SCHOOL_BASE, SCHOOL_MODELS,
+                   append_message, chat, found, load_config, load_sessions,
+                   new_session, remove_session, run as run_cli, save_config,
+                   school_key, school_model)
 from ...settings import Settings
 from .. import theme
 from ..kit import Page, _label, _muted
@@ -86,13 +87,12 @@ def _ghost(text: str, tip: str = ""):
 
 
 def _engine_options() -> list[tuple[str, str]]:
-    """作曲家模型选择器的选项：(显示, engine_id, model)。学校模型在前。"""
-    options = [("学校模型 · deepseek-flash", "school", "deepseek-flash")]
+    """作曲家模型选择器的选项：(显示, engine_id, model)。学校模型在前，
+    第一行跟随设置页当前配置的模型，不与目录行重复。"""
     cfg_model = school_model(load_config())
-    if cfg_model != "deepseek-flash":
-        options[0] = (f"学校模型 · {cfg_model}", "school", cfg_model)
-    options.append(("学校模型 · glm-flash", "school", "glm-flash"))
-    options.append(("学校模型 · Qwen", "school", "Qwen"))
+    others = [m["id"] for m in SCHOOL_MODELS if m["id"] != cfg_model]
+    options = [(f"学校模型 · {cfg_model}", "school", cfg_model)]
+    options += [(f"学校模型 · {m}", "school", m) for m in others]
     for engine in found():
         options.append((engine["label"], engine["id"], ""))
     return options
@@ -322,6 +322,10 @@ class AiChatPage(Page):
         self._stream_text = ""
         self._rows: dict[str, _SessionRow] = {}
         self._queued: list[str] = []
+        # 发起本次请求时锁定的会话与引擎标签：回答回来时用户可能已经
+        # 切走会话/换过引擎，按快照落账才不会串。
+        self._active_session_id: str | None = None
+        self._active_label = ""
         self._build()
         app = QApplication.instance()
         if app is not None:
@@ -364,6 +368,7 @@ class AiChatPage(Page):
             % (pal["text"].name(), pal["composer"].name(),
                pal["border"].name(), pal["hover"].name()))
         new_btn.clicked.connect(self._new_session)
+        self._new_btn = new_btn
         box.addWidget(new_btn)
 
         self._session_count = _muted(translate("会话"), 8)
@@ -471,11 +476,9 @@ class AiChatPage(Page):
         self._engine_combo.setStyleSheet(
             "QComboBox { color: %s; background: transparent; border: none; }"
             % pal["text2"].name())
-        for label, _eid, _model in _engine_options():
-            self._engine_combo.addItem(label)
-        self._engine_combo.setCurrentIndex(0)
         self._engine_combo.currentIndexChanged.connect(
             lambda _i, pg=self: pg._on_engine_changed())
+        self._refresh_engine_options()
         crow.addWidget(self._engine_combo)
         crow.addStretch(1)
         self._send_btn = QPushButton("↑")
@@ -487,7 +490,7 @@ class AiChatPage(Page):
             " border-radius: 17px; }"
             "QPushButton:hover { background: %s; }"
             % (pal["accent"].name(), pal["accent_hover"].name()))
-        self._send_btn.clicked.connect(self._send)
+        self._send_btn.clicked.connect(self._on_send_clicked)
         crow.addWidget(self._send_btn)
         cbox.addLayout(crow)
         card_holder = QWidget()
@@ -514,20 +517,46 @@ class AiChatPage(Page):
         self._input.setFixedHeight(min(44 + (lines - 1) * 20, _AUTO_GROW_MAX))
 
     def _engine_from_index(self, index: int) -> tuple[str, str]:
-        """下拉索引 → (engine_id, model)。学校模型行带模型名。"""
-        label = self._engine_combo.itemText(index)
-        data = str(self._engine_combo.itemData(index) or "school")
-        if data == "school":
-            model = label.split("·")[-1].strip() if "·" in label \
-                else school_model(load_config())
-            return "school", model
-        return data, ""
+        """下拉索引 → (engine_id, model)。模型名来自 itemData，不解析文案
+        （模型名里也可能有「·」；found() 为空时只剩学校行也能解析）。"""
+        data = self._engine_combo.itemData(index)
+        if isinstance(data, tuple) and len(data) == 2:
+            return str(data[0]), str(data[1])
+        return "school", school_model(load_config())
+
+    def _refresh_engine_options(self) -> None:
+        """按最新配置重建下拉。设置页改过模型/令牌后，重进 AI 页时
+        下拉必须跟上——不然第一行永远发构建时的旧模型。CLI 引擎的
+        选择是页内临时的：还在就保留，不在就回到跟随配置的第一行。"""
+        combo = self._engine_combo
+        keep = self._engine_from_index(combo.currentIndex())
+        combo.blockSignals(True)
+        combo.clear()
+        for label, eid, model in _engine_options():
+            combo.addItem(label, (eid, model))
+        index = 0
+        if keep[0] != "school":
+            index = next((i for i in range(combo.count())
+                          if combo.itemData(i) == keep), 0)
+        combo.blockSignals(False)
+        combo.setCurrentIndex(index)
+        self._update_title()
+
+    def showEvent(self, event) -> None:         # noqa: N802 - Qt 入口
+        super().showEvent(event)
+        if not self._closed:
+            self._refresh_engine_options()
 
     def _on_engine_changed(self) -> None:
         if self._closed:
             return
-        _engine, model = self._engine_from_index(
+        engine, model = self._engine_from_index(
             self._engine_combo.currentIndex())
+        if engine != "school":
+            # CLI 引擎的选择只在页内生效；把 school.model 抹成空字符串
+            # 等于偷偷清掉用户在设置页配好的模型。
+            self._update_title()
+            return
         cfg = load_config()
         if cfg.get("engine") != "school" or cfg.get("school", {}).get(
                 "model") != model:
@@ -535,6 +564,13 @@ class AiChatPage(Page):
             cfg.setdefault("school", {})["model"] = model
             save_config(cfg)
         self._update_title()
+
+    def _on_send_clicked(self) -> None:
+        """发送键双态：空闲是发送，忙时是停止（Enter 仍走 _send 排队）。"""
+        if self._worker is not None:
+            self._stop()
+            return
+        self._send()
 
     def _update_title(self) -> None:
         session = self._current_session()
@@ -547,7 +583,7 @@ class AiChatPage(Page):
                                   else _engine_label(_engine))
 
     def _test_engine(self) -> None:
-        if self._worker is not None:
+        if self._closed or self._worker is not None:
             return
         engine, model = self._engine_from_index(
             self._engine_combo.currentIndex())
@@ -621,7 +657,8 @@ class AiChatPage(Page):
         _engine, model = self._engine_from_index(
             self._engine_combo.currentIndex())
         self._engine_chip.setText(
-            "学校模型 · %s" % model if _engine == "school" else _engine)
+            "学校模型 · %s" % model if _engine == "school"
+            else _engine_label(_engine))
 
     def _new_session(self) -> None:
         self._sessions, session = new_session(self._sessions)
@@ -660,6 +697,9 @@ class AiChatPage(Page):
     # ------------------------------------------------------------ 消息流
     def _render_transcript(self) -> None:
         pal = _palette()
+        # 转写重建会连流式气泡一起删掉：引用必须放手，不然 worker 的
+        # 下一个增量就打在一个已销毁的控件上。
+        self._stream_bubble = None
         _drop_children(self._transcript_box)
         session = self._current_session()
         if not session or not session.get("messages"):
@@ -693,6 +733,8 @@ class AiChatPage(Page):
 
     # ------------------------------------------------------------ 发送
     def _send(self) -> None:
+        if self._closed:
+            return
         if self._worker is not None:
             # Orca 队列语义：agent 忙时消息排队，本轮结束自动发出
             queued = self._input.toPlainText().strip()
@@ -723,9 +765,10 @@ class AiChatPage(Page):
         self._input.clear()
         self._input.setFixedHeight(44)
         self._stream_text = ""
-        self._stream_bubble = self._append_assistant(
-            "学校模型 · %s" % model if engine == "school"
-            else _engine_label(engine))
+        label = ("学校模型 · %s" % model if engine == "school"
+                 else _engine_label(engine))
+        self._active_label = label
+        self._stream_bubble = self._append_assistant(label)
         self._cancel = threading.Event()
         self._new_btn.setEnabled(False)
         self._test_btn.setEnabled(False)
@@ -743,8 +786,11 @@ class AiChatPage(Page):
                   on_done, on_fail) -> None:
         """按引擎分发：学校模型走 messages（完整历史），CLI 拼提示。"""
         self._cancel = threading.Event()
+        self._active_session_id = self._session_id
+        self._active_label = ("学校模型 · %s" % model if engine == "school"
+                              else _engine_label(engine))
+        cfg = load_config()
         if engine == "school":
-            cfg = load_config()
             messages = []
             system = str(cfg.get("system_prompt") or "").strip()
             if system:
@@ -784,17 +830,21 @@ class AiChatPage(Page):
         self._worker.start()
 
     def _store_session_ref(self, engine: str, ref: str) -> None:
-        """把 CLI 的会话 id 存进当前会话——下一轮用它 resume（Orca 的
-        会话延续逻辑：CLI 进程管状态，UI 只存引用）。"""
-        if not ref or self._closed or not self._session_id:
+        """把 CLI 的会话 id 存进**发起请求**的会话——下一轮用它 resume
+        （Orca 的会话延续逻辑：CLI 进程管状态，UI 只存引用）。完成信号
+        到达时用户可能已切到别的会话，必须用 dispatch 时的快照。"""
+        if not ref or self._closed:
+            return
+        session_id = self._active_session_id or self._session_id
+        if not session_id:
             return
         for session in self._sessions:
-            if session.get("id") == self._session_id:
+            if session.get("id") == session_id:
                 refs = dict(session.get("refs") or {})
                 refs[engine] = ref
                 session["refs"] = refs
         from ...ai import history as ai_history
-        ai_history.save(self._sessions)
+        ai_history.save_sessions(self._sessions)
 
     def _on_delta(self, delta: str) -> None:
         if self._closed or self._stream_bubble is None:
@@ -806,15 +856,16 @@ class AiChatPage(Page):
     def _on_done(self, content: str, secs: float) -> None:
         if self._closed:
             return
-        engine, _model = self._engine_from_index(
-            self._engine_combo.currentIndex())
-        label = ("学校模型 · %s" % _model if engine == "school"
-                 else _engine_label(engine))
-        self._sessions = append_message(self._sessions, self._session_id,
-                                        "assistant", content, model=label)
+        sid = self._active_session_id or self._session_id
+        label = self._active_label or "学校模型"
+        self._sessions = append_message(self._sessions, sid, "assistant",
+                                        content, model=label)
         if self._stream_bubble is not None:
             self._stream_bubble.finish(content)
             self._stream_bubble = None
+        elif self._session_id == sid:
+            # 中途切走又切回来的情况：气泡已经没了，重挂最终回答
+            self._render_transcript()
         self._set_status("完成 · %.1f 秒" % secs)
         self._render_sessions()
 
@@ -848,7 +899,15 @@ class AiChatPage(Page):
             " border-radius: 17px; }"
             "QPushButton:hover { background: %s; }"
             % (pal["accent"].name(), pal["accent_hover"].name()))
-        self._stop_btn.setEnabled(False)
+        self._flush_queued()
+
+    def _flush_queued(self) -> None:
+        """Orca 队列语义：忙时排进来的消息在本轮结束后自动发出。"""
+        if self._closed or not self._queued:
+            return
+        text = self._queued.pop(0)
+        self._input.setPlainText(text)
+        self._send()
 
     def _stop(self) -> None:
         if self._cancel is not None:

@@ -1349,6 +1349,10 @@ class Dock(QWidget):
     def _on_settings_changed(self) -> None:
         # 落盘和 worker 重载合并到 400ms 后执行；拖动过程中只做便宜的即时预览。
         self._settings_timer.start()
+        # 语言切换和换主题一样走整窗重建：界面文字在控件创建时写死，
+        # 只靠 localize 扫描盖不住点开才建的对话框和详情面板。
+        before_lang = getattr(self, "_active_lang", i18n.LANG)
+        self._active_lang = i18n.LANG
         self.ball.set_skin(getattr(self.settings, "pet_skin", ""))
         self.ball.set_pet_size(int(getattr(self.settings, "pet_size", 92) or 92))
         self.ball.set_glow(bool(getattr(self.settings, "pet_glow", False)))
@@ -1364,8 +1368,10 @@ class Dock(QWidget):
             self._tray_menu.setStyleSheet(theme.menu_qss())
             localize_widget(self._tray_menu)
         if self.shell is not None:
-            if theme.MODE != before or theme.FONT_SCALE != before_scale:
+            if (theme.MODE != before or theme.FONT_SCALE != before_scale
+                    or i18n.LANG != before_lang):
                 # 颜色和字号都在控件创建时写进了 QSS / QFont，只能整窗重建。
+                # 语言同理：重建后所有页面按新语言重新构建。
                 QTimer.singleShot(0, self._rebuild_shell)
             else:
                 self.shell.update()
