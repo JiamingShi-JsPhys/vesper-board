@@ -1106,3 +1106,38 @@ def test_editing_a_loaded_preset_turns_it_into_your_own_queue(page, tmp_path):
     assert page._preset_action.text() == "存为预设"
     page._back_to_custom()                       # 已经在自己这页了：什么都不做
     assert [step.type for step in page._steps] == ["zip"]
+
+
+def test_the_tour_card_widens_so_english_buttons_are_not_squeezed(page):
+    """英文的三颗按钮比中文宽，卡片要跟着长，不能把字压到按钮外面。
+
+    以前卡片写死 360：“Don't show again” 需要 210px，布局只给 66px，
+    字被切掉，看着就是「按钮叠在一起」。
+    """
+    from PySide6.QtWidgets import QApplication
+
+    from wsdock import i18n
+
+    page.resize(980, 760)
+    # 页面一显示就会自动开教程（首次进入）；这里先把它标记成「看过了」，
+    # 免得 processEvents 时先弹出一个中文的，后面再开就变成空操作。
+    page._settings.convert_tour_seen = True
+    page.show()
+    QApplication.processEvents()
+    i18n.set_language("en")
+    try:
+        page._show_tour(force=True)
+        coach = page._tour
+        assert coach is not None
+        # 新建的教程树要自己补翻译，否则英文界面里会冒出中文按钮
+        assert coach._prev.text() == "Back"
+        assert coach._skip.text() == "Don't show again"
+        for _ in range(len(page._tour_steps())):
+            for button in (coach._prev, coach._skip, coach._next):
+                if button.isVisible():
+                    assert button.width() >= button.sizeHint().width()
+            coach._go(1)
+        assert coach._card.width() > 360
+    finally:
+        i18n.set_language("zh")
+        page._close_tour()
