@@ -414,8 +414,10 @@ def test_empty_rule_is_rejected():
 
 
 def test_all_templates_survive_a_round_trip():
-    assert len(TEMPLATES) == 9
-    assert len({item.id for item in TEMPLATES}) == 9
+    # 预设只剩「一步做不到」的组合；单步的别名版（按类型整理 / 打包 / 判重 /
+    # 文档转文本）已经删掉，否则操作列表里会并排出现两个同名项。
+    assert {item.id for item in TEMPLATES} == {
+        "image-1mb", "watermark", "code-tidy", "audio"}
     for item in TEMPLATES:
         _name, back = loads(dumps(list(item.steps), name=item.name))
         assert [step.type for step in back] == [step.type for step in item.steps]
@@ -630,3 +632,37 @@ def test_multi_mode_rules_reject_broken_payloads():
         loads_modes('{"modes": {}}')
     with pytest.raises(ValueError):
         loads_modes('{"modes": {"doc": {}}}')
+
+
+# ---------------------------------------------------------------------------
+# 重命名：默认问「叫什么」
+# ---------------------------------------------------------------------------
+def test_rename_takes_the_name_you_type(store, tmp_path):
+    src = _tree(tmp_path / "src", {"a.txt": "A"})
+    execute([src / "a.txt"], [Step("rename", {"name": "季度总结"})],
+            out_dir=tmp_path / "out")
+    assert (src / "季度总结.txt").is_file()
+    assert not (src / "a.txt").exists()
+
+
+def test_rename_keeps_the_original_with_a_placeholder(store, tmp_path):
+    src = _tree(tmp_path / "src", {"a.txt": "A"})
+    execute([src / "a.txt"], [Step("rename", {"name": "{name}_备份"})],
+            out_dir=tmp_path / "out")
+    assert (src / "a_备份.txt").is_file()
+
+
+def test_rename_does_not_double_the_extension(store, tmp_path):
+    src = _tree(tmp_path / "src", {"a.txt": "A"})
+    execute([src / "a.txt"], [Step("rename", {"name": "报告.txt"})],
+            out_dir=tmp_path / "out")
+    assert (src / "报告.txt").is_file()
+    assert not (src / "报告.txt.txt").exists()
+
+
+def test_rename_still_honours_the_old_prefix_rule(store, tmp_path):
+    """老规则（前缀/后缀）继续跑：填了新文件名才走整名替换。"""
+    src = _tree(tmp_path / "src", {"a.txt": "A"})
+    execute([src / "a.txt"], [Step("rename", {"prefix": "p_", "suffix": "_x"})],
+            out_dir=tmp_path / "out")
+    assert (src / "p_a_x.txt").is_file()

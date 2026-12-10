@@ -151,7 +151,11 @@ _CASE = {"lower": str.lower, "upper": str.upper, "title": str.title}
 
 
 def new_name(src: Path, params: dict, index: int, total: int) -> str:
-    """按参数算出新文件名（含扩展名）；不碰磁盘。"""
+    """按参数算出新文件名（含扩展名）；不碰磁盘。
+
+    `name` 优先：填了它就是整名替换（写 `{name}` 则保留原名再接东西）；
+    留空才退回「前缀 + 原名 + 后缀」那一套。两种写法都认同一批占位符。
+    """
     ext = src.suffix if src.suffix else ""
     stem = src.stem
     case = str(params.get("case") or "none")
@@ -162,14 +166,23 @@ def new_name(src: Path, params: dict, index: int, total: int) -> str:
     if pattern:
         stem = _compile(pattern).sub(str(params.get("regex_result") or ""), stem)
 
-    prefix = expand(str(params.get("prefix") or ""), index=index, total=total,
-                    name=stem, ext=ext)
-    suffix = expand(str(params.get("suffix") or ""), index=index, total=total,
-                    name=stem, ext=ext)
+    template = str(params.get("name") or "").strip()
+    if template:
+        stem = expand(template, index=index, total=total, name=stem, ext=ext)
+        # 名字里自己带了扩展名，就别再拼一遍 `.txt.txt`。
+        if ext and stem.lower().endswith(ext.lower()):
+            ext = ""
+    else:
+        prefix = expand(str(params.get("prefix") or ""), index=index,
+                        total=total, name=stem, ext=ext)
+        suffix = expand(str(params.get("suffix") or ""), index=index,
+                        total=total, name=stem, ext=ext)
+        stem = "%s%s%s" % (prefix, stem, suffix)
+
     if params.get("use_seq"):
         digits = max(1, min(9, int(params.get("seq_digits") or 3)))
-        suffix += "_%0*d" % (digits, index)
-    return sanitize("%s%s%s%s" % (prefix, stem, suffix, ext), fallback=src.name)
+        stem += "_%0*d" % (digits, index)
+    return sanitize("%s%s" % (stem, ext), fallback=src.name)
 
 
 def rename(ctx: Context, src: Path, params: dict, index: int, total: int,

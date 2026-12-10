@@ -20,13 +20,8 @@ TARGETS = (
 TEMPLATES = (
     ("image-1mb", "图片压到 1 MB 以下"),
     ("watermark", "批量加水印"),
-    ("archive-by-date", "照片按日期归档"),
-    ("sort-by-ext", "按类型整理"),
-    ("doc-text", "文档转文本"),
     ("code-tidy", "代码整理"),
     ("audio", "音频标准化"),
-    ("bundle", "打包所有文件"),
-    ("dedup", "重复文件清理"),
 )
 
 

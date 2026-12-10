@@ -176,7 +176,8 @@ def test_file_tools_page_is_english_all_the_way_down(tmp_path, monkeypatch, app)
     from wsdock.convert.model import STEP_LABELS, Step
     from wsdock.settings import Settings
     from wsdock.ui.pages.convert import (
-        ConvertPage, _StepDialog, available_steps, kinds_of, templates_for,
+        ConvertPage, OP_BY_KIND, _DetailPage, _OpCatalog, available_steps,
+        kinds_of, ops_catalog, templates_for,
     )
 
     monkeypatch.setattr(app_paths, "data_dir", lambda: tmp_path / "data")
@@ -199,11 +200,15 @@ def test_file_tools_page_is_english_all_the_way_down(tmp_path, monkeypatch, app)
 
         leftovers = _chinese(_all_texts(page))
 
-        # 步骤菜单
+        # 步骤弹层：卡片名、说明、覆盖数量、分类页签、提示气泡
         kinds = kinds_of(page._files)
+        catalog = _OpCatalog(ops_catalog(kinds, len(page._files)), kinds,
+                             len(page._files))
+        leftovers |= _chinese(_all_texts(catalog))
+        catalog.deleteLater()
+
+        # 旧的分组写法仍在被规则层使用，一并检查
         menu = QMenu(page)
-        for item in templates_for(kinds, len(page._files)):
-            menu.addAction(item.name)
         for title, steps in available_steps(kinds, len(page._files)):
             menu.addSection(title)
             for kind in steps:
@@ -211,22 +216,26 @@ def test_file_tools_page_is_english_all_the_way_down(tmp_path, monkeypatch, app)
         localize_widget(menu)
         leftovers |= _chinese(_all_texts(menu))
 
-        # 每种步骤的编辑对话框
+        # 每种操作的配置页：基本参数 + 展开的高级选项
         for kind in STEP_LABELS:
-            dialog = _StepDialog(page, kind=kind)
-            leftovers |= _chinese(_all_texts(dialog))
-            dialog.deleteLater()
+            op = OP_BY_KIND.get(kind)
+            if op is None:
+                continue
+            panel = _DetailPage(op, None, page._targets)
+            if hasattr(panel, "_toggle"):
+                panel._toggle.setChecked(True)      # 高级选项也要一起检查
+            leftovers |= _chinese(_all_texts(panel))
+            panel.deleteLater()
 
         # 带步骤时才会出现的几个确认框
         page._steps = [Step("rename", {"prefix": "p_"}), Step("delete")]
         page._render_steps()
         page._on_start()                     # 有写操作 → 确认改动原文件
         page._clear_steps()                  # 清空步骤
-        page._apply_template("sort-by-ext")  # 有步骤 → 替换现有步骤
+        page._apply_template("code-tidy")    # 有步骤 → 替换现有步骤
         page._confirm_forget(2)              # 删除记录
-        dialog = _StepDialog(page, kind="delete")
-        dialog._confirm()                    # 删除类步骤的二次确认
-        dialog.deleteLater()
+        page._add_step("dedup")              # 判重：直接入队，无参数
+        page._clear_steps()
 
         page._render_files()
         localize_widget(page)

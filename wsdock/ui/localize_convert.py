@@ -41,6 +41,8 @@ TABLE: dict[str, str] = {
     "只删记录与备份，已经处理好的文件不动":
         "Deletes records and backups; processed files stay",
     "找不到": "missing",
+    # -- 相对时间（精确时刻在 tooltip 里，不走这张表）
+    "刚刚": "Just now", "昨天": "Yesterday",
     # -- 文件种类 / 分组 / 动作名
     "图片": "Images", "文档": "Docs", "文本": "Text", "音频": "Audio",
     "压缩包": "Archives", "其他": "Other",
@@ -103,6 +105,177 @@ TABLE: dict[str, str] = {
     "勾选后可以在上方批量撤销或删除":
         "Tick to undo or delete several runs at once",
     "从列表移除（不会删除原文件）": "Remove from the list (the file stays)",
+    "不限": "No limit",
+    # -- 原生文件对话框入口
+    "＋ 文件": "+ Files", "＋ 文件夹": "+ Folder",
+    "添加文件（可多选）": "Add files (multi-select)",
+    "把整个文件夹加进来": "Add a whole folder",
+    "选择文件": "Choose files", "选择文件夹": "Choose a folder",
+    "先设置，再入队": "Set it up first", "通用": "General",
+    "选择文件": "Choose files", "选择文件夹": "Choose a folder",
+    # -- 首次进入的讲解
+    "再看一遍用法": "How this page works",
+    "不再显示": "Don't show again",
+    "下一步": "Next", "知道了": "Got it",
+    "上一步": "Back", "回到上一条": "Go back one step", "操作": "Actions",
+    "用法": "How to use", "影响范围": "Covers",
+    "这一步的说明": "About this step",
+    "以后不再自动出现": "Won't show up again on its own",
+    "第 %d / %d 步": "Step %d of %d",
+    "先把文件加进来": "Bring the files in",
+    "拖进来，或点「＋ 文件」「＋ 文件夹」。也能按 Ctrl+O 选文件、Ctrl+V 粘文件或截图。":
+        "Drag them here, or use “+ Files” / “+ Folder”. Ctrl+O picks files, "
+        "Ctrl+V pastes files or a screenshot.",
+    "能用什么，这里都列着": "Everything that works is listed here",
+    "只列这批文件真跑得动的操作。点一下就进队列，左边随即打开它的设置。":
+        "Only actions these files can actually run. One click queues it and "
+        "opens its settings on the left.",
+    "这批文件跑得动的操作都列在这里。点一下就进队列，左边随即打开它的设置。":
+        "Every action these files can run is listed here. One click queues it "
+        "and opens its settings on the left.",
+    "右边是执行顺序": "The right side is the running order",
+    "点方块改设置，按住拖动调先后；选中后 Ctrl+↑/↓ 也能挪。":
+        "Click a tile to edit it, drag to reorder, or Ctrl+↑/↓ once focused.",
+    "最后按「执行」": "Then press Run",
+    "按队列从上到下跑。会改动原文件的步骤，动手前还会再确认一次。":
+        "It runs top to bottom. Steps that change the originals ask first.",
+    # -- 打包（zip / tar.gz 合并为一条）
+    "打包": "Bundle", "提取正文": "Extract text",
+    "转成 .txt 或 .md": "To .txt or .md",
+    "纯文本 .txt": "Plain text .txt", "Markdown .md": "Markdown .md",
+    "取 Word / PPT / Excel 里的文字。.md 会保留标题层级、列表与表格。":
+        "Pull the text out of Word / PPT / Excel. .md keeps headings, lists and tables.",
+    "压缩格式": "Archive format", "zip 或 tar.gz": "zip or tar.gz",
+    "把这一步命中的文件打成一个压缩包，保留相对目录结构。":
+        "Bundle the matched files into one archive, keeping folders",
+    # -- 图标队列与设置页
+    "点操作加入队列；点图标改设置": "Click an action to queue it; click its icon to edit",
+    "队列是空的": "The queue is empty",
+    "先加文件，能用的操作会排在这里":
+        "Add files first — the actions they can run line up here",
+    "点一下改设置；按住拖动调整顺序":
+        "Click to edit; drag to reorder",
+    "点方块改设置，按住拖动调先后。":
+        "Click a tile to edit it; drag to reorder.",
+    "左边点一个操作，它就排到这里。点方块改设置，按住拖动调先后。":
+        "Click an action on the left and it lands here. Click a tile to edit it; "
+        "drag to reorder.",
+    "左边点一个操作，它就排到这里。点方块改设置，按住拖动调先后。哪一类文件撤掉了，只对它生效的步骤会自动移出队列。":
+        "Click an action on the left and it lands here. Click a tile to edit "
+        "it; drag to reorder. Pull out a kind of file and the steps that only "
+        "fit it leave the queue on their own.",
+    "队列可以存成预设": "The queue can be saved as a preset",
+    "点「存为预设」记下这条队列。存过之后，这栏顶上会出现 ‹ 1/2 ›，一翻就换一条；和这批文件对不上的会先提醒，不会硬装进来。":
+        "Save this queue as a preset. Afterwards a ‹ 1/2 › switcher appears at "
+        "the top of this column — flip it to swap queues. A preset that does "
+        "not fit these files warns you instead of loading anyway.",
+    "上一条预设": "Previous preset", "下一条预设": "Next preset",
+    "左右翻页换一条预设": "Use the arrows to switch presets",
+    "回到自定义队列。": "Back to your own queue.",
+    "点击加入队列，右侧出现图标后即可设置":
+        "Click to queue it, then set it up from the icon on the right",
+    "收工，回到操作列表（已按默认值入队）":
+        "Done — back to the list (already queued with defaults)",
+    "保存这一步的设置，回到操作列表":
+        "Save this step and go back to the list",
+    "▸ 更多选项": "▸ More options", "▾ 更多选项": "▾ More options",
+    "这一步不需要设置——按默认值直接执行。":
+        "Nothing to set here — it runs with the defaults.",
+    "这一步用不上这批文件。":
+        "This step has nothing to do with these files.",
+    "移除这一步": "Remove this step",
+    "删除": "Delete", "删除步骤": "Delete step", "移除全部": "Remove all",
+    "删除这一步（磁盘上的文件不动）":
+        "Delete this step (files on disk stay)",
+    "从队列里拿掉这一步（磁盘上的文件不动）":
+        "Drop this step from the queue (files on disk stay)",
+    "从队列里拿掉（磁盘上的文件不动）":
+        "Drop it from the queue (files on disk stay)",
+    "正文存成 .txt": "Text into a .txt",
+    "标题表格转 .md": "Headings and tables to .md",
+    "新步骤": "New step", "队列": "Queue", "队列 ▾": "Queue ▾",
+    # -- 就地配置页
+    "不添加了，回到操作列表": "Close without adding",
+    "加入队列": "Add to queue", "保存": "Save",
+    "▸ 高级选项": "▸ Advanced", "▾ 高级选项": "▾ Advanced",
+    "这一步不需要设置，点「加入队列」就行。":
+        "No settings needed — just add it to the queue.",
+    "点击配置；不需要参数的直接进队列":
+        "Click to set it up; steps without settings go straight in",
+    "队列还是空的：点左边的操作加进来":
+        "The queue is empty — pick an action on the left",
+    "点一下改参数；按住拖动调整顺序，或选中后 Ctrl+↑/↓":
+        "Click to edit; drag to reorder, or Ctrl+↑/↓ on a focused row",
+    # -- 两栏目录与行内参数
+    "高级…": "Advanced…",
+    "改这一步的全部参数（含筛选范围）":
+        "Change every setting for this step, including its file filter",
+    "双击左边的操作，步骤会加到这里":
+        "Double-click an action on the left to add it here",
+    "先加几个文件，这里会列出能用的操作":
+        "Add some files first — the actions that work on them show up here",
+    "点击左侧操作加入；队列可按顺序拖动":
+        "Click an action to add it; drag the queue to reorder",
+    "双击加入右侧（或用键盘 Enter）":
+        "Double-click to add it on the right (or press Enter)",
+    "从左边挑一个操作，双击加到右边。":
+        "Pick an action on the left and double-click it",
+    # -- 运行状态与粘贴
+    "处理进度": "Progress", "重试失败项": "Retry failed",
+    "等待": "Waiting", "完成": "Done", "未处理": "Not run",
+    "处理中": "Working", "最近处理": "Recent",
+    "剪贴板里这张图读不出来。": "Can't read that image from the clipboard.",
+    "剪贴板里没有文件或图片。": "No files or images on the clipboard.",
+    "写不进这个目录": "Can't write to that folder",
+    "也可以点右上角「＋ 文件」「＋ 文件夹」，或按 Ctrl+O / Ctrl+V":
+        "Or use “+ Files” / “+ Folder” at the top right, or press Ctrl+O / Ctrl+V",
+    # -- 空状态与一键起步
+    "把文件或文件夹拖到这里": "Drop files or folders here",
+    "也可以点右上角「＋ 添加…」，或按 Ctrl+O":
+        "Or use “+ Add…” at the top right, or press Ctrl+O",
+    "图片 · 文档 · 文本 · 音频 · 压缩包 · 其他":
+        "Images · Docs · Text · Audio · Archives · Other",
+    "还没有步骤，从这里开始": "No steps yet — start here",
+    "压缩图片": "Shrink images", "提取文字": "Extract text",
+    "整理文本": "Tidy text", "转成 WAV": "To WAV",
+    "编译成 PDF": "Build PDF", "按类型整理副本": "Sorted copies",
+    "打包成一个 zip": "Bundle into a zip",
+    # -- 完成态与信任
+    "打开文件": "Open file", "打开文件夹": "Open folder",
+    "复制路径": "Copy path", "已复制路径": "Path copied",
+    "这个文件已经不在了。": "That file is gone.",
+    "用系统默认程序打开这次产出的那个文件":
+        "Open the file this run produced",
+    "在文件管理器里打开输出目录": "Show the output folder",
+    "把输出目录复制到剪贴板": "Copy the output folder path",
+    "在本机完成：不上传、不联网；改动原文件前会自动备份":
+        "Runs on this machine: no upload, no network; originals are backed up",
+    "添加步骤…": "Add step…",
+    "按当前文件的类型列出可用步骤":
+        "List the steps available for these files",
+    # -- 操作面板（卡片）
+    "收起": "Collapse", "快速方案": "Quick presets",
+    "混合类型：每步会自动只作用于它能处理的文件":
+        "Mixed types: each step only touches the files it can handle",
+    # -- 操作卡上的一行说明
+    "压缩、缩放、水印": "Resize, watermark",
+    "转成 PDF 或图片": "To PDF or an image",
+    "存成同名 .txt": "Save as a .txt",
+    "保留标题与表格": "Keep headings, tables",
+    "按原文或正则替换": "Replace text or regex",
+    "换行、空白、空行": "Line endings, spacing",
+    "UTF-8 / GB18030": "UTF-8 and GB18030",
+    "换容器与编码": "Another container and codec",
+    "归一峰值或响度": "Normalize peak or loudness",
+    "本机 xelatex 编译": "Build with local xelatex",
+    "解压到输出目录": "Unpack into Output",
+    "改成想要的名字": "Give it a name",
+    "按类型或年月分目录": "Group by type or date",
+    "副本放进输出到": "Copies go to Output",
+    "同内容只留一份": "Keep one copy",
+    "打成一个 zip": "Bundle into a zip",
+    "打成一个 tar.gz": "Bundle into a tar.gz",
+    "先备份，可撤销": "Back up first, undo later",
     # -- 步骤对话框
     "编辑步骤": "Edit step", "添加步骤": "Add step",
     "编辑步骤 · %s": "Edit step · %s",
@@ -114,7 +287,35 @@ TABLE: dict[str, str] = {
     "这一步没有额外参数。": "No settings for this step.",
     "取消": "Cancel", "确定": "OK",
     "开始": "Start", "撤销": "Undo", "替换": "Replace",
+    # -- 预设（把当前队列存下来）
+    "预设": "Presets",
+    "把整条队列存下来，下次一点就回来。":
+        "Save a whole queue and bring it back in one click.",
+    "存下当前队列": "Save this queue", "把这条队列存成预设":
+        "Save this queue as a preset",
+    "还没有存过预设。排好一条队列，点右上角「存下当前队列」。":
+        "No presets yet. Build a queue, then hit Save this queue.",
+    "回到操作": "Back to actions", "返回操作目录": "Back to the action list",
+    "套用": "Apply", "用这条队列替换现在的队列":
+        "Replace the current queue with this one",
+    "只删这条预设，队列和文件都不动":
+        "Only removes the preset; the queue and files stay",
+    "预设：存下这条队列，或套用已存的":
+        "Presets: save this queue, or apply one you saved",
+    "把当前队列存为预设…": "Save this queue as a preset…",
+    "队列还是空的": "The queue is empty",
+    "删除预设": "Delete preset", "存为预设": "Save as preset",
+    "删除当前预设": "Delete this preset",
+    "给这条队列起个名字": "Name this queue",
+    "替换": "Replace", "保存": "Save", "什么都不做": "Nothing",
+    "未命名": "Untitled",
+    "只删这一条预设，队列里的步骤和文件都不动。":
+        "This only removes the preset; the queue and files stay.",
     # -- 参数名
+    "新文件名": "New name",
+    "留空就保持原名": "Empty keeps the name",
+    "可写 {name}（原文件名）、{seq}（序号）、{date}（日期）":
+        "{name} (original), {seq} (number), {date} (today) all work",
     "前缀": "Prefix", "后缀": "Suffix", "追加序号": "Add a number",
     "序号位数": "Digits", "大小写": "Case", "正则替换": "Regex replace",
     "替换为": "Replace with", "分组方式": "Group by",
@@ -144,7 +345,7 @@ TABLE: dict[str, str] = {
     "同一层": "One folder",
     "不旋转": "No rotation", "峰值": "Peak", "整体响度": "Loudness",
     # -- 变更说明（change_note）
-    "名字不变": "Name unchanged",
+    "还没填新名字": "No new name yet",
     "带序号": "numbered",
     "全小写": "lowercase", "全大写": "UPPERCASE",
     "（空）": "(empty)",
@@ -324,19 +525,69 @@ TABLE: dict[str, str] = {
 # 参数是自由文本（路径、文件名、步骤数）的句子；%s 按 group 顺序填
 PATTERNS: tuple[tuple[str, str], ...] = (
     # -- 计数
+    (r"^· 1 步会改动原文件$", "· 1 step changes the originals"),
     (r"^· (\d+) 步会改动原文件$", "· %s steps change the originals"),
+    (r"^这一步会作用到 (\d+) 个文件（共 (\d+) 个）$", "Applies to %s of %s files"),
+    (r"^只作用于能处理的 (\d+) 个文件，其余 (\d+) 个会被跳过。$",
+     "Only the %s files it can handle; the other %s are skipped."),
+    (r"^还有 (\d+) 条快速方案$", "%s more presets"),
+    (r"^第 (\d+) 步$", "Step %s"),
+    (r"^第 (\d+) / (\d+) 步$", "Step %s of %s"),
+    (r"^作用于 (\d+)/(\d+) 个文件$", "%s of %s files"),
+    (r"^(\d+)/(\d+) 个文件$", "%s of %s files"),
+    (r"^(\d+) 个文件$", "%s files"),
+    (r"^添加「(.+)」这一步，参数用默认值$", "Add “%s” with its default settings"),
+    (r"^处理进度 · 共 (\d+) 个文件$", "Progress · %s files"),
+    (r"^另有 (\d+) 个文件未展开$", "%s more files (collapsed)"),
+    (r"^另有 (\d+) 个$", "%s more"),
+    (r"^重试失败项 \((\d+)\)$", "Retry failed (%s)"),
+    (r"^已粘贴 (\d+) 项$", "Pasted %s items"),
+    (r"^已把截图存成 (.+)$", "Saved the screenshot as %s"),
+    (r"^截图存不下来：(.+)$", "Can't save the screenshot: %s"),
+    (r"^(.+)；其余参数在「高级」里$", "%s — the rest is under Advanced"),
+    (r"^只作用于 (.+) —— 共 (\d+) 个文件里的 (\d+) 个$",
+     "Only %s — %s of %s files"),
     (r"^另有 (\d+) 个文件未列出$", "%s more files not listed"),
     (r"^(\d+) 项改动$", "%s changes"),
+    (r"^(\d+) 分钟前$", "%s min ago"),
+    (r"^(\d+) 小时前$", "%s h ago"),
+    (r"^(\d+) 天前$", "%s days ago"),
     (r"^撤销选中 \((\d+)\)$", "Undo selected (%s)"),
     (r"^删除选中 \((\d+)\)$", "Delete selected (%s)"),
+    (r"^套用「(.+)」$", 'Apply "%s"'),
+    (r"^换成预设「(.+)」$", 'Switch to preset "%s"'),
+    (r"^已存为预设「(.+)」。$", 'Saved as preset "%s"'),
+    (r"^已删除预设「(.+)」。$", 'Deleted preset "%s"'),
+    (r"^删除预设「(.+)」$", 'Delete preset "%s"'),
+    (r"^存不下来：(.+)$", "Can't save: %s"),
+    (r"^已套用预设「(.+)」（(\d+) 步）。$", 'Applied preset "%s" (%s steps)'),
+    (r"^当前的 (\d+) 个步骤会被替换。$",
+     "The current %s steps will be replaced."),
+    (r"^这个预设读不出来：(.+)$", "Can't read this preset: %s"),
+    (r"^预设 (\d+)$", "Preset %s"),
+    (r"^(\d+) 步$", "%s steps"),
+    (r"^已装载预设「(.+)」（(\d+) 步）。$", 'Loaded preset "%s" (%s steps)'),
+    (r"^当前预设：(.+)$", "Preset: %s"),
+    (r"^预设 · (.+)$", "Preset · %s"),
+    (r"^第 (\d+)/(\d+) 页：(.+)，左右翻页换一页$",
+     "Page %s/%s: %s — flip to switch"),
+    (r"^第 (\d+)/(\d+) 页：自定义队列$", "Page %s/%s: your own queue"),
+    (r"^「(.+)」不适用于这批文件。$", '"%s" does not fit these files'),
+    (r"^已装载「(.+)」，其中 (\d+) 步对这批文件不起作用。$",
+     'Loaded "%s"; %s of its steps do not apply to these files'),
     # -- 进度与结果
     (r"^第 (\d+)/(\d+) 步 · (\d+)/(\d+) · (.+)$", "Step %s/%s · %s/%s · %s"),
     (r"^已撤销 (\d+) 次执行（(\d+) 项改动）$", "Undid %s runs (%s changes)"),
     (r"^已撤销这次执行（(\d+) 项）$", "Undid this run (%s changes)"),
     (r"^已删除 (\d+) 条记录$", "Deleted %s records"),
+    (r"^文件已清空，同时清掉了 (\d+) 个步骤。$",
+     "Files cleared — also dropped %s steps"),
+    (r"^有 (\d+) 个步骤对剩下的文件不生效，已移出。$",
+     "%s steps no longer matched any file and were removed"),
     (r"^报告已导出：(.+)$", "Report saved: %s"),
     (r"^这个文件夹读不了：(.+)$", "Cannot open this folder: %s"),
     # -- 变更说明（change_note）
+    (r'^改成 "(.+)"$', 'Rename to "%s"'),
     (r'^前缀 "(.+)"$', 'Prefix "%s"'),
     (r'^后缀 "(.+)"$', 'Suffix "%s"'),
     (r'^水印 "(.+)"$', 'Watermark "%s"'),
@@ -348,6 +599,7 @@ PATTERNS: tuple[tuple[str, str], ...] = (
     (r"^转成 (.+)（带 BOM）$", "to %s (with BOM)"),
     (r"^(.+)（带 BOM）$", "%s (with BOM)"),
     # -- 摘要（Step.summary）里的带参片段
+    (r"^改成「(.+)」$", 'Rename to "%s"'),
     (r"^前缀「(.+)」$", 'Prefix "%s"'),
     (r"^后缀「(.+)」$", 'Suffix "%s"'),
     (r"^正则替换「(.+)」→「(.*)」$", 'Regex "%s" → "%s"'),

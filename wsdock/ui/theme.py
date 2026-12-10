@@ -306,3 +306,19 @@ QPushButton#primary {
 }
 QPushButton#primary:hover { background: %s; }
 """ % accent_hover()
+
+
+# ------------------------------------------------------------------ 8pt 栅格
+# 间距与圆角只从这两组里取。写 5、7、9 这种数，页面看着「差一点」却说不出
+# 差在哪——通常就是节奏没落在同一套步进上。
+SPACE = (0, 4, 8, 12, 16, 24, 32, 48)
+RADIUS = (4, 8, 12, 16)
+
+
+def snap(value: float) -> int:
+    """把间距吸到栅格上：就近取，正好在中间时取小的那个。"""
+    return min(SPACE, key=lambda item: (abs(item - value), item))
+
+
+def snap_radius(value: float) -> int:
+    return min(RADIUS, key=lambda item: (abs(item - value), item))

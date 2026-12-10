@@ -28,6 +28,9 @@ STEP_LABELS: dict[str, str] = {
     "copy": "复制到",
     "delete": "删除",
     "dedup": "清理重复",
+    # 目录里的「打包」是一条；底层仍落成 zip / tar 两种步骤类型。
+    "package": "打包",
+    "doc_text": "提取正文",
     "zip": "打包 zip",
     "tar": "打包 tar.gz",
     "extract": "解压",
@@ -55,7 +58,6 @@ READ_STEPS = frozenset({"copy", "zip", "tar", "image", "convert", "doc_to_text",
 _IMAGE_EXTS = ("jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff")
 _TEXT_EXTS = ("txt", "md", "markdown", "py", "js", "ts", "csv", "json", "log",
               "yaml", "yml", "xml", "html", "css", "java", "c", "cpp", "go", "sh")
-_DOC_EXTS = ("docx", "pptx", "xlsx", "xlsm")
 
 
 def _exts(values) -> tuple[str, ...]:
@@ -168,10 +170,15 @@ class Step:
         kind = self.type
         if kind == "rename":
             bits = []
-            if p.get("prefix"):
-                bits.append("前缀「%s」" % p["prefix"])
-            if p.get("suffix"):
-                bits.append("后缀「%s」" % p["suffix"])
+            named = str(p.get("name") or "").strip()
+            if named:
+                bits.append("改成「%s」" % named)
+            else:
+                # 写了新文件名，前后缀就不参与拼装了，摘要里也别提。
+                if p.get("prefix"):
+                    bits.append("前缀「%s」" % p["prefix"])
+                if p.get("suffix"):
+                    bits.append("后缀「%s」" % p["suffix"])
             if p.get("regex"):
                 bits.append("正则替换「%s」→「%s」"
                             % (p["regex"], p.get("regex_result", "")))
@@ -289,6 +296,9 @@ def _step(kind: str, params: dict | None = None, flt: dict | None = None) -> Ste
     return Step(type=kind, params=params or {}, filter=Filter.from_dict(flt))
 
 
+# 预设只留「一步做不到」的组合。按类型整理、打包、判重、文档转文本这四条
+# 曾经也在这里，可它们和单个步骤是一回事——菜单里于是并排出现两个「文档转
+# 文本」、两个打包入口，看着像两种功能，其实是同一个。现在这类只从步骤里选。
 TEMPLATES: tuple[Template, ...] = (
     Template(
         "image-1mb", "图片压缩到 1MB 以下",
@@ -303,19 +313,6 @@ TEMPLATES: tuple[Template, ...] = (
                          "jpeg_quality": 90},
                {"exts": ["jpg", "jpeg", "png", "webp"]}),)),
     Template(
-        "archive-by-date", "照片归档（按日期）",
-        "按修改时间移动到 年/月 子目录，原文件名不变。",
-        (_step("move", {"strategy": "date"},
-               {"exts": ["jpg", "jpeg", "png", "heic", "mp4", "mov"]}),)),
-    Template(
-        "sort-by-ext", "按类型整理",
-        "每个扩展名一个子目录（JPG/、PDF/……）。",
-        (_step("move", {"strategy": "ext"}),)),
-    Template(
-        "doc-text", "文档转文本",
-        "把 docx / pptx / xlsx 的文字提取成同名 .txt。",
-        (_step("doc_to_text", {}, {"exts": list(_DOC_EXTS)}),)),
-    Template(
         "code-tidy", "代码整理",
         "去行尾空白、折叠连续空行、统一 LF，输出到结果目录。",
         (_step("text_normalize", {"strip_trailing": True, "collapse_blank": True,
@@ -327,14 +324,6 @@ TEMPLATES: tuple[Template, ...] = (
         (_step("audio_convert", {"target_format": "wav"},
                {"exts": ["wav", "flac", "mp3", "ogg", "m4a"]}),
          _step("audio_normalize", {"target_dbfs": -1.0, "mode": "peak"})),),
-    Template(
-        "bundle", "打包所有文件",
-        "全部文件打成一个 zip，保留相对目录结构。",
-        (_step("zip", {"name": "bundle"}),)),
-    Template(
-        "dedup", "重复文件清理",
-        "按（大小，文件名）判定重复：保留第一份，其余先备份再删除，可撤销。",
-        (_step("dedup"),)),
 )
 
 
