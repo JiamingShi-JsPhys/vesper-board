@@ -111,8 +111,8 @@ def test_manifest_is_builtin_and_read_only():
     assert manifest.id == "westlake.drawer"
     assert manifest.kind == "inproc"
     assert manifest.permissions.network == (
-        "westlake-drawer.github.io", "github.com",
-        "raw.githubusercontent.com")
+        "drawer.westlakehive.com", "westlake-drawer.github.io",
+        "github.com", "raw.githubusercontent.com")
     assert manifest.permissions.write == ()
     assert manifest.permissions.files == "none"
     assert [v.id for v in manifest.views] == ["catalog"]
@@ -127,7 +127,7 @@ def test_parse_catalog_normalizes_entries_and_paths():
     entry = cat.entries[0]
     assert entry.id == "notes/physics/quantum-mechanics"
     assert entry.absolute_url == (
-        "https://westlake-drawer.github.io/notes/physics/quantum-mechanics/")
+        "https://drawer.westlakehive.com/notes/physics/quantum-mechanics/")
     assert cat.learning_paths[0].steps[0].absolute_url.endswith(
         "/notes/math/linear-algebra/")
 
@@ -184,7 +184,9 @@ def test_sync_uses_legacy_fallback_and_caches():
     })
     cat = drawer_catalog.sync(api)
     assert cat.legacy is True
-    assert api.calls == [drawer_catalog.CATALOG_URL, drawer_catalog.LEGACY_URL]
+    assert api.calls == [drawer_catalog.PLATFORM_RESOURCES,
+                         drawer_catalog.CATALOG_URL,
+                         drawer_catalog.LEGACY_URL]
     assert api.store[drawer_catalog.CACHE_KEY]["entries"][0]["title"] == "Quantum Mechanics"
     assert api.store[drawer_catalog.SYNC_KEY]["status"] == "success"
 
@@ -217,13 +219,13 @@ def test_read_view_lists_paths_then_resources():
     titles = [item["title"] for item in payload["items"]]
     assert titles[0] == "量子力学"
     assert "Quantum Mechanics" in titles
-    assert all(item["url"].startswith("https://westlake-drawer.github.io/")
+    assert all(item["url"].startswith("https://drawer.westlakehive.com/")
                for item in payload["items"] if item["url"])
     assert api.calls == []
 
 
-def test_notes_items_offer_a_compile_action():
-    """笔记详情的 compile.repo 指向仓库；工具不该出现编译按钮。"""
+def test_notes_items_do_not_offer_compile_any_more():
+    """编译 PDF 入口已移除：插件不再给 compile 字段。"""
     api = FakeAPI()
     _cached(api, models.parse_catalog(_fixture()))
     plugin.activate(api)
@@ -231,9 +233,7 @@ def test_notes_items_offer_a_compile_action():
     notes = [item for item in items if item["badge"] == "笔记"]
     tools = [item for item in items if item["badge"] == "工具"]
     assert notes and tools
-    for item in notes:
-        assert item["detail"]["compile"]["repo"].count("/") == 1
-    for item in tools:
+    for item in notes + tools:
         assert "compile" not in item["detail"]
 
 
@@ -251,11 +251,15 @@ def test_items_carry_detail_author_stars_and_facets():
     assert detail["links"][0]["label"] == "在 GitHub 打开"
     assert detail["links"][0]["url"] == (
         "https://github.com/JieteXue/quantum-mechanics-notes")
-    assert item["facets"] == {"kind": "notes", "subject": "physics"}
+    assert item["facets"] == {"kind": "notes", "subject": "physics",
+                              "course": "quantum-mechanics"}
     assert item["note"].startswith("笔记")
-    assert item["subtitle"] == "物理 · JieteXue"   # 课程名与标题重复时不重复
+    assert item["subtitle"] == "2025 Fall · JieteXue"   # 学科交给分组标题，不再重复
     assert "notice" in detail                      # 元数据还没加载
-    assert [facet["id"] for facet in payload["facets"]] == ["kind", "subject"]
+    assert [facet["id"] for facet in payload["facets"]] == [
+        "kind", "subject", "course"]
+    course_facet = next(f for f in payload["facets"] if f["id"] == "course")
+    assert course_facet["depends"] == ["subject"]
 
 
 def test_stars_parser_reads_github_counter():
@@ -309,3 +313,97 @@ def test_service_helpers_return_json_data():
     assert plugin.get_resource(api, "tools/git")["title"] == "Git Handbook"
     assert plugin.list_subjects(api)[0]["slug"] == "physics"
     assert plugin.learning_paths(api, "quantum")[0]["title"] == "量子力学"
+
+
+# ---------------------------------------------------------------- 平台接口
+PDF_URL = ("https://github.com/qwerasdasd1/Calculus-notes/releases/download/"
+           "v2026.12.05/Calculus-notes.pdf")
+
+PLATFORM_RESOURCES = [
+    {"id": "math/calculus/2025-fall-2026-spring/qwerasdasd1",
+     "title": "Calculus", "description": "Single-variable calculus.",
+     "descriptionZh": "单变量微积分。", "url": "/notes/math/calculus/",
+     "kind": "notes", "group": "Course Notes", "subject": "Mathematics",
+     "course": "Calculus", "subjectSlug": "math", "courseSlug": "calculus",
+     "repo": "qwerasdasd1/Calculus-notes",
+     "path": "notes/math/calculus/index.md"},
+    {"id": "tools/apps/vesper-board", "title": "Vesper Board",
+     "description": "A desktop pet.", "url": "/tools/vesper-board/",
+     "kind": "tool", "group": "Tools", "subject": "General Education",
+     "course": "", "subjectSlug": "general-education", "courseSlug": "",
+     "repo": "JiamingShi-JsPhys/vesper-board", "path": "tools/vesper-board.md"},
+]
+
+PLATFORM_SUBJECTS = [
+    {"slug": "math", "label": "Mathematics", "labelZh": "数学"},
+    {"slug": "general-education", "label": "General Education", "labelZh": "通识"},
+]
+
+PLATFORM_NOTE_SETS = [
+    {"id": "math/calculus/2025-fall-2026-spring/qwerasdasd1",
+     "url": "/notes/math/calculus/", "term": "2025-fall-2026-spring",
+     "pdfs": [{"label": "PDF v2026.12.05", "url": PDF_URL, "status": "ready",
+               "previewUrl": "/api/v1/pdfs/abc"}]},
+]
+
+
+def _platform_api() -> FakeAPI:
+    return FakeAPI({
+        drawer_catalog.PLATFORM_RESOURCES:
+            FakeResponse(200, json.dumps(PLATFORM_RESOURCES)),
+        drawer_catalog.PLATFORM_SUBJECTS:
+            FakeResponse(200, json.dumps(PLATFORM_SUBJECTS)),
+        drawer_catalog.PLATFORM_NOTE_SETS:
+            FakeResponse(200, json.dumps(PLATFORM_NOTE_SETS)),
+    })
+
+
+def test_platform_source_is_preferred_over_static():
+    api = _platform_api()
+    api.responses[drawer_catalog.LEGACY_URL] = FakeResponse(
+        200, FIXTURE.read_text(encoding="utf-8"))
+    cat = drawer_catalog.sync(api)
+    assert cat.legacy is False
+    assert cat.source_url == drawer_catalog.PLATFORM_RESOURCES
+    assert [entry.title for entry in cat.entries] == ["Calculus", "Vesper Board"]
+    assert drawer_catalog.LEGACY_URL not in api.calls
+
+
+def test_platform_note_sets_add_term_and_pdfs():
+    cat = models.parse_resources(PLATFORM_RESOURCES,
+                                 subjects=PLATFORM_SUBJECTS,
+                                 note_sets=PLATFORM_NOTE_SETS)
+    entry = cat.entries[0]
+    assert entry.term == "2025-fall-2026-spring"
+    assert entry.subject_slug == "math"
+    assert entry.course_slug == "calculus"
+    assert [pdf.label for pdf in entry.pdfs] == ["PDF v2026.12.05"]
+    assert entry.pdfs[0].preview_url == "/api/v1/pdfs/abc"
+    assert cat.subjects[1].label_zh == "通识"
+
+
+def test_pdf_urls_outside_github_are_dropped():
+    data = [dict(PLATFORM_RESOURCES[0])]
+    data[0]["pdfs"] = [
+        {"label": "evil", "url": "https://evil.example/x.pdf", "status": "ready"},
+        {"label": "http", "url": "http://github.com/x.pdf", "status": "ready"},
+        {"label": "ok", "url": PDF_URL, "status": "ready"},
+    ]
+    cat = models.parse_resources(data)
+    assert [pdf.label for pdf in cat.entries[0].pdfs] == ["ok"]
+
+
+def test_platform_view_has_downloads_and_three_facets():
+    api = _platform_api()
+    plugin.activate(api)
+    payload = plugin.read_view("catalog")
+    item = next(one for one in payload["items"] if one["title"] == "Calculus")
+    assert item["detail"]["downloads"] == [{
+        "label": "PDF v2026.12.05",
+        "url": "https://drawer.westlakehive.com/api/v1/pdfs/abc",
+        "fallback": PDF_URL,
+        "name": "Calculus - PDF v2026.12.05.pdf"}]
+    assert item["subtitle"] == "2025 Fall – 2026 Spring · qwerasdasd1"
+    assert [facet["id"] for facet in payload["facets"]] == [
+        "kind", "subject", "course"]
+    assert payload["search"]
