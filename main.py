@@ -32,7 +32,7 @@ from wsdock.schedule import badge_left, human_left, in_quiet_hours
 from wsdock.settings import Settings
 from wsdock.ui import theme
 from wsdock.ui.ball import Ball
-from wsdock.ui.localize import localize_widget
+from wsdock.ui.localize import localize_widget, translate
 from wsdock.worker import Worker
 
 log = logging.getLogger("wsdock")
@@ -967,16 +967,17 @@ class Dock(QWidget):
             return
         parts = []
         if snap.ams_ok:
-            parts.append("今天 %d 节课" % len([l for l in snap.lessons if l.start]))
+            parts.append(translate("今天 %d 节课")
+                         % len([l for l in snap.lessons if l.start]))
         pending = [a for a in self._active(snap) if not a.is_submitted and not a.is_reminder]
         if snap.canvas_ok:
-            parts.append("%d 个待交" % len(pending))
+            parts.append(translate("%d 个待交") % len(pending))
         if not parts:
             return
         text = " · ".join(parts)
         soon = self._next_due_text(pending, now)
         if soon:
-            text += "，最近一件 " + soon
+            text += translate("，最近一件 ") + soon
         self.settings.last_brief_day = day
         try:
             self.settings.save()
@@ -1279,9 +1280,9 @@ class Dock(QWidget):
         self.ball.set_state(count, urgent, snap.canvas_ok, self._badge_text(snap))
         tip = "晚星看板 · Vesper Board"
         if snap.canvas_ok:
-            tip += f" · 要交 {count} 项"
+            tip += translate(" · 要交 %d 项") % count
         if snap.ams_ok and snap.lessons:
-            tip += f" · 今天 {len(snap.lessons)} 节课"
+            tip += translate(" · 今天 %d 节课") % len(snap.lessons)
         self.ball.setToolTip(tip)
         self.tray.setToolTip(tip)
         self._speak_snapshot(snap, count, urgent)
