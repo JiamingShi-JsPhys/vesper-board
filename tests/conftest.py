@@ -18,6 +18,26 @@ PUBLIC_TEST_IP = "93.184.216.34"
 
 
 @pytest.fixture(autouse=True)
+def _clean_clipboard():
+    """每个用例跑完清一次剪贴板。
+
+    剪贴板是全局单例，`setMimeData` 之后那份数据归 Qt 所有。测试塞进去的
+    那份在解释器退出时会被「Qt 删一次、Python 再删一次」，CI 上的表现是
+    **测试全绿、进程退出码 139**（Windows 上被折成 1），红叉只在收尾出现。
+    在进程还活着的时候交还所有权就不会走到那一步。
+    """
+    yield
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            app.clipboard().clear()
+    except Exception:       # 没装 Qt / 没有 QApplication 时不必管
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _no_os_keychain(monkeypatch):
     """测试不碰真实钥匙串。
 
