@@ -41,7 +41,7 @@ from ... import convert as cvt, i18n, paths
 from ...convert import ops_audio, ops_doc, ops_image, ops_text
 from ...convert.model import human_size
 from ...settings import Settings
-from .. import glyphs, theme
+from .. import ds, glyphs, theme
 from ..kit import Card, Page, _drop_layout, _hline, _label, _muted
 from ..localize import localize_widget, translate
 from ..widgets import DropArea, ElidedLabel
@@ -308,20 +308,7 @@ _SPEC: dict[str, tuple] = {
     ),
 }
 
-_FIELD_QSS = (
-    "QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {"
-    " background: __INK8__; border: 1px solid __INK18__; border-radius: 8px;"
-    " padding: 0 8px; color: __TEXT__; }"
-    "QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {"
-    " border-color: __INK30__; }"
-    "QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {"
-    " border-color: __ACCENT__; }"
-    # 弹层不跟系统主题走就会在亮色页面上开出暗色菜单（真实事故）：
-    # 显式样式化 QAbstractItemView，跟页面主题保持一致。
-    "QComboBox QAbstractItemView {"
-    " background: __CARD__; color: __TEXT__; border: 1px solid __INK18__;"
-    " selection-background-color: __ACCENT__; selection-color: white; }"
-)
+_FIELD_QSS = ds.FIELD_QSS
 
 
 def _make_field(field: _Field, targets=()) -> QWidget:

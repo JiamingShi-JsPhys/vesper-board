@@ -345,6 +345,8 @@ class SettingsPage(Page):
         self._ai_model = QComboBox()
         self._ai_model.setFont(theme.font(8.5))
         self._ai_model.setFixedHeight(30)
+        from .. import ds
+        ds.apply_field_qss(self._ai_model)
         for model in SCHOOL_MODELS:
             self._ai_model.addItem("%s · %s" % (model["id"], model["name"]),
                                    model["id"])
