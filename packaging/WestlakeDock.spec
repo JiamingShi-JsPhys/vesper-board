@@ -21,7 +21,7 @@ def _extra_binaries():
     _sqlite3（登录窗和 cookie 库都要用），其余几个是同类的运行库。"""
     import sys as _sys
     names = ("ffi-8.dll", "sqlite3.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll",
-             "liblzma.dll", "libbz2.dll", "zlib.dll")
+             "liblzma.dll", "libbz2.dll", "zlib.dll", "libexpat.dll")
     roots = {Path(_sys.prefix), Path(_sys.base_prefix)}
     out = []
     for name in names:
@@ -59,6 +59,20 @@ APP_VERSION = _app_version()
 # 人能读的完整版本写在 CFBundleShortVersionString 里。
 CF_BUNDLE_VERSION = ".".join(re.findall(r"\d+", APP_VERSION)[:3]) or "0.0.0"
 
+
+def _catalog_datas(project: Path):
+    """随包插件的 datas：整目录拷贝会连 ``catalog/ai`` 一起进去。AI 助手
+    暂不上线，这里逐个子目录挑，跳过 ``ai``（代码仍在分支里，随时可放行）。"""
+    src = project / "wsdock" / "hub" / "catalog"
+    out = []
+    for sub in sorted(src.iterdir()):
+        if sub.name == "ai":
+            continue
+        if sub.is_dir():
+            out.append((str(sub), "wsdock/hub/catalog/" + sub.name))
+    out.append((str(src / "README.md"), "wsdock/hub/catalog"))
+    return out
+
 a = Analysis(
     [str(PROJECT / "main.py")],
     pathex=[str(PROJECT)],
@@ -69,8 +83,9 @@ a = Analysis(
         (str(PROJECT / "assets" / "emblems"), "assets/emblems"),
         # 内置插件是目录 + manifest.toml，PyInstaller 不会自动收
         (str(PROJECT / "wsdock" / "hub" / "builtin"), "wsdock/hub/builtin"),
-        # 随包可选插件：插件中心「未安装」里点＋就复制到用户目录
-        (str(PROJECT / "wsdock" / "hub" / "catalog"), "wsdock/hub/catalog"),
+        # 随包可选插件：插件中心「未安装」里点＋就复制到用户目录。
+        # AI 助手暂不上线（代码留在分支里）：从发行包剔除 catalog/ai。
+        *_catalog_datas(PROJECT),
         # LGPL / Apache / PSF 要求随发行物附带许可证文本
         (str(PROJECT / "licenses"), "licenses"),
         (str(PROJECT / "LICENSE"), "."),
