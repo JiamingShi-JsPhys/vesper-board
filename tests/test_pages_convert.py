@@ -1137,7 +1137,9 @@ def test_the_tour_card_widens_so_english_buttons_are_not_squeezed(page):
                 if button.isVisible():
                     assert button.width() >= button.sizeHint().width()
             coach._go(1)
-        assert coach._card.width() > 360
+        # 卡片至少装得下底排。不写死「大于 360」：macOS 的系统字体更窄，
+        # 英文在那边 360 就够，只有 Windows 才会撑到 550。
+        assert coach._card.width() >= coach._foot.sizeHint().width() + 32
     finally:
         i18n.set_language("zh")
         page._close_tour()
