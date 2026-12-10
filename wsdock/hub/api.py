@@ -186,14 +186,23 @@ def _origin(parsed) -> tuple[str, str, int]:
             443 if parsed.port is None else parsed.port)
 
 
+# 第一方校内服务：这些域名本来就只解析到校园网地址（10.x），按公网校验会把
+# 正常访问全部拒掉。名单写死在宿主里、按精确主机匹配——插件清单加不进来，
+# 否则「声明一个自己的域名、再把 A 记录指到 192.168.1.1」就能绕过 SSRF 防护。
+LAN_HOSTS = frozenset({"drawer.westlakehive.com"})
+
+
 def _require_public_target(parsed) -> None:
     """目标必须解析到公网地址：白名单只约束「域名」，不约束它解析到哪儿。
 
     插件可以把 ``network`` 声明成自己的域名，再让那条 A 记录指向
     ``192.168.1.1`` / ``::1`` —— 只校验域名的话，宿主就成了内网探测器。
     ``=`` 精确写法也挡不住这件事，所以校验必须落在地址层。
+    ``LAN_HOSTS`` 是宿主自己的例外名单，不来自清单。
     """
     host = (parsed.hostname or "").lower()
+    if host in LAN_HOSTS:
+        return
     try:
         net.require_public_host(host, 443)
     except net.UnsafeAddress as exc:

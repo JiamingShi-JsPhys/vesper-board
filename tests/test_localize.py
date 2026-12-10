@@ -111,6 +111,87 @@ def test_main_pages_have_no_chinese_when_english(tmp_path, monkeypatch):
     assert leftovers == set(), leftovers
 
 
+def test_plugin_host_page_and_tour_are_english(app):
+    """Drawer 插件页：标题、分组、详情、下载卡和引导都不许留中文。
+
+    页面是数据回来后才搭的，控件树翻译跑不到这批控件；漏一条就会在英文
+    界面里看到「共 15 项」或中文的引导正文。
+    """
+    from wsdock.settings import Settings
+    from wsdock.ui.shell import PluginHostPage
+    from wsdock.ui.tour import Coach
+
+    class Registry:
+        class Manifest:
+            id = "westlake.drawer"
+
+            class permissions:
+                network = ("drawer.westlakehive.com", "github.com")
+                auth = ()
+
+        def views(self):
+            return [{"plugin": "westlake.drawer", "id": "catalog"}]
+
+        def manifests(self):
+            return [self.Manifest()]
+
+        def is_enabled(self, *args, **kwargs):
+            return True
+
+    i18n.set_language("en")
+    settings = Settings()
+    settings.plugin_tour_seen = True
+    page = PluginHostPage(registry=Registry(), settings=settings)
+    payload = {
+        "subtitle": "共 2 项",
+        "search": "搜索课程、笔记或作者…",
+        "facets": [
+            {"id": "kind", "label": "类型",
+             "options": [{"value": "notes", "label": "笔记"}]},
+            {"id": "subject", "label": "学科",
+             "options": [{"value": "math", "label": "数学"}]},
+            {"id": "course", "label": "所属课程", "depends": ["subject"],
+             "options": [{"value": "calculus", "label": "Calculus"}]},
+        ],
+        "items": [{
+            "title": "Calculus",
+            "subtitle": "2025 Fall · qwerasdasd1",
+            "note": "笔记 · 1 PDF",
+            "facets": {"kind": "notes", "subject": "math",
+                       "course": "calculus"},
+            "detail": {
+                "description": "Single-variable and multivariable calculus.",
+                "fields": [["学科", "数学"], ["所属课程", "Calculus"],
+                           ["学期", "2025 Fall"], ["作者", "qwerasdasd1"],
+                           ["仓库", "qwerasdasd1/Calculus-notes"]],
+                "links": [{"label": "在 GitHub 打开",
+                           "url": "https://github.com/qwerasdasd1/Calculus-notes"}],
+                "notice": "作者、README 等仍在后台读取；稍后点「刷新」查看。",
+                "tabs": [{"label": "概览", "markdown": "（没有概览）"}],
+                "downloads": [{
+                    "label": "PDF v2026.12.05",
+                    "url": "https://drawer.westlakehive.com/api/v1/pdfs/x",
+                    "fallback": "https://github.com/qwerasdasd1/Calculus-notes/x.pdf",
+                    "name": "Calculus - PDF.pdf",
+                }],
+            },
+        }],
+    }
+    page._render_payload("westlake.drawer", "西湖 Drawer 知识库", payload)
+    leftovers = _chinese(_all_texts(page))
+
+    page._select(page._items[0], page._cards[id(page._items[0])])
+    leftovers |= _chinese(_all_texts(page))
+
+    coach = Coach(page, page._tour_steps())
+    leftovers |= _chinese(_all_texts(coach))
+    assert "Westlake Drawer Knowledge" in page.title.text()
+    coach.deleteLater()
+    page.deleteLater()
+
+    assert leftovers == set(), leftovers
+
+
 # ---------------------------------------------------------------------------
 # 文件处理页：整页 + 弹出层都不许留中文
 # ---------------------------------------------------------------------------

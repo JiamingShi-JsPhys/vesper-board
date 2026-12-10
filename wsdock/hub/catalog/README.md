@@ -31,4 +31,4 @@ catalog/
 | id | 名称 | 说明 |
 |---|---|---|
 | `vesper.convert` | 文件处理 | 多步流水线：改名、归档、删重、打包、图片压缩、文档取字、格式互转 |
-| `westlake.drawer` | 西湖 Drawer 知识库 | 课程、笔记与学习路径，可本地编译 PDF |
+| `westlake.drawer` | 西湖 Drawer 知识库 | 课程、笔记与工具，三级筛选与检索，PDF 直接下载 |

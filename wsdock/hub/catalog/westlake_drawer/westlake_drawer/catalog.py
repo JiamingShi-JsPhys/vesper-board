@@ -9,14 +9,21 @@ from __future__ import annotations
 import logging
 import time
 
-from .models import Catalog, CatalogError, parse_catalog
+from .models import Catalog, CatalogError, parse_catalog, parse_resources
 
 log = logging.getLogger("wsdock.hub.westlake_drawer")
 
+# 平台接口（drawer.westlakehive.com）：resources 是主数据，subjects / note-sets
+# 用来补学科名和 PDF。三个都是同一来源，失败一个就整体回落到旧静态站。
+PLATFORM_RESOURCES = "https://drawer.westlakehive.com/api/v1/resources"
+PLATFORM_SUBJECTS = "https://drawer.westlakehive.com/api/v1/subjects"
+PLATFORM_NOTE_SETS = "https://drawer.westlakehive.com/api/v1/note-sets"
+
+# 旧的静态站：数据停在 2026-12，平台接口不可达时兜底。
 CATALOG_URL = "https://westlake-drawer.github.io/api/v1/catalog.json"
-# Drawer 在 catalog.json 上线前已有的出口；字段与 entries 兼容。
 LEGACY_URL = "https://westlake-drawer.github.io/search-index.json"
 CATALOG_URLS = (CATALOG_URL, LEGACY_URL)
+
 
 CACHE_KEY = "catalog.v1"
 SYNC_KEY = "catalog.sync"
@@ -76,7 +83,41 @@ def is_stale(api, max_age: float = DEFAULT_MAX_AGE) -> bool:
     return (time.time() - last) > max_age
 
 
-def _fetch(api) -> Catalog:
+def _fetch_platform(api) -> Catalog:
+    """平台接口：resources 必达，subjects / note-sets 缺了只少字段。"""
+    resp = api.get(PLATFORM_RESOURCES, timeout=REQUEST_TIMEOUT)
+    if not resp.ok:
+        raise CatalogError("HTTP %d" % resp.status)
+    if resp.truncated:
+        raise CatalogError("响应超过上限或中途断开")
+    try:
+        resources = resp.json()
+    except ValueError as exc:
+        raise CatalogError("不是 JSON") from exc
+
+    def optional(url):
+        try:
+            extra = api.get(url, timeout=REQUEST_TIMEOUT)
+        except Exception:           # noqa: BLE001 - 缺了就当没有
+            return None
+        if not extra.ok or extra.truncated:
+            return None
+        try:
+            return extra.json()
+        except ValueError:
+            return None
+
+    cat = parse_resources(resources, source_url=PLATFORM_RESOURCES,
+                           subjects=optional(PLATFORM_SUBJECTS),
+                           note_sets=optional(PLATFORM_NOTE_SETS))
+    if not cat.entries:
+        # 上游返回了一个「能解析但没东西」的列表：这会把旧缓存覆盖成空目录，
+        # 之后 6 小时界面都是空的。当成这次同步失败，继续用旧数据。
+        raise CatalogError("资源列表里没有可用条目")
+    return cat
+
+
+def _fetch_static(api) -> Catalog:
     errors: list[str] = []
     for url in CATALOG_URLS:
         try:
@@ -100,6 +141,20 @@ def _fetch(api) -> Catalog:
             return parse_catalog(data, source_url=url, legacy=legacy)
         except CatalogError as exc:
             errors.append("%s: %s" % (url, exc))
+    raise CatalogError("；".join(errors) or "没有可用的静态数据源")
+
+
+def _fetch(api) -> Catalog:
+    errors: list[str] = []
+    try:
+        return _fetch_platform(api)
+    except Exception as exc:        # noqa: BLE001 - 平台不可用就回落
+        log.info("Drawer 平台接口不可用，回落到静态站：%s", exc)
+        errors.append("%s: %s" % (PLATFORM_RESOURCES, exc))
+    try:
+        return _fetch_static(api)
+    except Exception as exc:        # noqa: BLE001
+        errors.append(str(exc))
     raise SyncError("；".join(errors) or "没有可用的 Drawer 数据源")
 
 
