@@ -143,7 +143,8 @@ def _ghost(text: str, tip: str = "") -> QPushButton:
     button = QPushButton(text)
     button.setFont(theme.font(9))
     button.setFixedHeight(_H_ACTION)
-    button.setMinimumWidth(24)
+    # 不设 setMinimumWidth：那会把「最小宽度」从「文字宽度」改成 24，
+    # 布局于是有理由把按钮压到比字还窄（英文的长按钮就被切了）。
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     if tip:
         button.setToolTip(tip)

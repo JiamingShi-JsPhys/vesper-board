@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from ... import paths, vault
 from ...models import CourseGrade, Snapshot
+from ..localize import translate
 from .. import theme
 from ..kit import CardRow, Page, _drop_layout, _hline, _label, _muted
 from ..localize import localize_widget
@@ -92,7 +93,9 @@ def _build_items(snap: Snapshot) -> list[_Item]:
     notices: list[_Item] = []
     for notice in snap.notices or []:
         kind = "announce" if notice.source == "canvas" else "notice"
-        channel = "Canvas 公告" if kind == "announce" else "AMS 通知"
+        # 这行是列表里的灰字，在控件树之外拼好之后才 setText；英文层扫不到
+        # 拼装过程，所以在这里就把频道名翻掉。
+        channel = translate("Canvas 公告" if kind == "announce" else "AMS 通知")
         meta = " · ".join(part for part in (channel, notice.course) if part)
         notices.append(_Item(
             uid=str(notice.uid),

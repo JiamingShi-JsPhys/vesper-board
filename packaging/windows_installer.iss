@@ -2,7 +2,7 @@
 ; 编译： "$LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" packaging\windows_installer.iss
 
 #define MyAppName "晚星看板"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.3.2"
 #define MyAppExeName "VesperBoard.exe"
 
 [Setup]

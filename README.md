@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-1f6feb">
+  <img alt="Version 1.3.2" src="https://img.shields.io/badge/version-1.3.2-1f6feb">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-1f6feb">
   <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f6feb">
   <img alt="macOS (CI)" src="https://img.shields.io/badge/macOS-CI%20build-8b8b8f">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab">
-  <a href="https://github.com/JiamingShi-JsPhys/vesper-board/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-1.3.0-2ea44f"></a>
+  <a href="https://github.com/JiamingShi-JsPhys/vesper-board/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-1.3.2-2ea44f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-8b8b8f"></a>
 </p>
 
@@ -107,24 +107,24 @@ Vesper Board 是桌面上的一颗悬浮球：点开就是**还没交的 Canvas 
 
 ### Windows
 
-- **安装包**：运行 [`VesperBoard-1.3.0-setup.exe`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.3.0/VesperBoard-1.3.0-setup.exe)。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
+- **安装包**：运行 [`VesperBoard-1.3.2-setup.exe`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.3.2/VesperBoard-1.3.2-setup.exe)。默认装到 `%LOCALAPPDATA%\Programs\VesperBoard`，不需要管理员权限；会创建桌面与开始菜单快捷方式。
   安装程序会先读注册表里已安装的版本：**装过旧版就直接覆盖安装到原来的目录**（登录状态、设置与转换历史都在 `%LOCALAPPDATA%\VesperBoard`，不受影响），
   安装位置可以在向导里自由改到其它磁盘。同一个版本再跑一次则按「修复」处理。
   安装包没有代码签名，SmartScreen 可能提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-- **免安装**：解压 [`VesperBoard-1.3.0-win-x64.zip`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.3.0/VesperBoard-1.3.0-win-x64.zip)，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
-- **静默安装**：`VesperBoard-1.3.0-setup.exe /S`（默认沿用上次目录并保留数据）；
+- **免安装**：解压 [`VesperBoard-1.3.2-win-x64.zip`](https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/v1.3.2/VesperBoard-1.3.2-win-x64.zip)，进入 `VesperBoard` 文件夹运行 `VesperBoard.exe`。
+- **静默安装**：`VesperBoard-1.3.2-setup.exe /S`（默认沿用上次目录并保留数据）；
   指定目录用 `/S /D=D:\Apps\VesperBoard`，`/D` 必须是最后一个参数、路径不加引号。
 
 ### Linux
 
-- 解压 `VesperBoard-1.3.0-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
+- 解压 `VesperBoard-1.3.2-linux-x86_64.zip`，运行 `VesperBoard/VesperBoard`。
   zip 里保留了符号链接，请用会保留链接的 `unzip`、`bsdtar` 或文件管理器解压；
   用 Python 的 `zipfile` 解压会把链接写成文本文件，程序起不来。
 - 或者安装 `.deb`（由 `packaging/build_deb.sh` 生成）。
 
 ### macOS
 
-从 Release 下载 `VesperBoard-v1.3.0-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
+从 Release 下载 `VesperBoard-v1.3.2-macOS-arm64.zip`（Apple 芯片；由 CI 在 macOS runner 上构建）。
 
 - 这是**未签名、未公证**的 `.app`：解压后首次打开会被 Gatekeeper 拦下，
   右键 →「打开」→「打开」，或执行 `xattr -dr com.apple.quarantine "Vesper Board.app"`。

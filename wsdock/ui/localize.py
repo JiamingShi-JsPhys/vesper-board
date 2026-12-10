@@ -179,6 +179,100 @@ _EN = {
     "编译 PDF · %s": "Compile PDF · %s",
     "已保存 %d 个 PDF 到 %s": "Saved %d PDF(s) to %s",
     "编译失败：%s": "Compilation failed: %s",
+    "PDF 下载": "PDF downloads",
+    "PDF": "PDF",
+    "详情": "Details", "仓库文件": "Repository files", "筛选": "Filters",
+    "搜索与筛选": "Search and filters",
+    "用法": "How to use", "再放一遍这套讲解": "Show this tour again",
+    "重新播放教程": "Replay the tour",
+    "按课程、作者或关键词搜索；输入即筛选。":
+        "Search by course, author or keyword; results filter as you type.",
+    "类型、学科、课程逐级收窄；选了学科，课程只留这一科的。":
+        "Narrow down by type, subject and course — picking a subject "
+        "leaves only that subject's courses.",
+    "左边一条一个资源；右侧写着它带几份 PDF。":
+        "One resource per card on the left; the right side shows its PDFs.",
+    "点开一条，右边是作者、仓库和 README。":
+        "Pick a card to see the author, repository and README on the right.",
+    "带 PDF 的资源会在这里列出来。":
+        "Resources with PDFs list them here.",
+    "点「下载」直接存到本机：站内镜像优先，失败自动换 GitHub。":
+        "Download saves to this computer: campus mirror first, GitHub if it fails.",
+    "列表": "List", "搜索": "Search", "其他": "Other",
+    "上一步": "Back", "下一步": "Next", "知道了": "Got it",
+    "不再显示": "Don’t show again",
+    "回到上一条": "Go back one step", "以后不再自动出现": "Never show automatically",
+    "站内镜像优先，失败自动换 GitHub":
+        "Campus mirror first, GitHub if it fails",
+    "从 Drawer 下载": "Download from Drawer",
+    "下载到本机，不用打开浏览器":
+        "Save to this computer without opening a browser",
+    "正在下载上一个文件，请稍等":
+        "Still downloading the previous file; please wait",
+    "保存 PDF": "Save PDF", "下载 PDF": "Download PDF",
+    "正在取消…": "Cancelling…",
+    "所属课程": "Course", "已取消": "Cancelled",
+    "插件已停用": "Plugin is disabled",
+    "到插件中心把它启用，再回到这里":
+        "Enable it in the plugin center, then come back.",
+    "read_view 必须返回 dict": "read_view must return a dict",
+    "插件还没初始化": "The plugin is not ready yet",
+    "Drawer 暂时不可用；联网后重试":
+        "Drawer is temporarily unavailable; try again when online.",
+    "Drawer 里还没有可显示的条目": "Drawer has no items to show yet.",
+    "（正在使用 search-index 兼容数据）":
+        "(using search-index compatibility data)",
+    "正在使用 search-index 兼容数据":
+        "using search-index compatibility data",
+    "（没有概览）": "(No overview)",
+    "上游仓库没有提供 README。": "The upstream repository has no README.",
+    "上游仓库没有提供 Contributing。":
+        "The upstream repository has no Contributing guide.",
+    "上游仓库没有提供 License。":
+        "The upstream repository has no license file.",
+    "链接不可用": "link unavailable",
+    "装好了，但插件系统没起来":
+        "Installed, but the plugin system did not start",
+    "装好了，但没能启用": "Installed, but it could not be enabled",
+    "没能装好": "Could not install it properly",
+    "没能保存": "Could not save",
+    "原因未知": "Unknown reason",
+    "process 暂不支持": "process mode is not supported yet",
+    "随包": "Bundled",
+    "插件状态写不进磁盘（可能是主密钥不可用）。这次改动没有生效。":
+        "The plugin state could not be written to disk (the master key may be "
+        "unavailable). This change did not take effect.",
+    "插件目录删不掉，可能还有程序占着它。":
+        "The plugin folder cannot be deleted; another program may be using it.",
+    "响应超过上限或中途断开":
+        "The response exceeded the limit or was cut off",
+    "资源列表里没有可用条目": "The resource list has no usable entries",
+    "没有可用的静态数据源": "No static data source is available",
+    "不是 JSON": "The response is not JSON",
+    "资源列表必须是数组": "The resource list must be an array",
+    "只允许 https 地址": "Only https URLs are allowed",
+    "只允许标准 https 端口（443）":
+        "Only the standard https port (443) is allowed",
+    "这个插件没有下载该地址的权限":
+        "This plugin is not allowed to download that address",
+    "下载地址指向非公网地址，已拒绝":
+        "The download address points to a non-public host; rejected",
+    "没有可用的下载地址": "No download address is available",
+    "下载失败：服务器没有返回内容":
+        "Download failed: the server returned no content",
+    "服务器返回的是网页，不是文件":
+        "The server returned a web page, not a file",
+    "重定向缺少目标地址": "The redirect is missing a target address",
+    "备用地址：不在权限范围内":
+        "Fallback address: outside the allowed hosts",
+    "文件超过允许的大小，已中止下载":
+        "The file exceeded the allowed size; download stopped",
+    "下载到的内容不是 PDF": "The downloaded content is not a PDF",
+    "下载不完整：文件尾部缺少结束标记":
+        "Incomplete download: the file is missing its end marker",
+    "主地址": "Primary address", "备用地址": "Fallback address",
+    "下载失败": "Download failed",
+
     "全部 %s": "All %s", "共 %d 项": "%d items",
     "搜索课程、笔记或作者…": "Search courses, notes or authors…",
     "从左边选一条资料": "Pick an item on the left",
@@ -204,10 +298,13 @@ _EN = {
     "临床医学": "Clinical Medicine", "材料科学": "Materials Science",
     "电子信息": "Electronic Information", "通识": "General Education",
     "语言": "Languages", "人工智能": "Artificial Intelligence",
+    "生物科学": "Biological Sciences", "电子信息工程": "Electronic Information",
+    "材料科学与工程": "Materials Science", "数学与应用数学": "Mathematics",
+    "物理学": "Physics",
     "西湖 Drawer 知识库": "Westlake Drawer Knowledge",
-    "Westlake Drawer 的课程、笔记与学习路径：搜索、分类、作者/Star，可本地编译 PDF。":
-        "Courses, notes and learning paths from Westlake Drawer: search, categories, "
-        "authors/stars and local PDF compilation.",
+    "Westlake Drawer 的课程、笔记与工具：多级筛选、检索、作者/Star，PDF 直接下载。":
+        "Courses, notes and tools from Westlake Drawer: multi-level filters, "
+        "search, authors/stars and direct PDF download.",
     "保存附件": "Save attachment", "下载": "Download", "开始下载…": "Downloading…",
     "打开": "Open", "查看": "View", "完成": "Done", "动作": "Action",
     "全部": "All", "通知": "Notices", "公告": "Announcements", "成绩": "Grades",
@@ -445,6 +542,11 @@ def _fmt(template: str):
     return lambda m: template % tuple(m.groups())
 
 
+def _fmt_t(template: str):
+    """Like _fmt, but translate captured fragments (plugin names) first."""
+    return lambda m: template % tuple(translate(group) for group in m.groups())
+
+
 def _item_count(match: re.Match) -> str:
     n = match.group(1)
     return "%s item" % n if n == "1" else "%s items" % n
@@ -508,6 +610,14 @@ _PATTERNS = (
     (re.compile(r"^正在下载 (.+)…$"), _fmt("Downloading %s…")),
     (re.compile(r"^正在下载 (.+)…\n([\d.]+) / ([\d.]+) MB$"),
      _fmt("Downloading %s…\n%s / %s MB")),
+    (re.compile(r"^资源过多（(\d+)）$"), _fmt("Too many resources (%s)")),
+    (re.compile(r"^文件超过 (\d+) MB，已拒绝下载$"),
+     _fmt("The file is larger than %s MB; download refused")),
+    (re.compile(r"^连接失败：(.+)$"), _fmt("Connection failed: %s")),
+    (re.compile(r"^重定向到其他站点，已拒绝：(.+)$"),
+     _fmt("Redirected to another site; rejected: %s")),
+    (re.compile(r"^下载不完整：收到 (\d+) / (\d+) 字节$"),
+     _fmt("Incomplete download: received %s / %s bytes")),
     (re.compile(r"^准备 (.+)$"), _fmt("Preparing %s")),
     (re.compile(r"^没能准备好 (.+)$"), _fmt("Could not prepare %s")),
     (re.compile(r"^(.+) 没有提供当前系统的版本。$"),
@@ -517,6 +627,28 @@ _PATTERNS = (
      _fmt("Downloaded to %s, but the startup check failed. A security tool "
           "may be blocking it, or the architecture does not match.")),
     (re.compile(r"^来自插件 (.+)$"), _fmt("From plugin %s")),
+    (re.compile(r"^已保存到 (.+)$"), _fmt("Saved to %s")),
+    (re.compile(r"^下载失败：(.+)$"), _fmt("Download failed: %s")),
+    (re.compile(r"^第 (\d+) / (\d+) 步$"), _fmt("Step %s of %s")),
+    (re.compile(r"^(\d+) 项$"), _fmt("%s items")),
+    (re.compile(r"^共 (\d+) 项$"), _fmt("%s items")),
+    (re.compile(r"^刷新失败：(.+)$"), _fmt("Refresh failed: %s")),
+    (re.compile(r"^已刷新 (\d+) 条资料$"), _fmt("%s resources refreshed")),
+    (re.compile(r"^加载失败：(.+)$"), _fmt("Load failed: %s")),
+    (re.compile(r"^读不到插件状态：(.+)$"), _fmt("Cannot read plugin status: %s")),
+    (re.compile(r"^(.+) 的文件已经装好，但插件系统这次没能启动，它暂时不会出现。"
+                r"请重启本程序再看。$"),
+     _fmt_t("%s is installed, but the plugin system did not start this time. "
+            "It will not appear until you restart the app.")),
+    (re.compile(r"^(.+) 的代码已经装好，但启用状态写不进磁盘（可能是主密钥"
+                r"不可用）。它暂时不会出现，请在卡片上点「启用」重试。$"),
+     _fmt_t("%s is installed, but the enabled state could not be written to disk "
+            "(the master key may be unavailable). It will not appear; choose "
+            "Enable on its card to retry.")),
+    (re.compile(r"^(.+) 的文件在，但加载不了：(.+)\n\n"
+                r"请到插件卡片上卸载后重装。$", re.S),
+     _fmt_t("%s is installed but cannot be loaded: %s\n\n"
+            "Uninstall it from its card and install it again.")),
     (re.compile(r"^导出失败：(.+)$"), _fmt("Export failed: %s")),
     (re.compile(r"^导入失败：(.+)$"), _fmt("Import failed: %s")),
     (re.compile(r"^归档失败：(.+)$"), _fmt("Archive failed: %s")),
@@ -530,7 +662,65 @@ _PATTERNS = (
      _fmt("%s updated to %s — restart to apply")),
     (re.compile(r"^(.+) 已更新到 (.+)$"), _fmt("%s updated to %s")),
     (re.compile(r"^(.+) · 重启后生效$"), _fmt("%s · restart to apply")),
+    # 兜底：全角括号换半角。必须排在最后——排在前面会抢走精确词条，
+    # 变成「括号换了、正文还是中文」。
+    (re.compile(r"^(.+)（(.+)）$"), _fmt("%s (%s)")),
 )
+
+
+# 带参数的句子：中文模板 → 英文模板（两边参数个数一致，英文统一用 %s）。
+# 光靠手写正则太容易漏，而且和 `_PATTERNS` 混在一起看不清哪条对应哪句；
+# 这里按模板自动生成匹配，填好的句子（「已删除 3 个」）也能命中。
+_TEMPLATES: dict[str, str] = {}
+
+_ARGS = re.compile(r"%[-+ #0]*[\d.]*[sdifrxXeEgG]")
+_TEMPLATE_CACHE: dict[str, re.Pattern] = {}
+
+
+def _template_re(template: str) -> re.Pattern:
+    hit = _TEMPLATE_CACHE.get(template)
+    if hit is not None:
+        return hit
+    pieces = []
+    last = 0
+    for match in _ARGS.finditer(template):
+        pieces.append(re.escape(template[last:match.start()]).replace("%%", "%"))
+        pieces.append("(.*?)")
+        last = match.end()
+    pieces.append(re.escape(template[last:]).replace("%%", "%"))
+    compiled = re.compile("^" + "".join(pieces) + "$")
+    _TEMPLATE_CACHE[template] = compiled
+    return compiled
+
+
+_SORTED_TEMPLATES: list[tuple[str, str]] | None = None
+
+
+def _templates_by_specificity() -> list[tuple[str, str]]:
+    """长句先查：`命令 %s 的 keys 必须是字符串数组` 要赢过 `%s 必须是字符串数组`。"""
+    global _SORTED_TEMPLATES
+    if _SORTED_TEMPLATES is None:
+        _SORTED_TEMPLATES = sorted(
+            _TEMPLATES.items(),
+            key=lambda item: -len(_ARGS.sub("", item[0])))
+    return _SORTED_TEMPLATES
+
+
+def _lookup_template(text: str) -> str | None:
+    """按「句子模板」再找一遍：`已删除 3 个` 命中 `已删除 %d 个`。"""
+    for template, english in _templates_by_specificity():
+        match = _template_re(template).match(text)
+        if match is None:
+            continue
+        # 抓到的片段本身可能也是中文（「…：网络不通」），先翻一遍再拼；
+        # 片段和整句相同时停手，免得自己套自己。
+        parts = tuple(translate(group) if group and group != text else group
+                      for group in match.groups())
+        try:
+            return english % parts
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def _lookup(text: str) -> str | None:
@@ -544,8 +734,15 @@ def _lookup(text: str) -> str | None:
         return hit
     if text in _EN:
         return _EN[text]
+    if text in _MORE:
+        return _MORE[text]
     if text in _BASE:
         return _BASE[text]
+    # 先按「句子模板」查，再走手写正则：模板是精确到整句的，正则里有
+    # 「（…）」这种兜底，排在前面会把整句截胡。
+    hit = _lookup_template(text)
+    if hit is not None:
+        return hit
     for pattern, replacement in _PATTERNS:
         match = pattern.match(text)
         if match:
@@ -569,7 +766,7 @@ def translate(text: str) -> str:
     # 拼出来的句子（「前缀 "a" · 带序号」「按年月分目录，保留原名」）：拆开逐段翻，
     # 有一段翻出来了就按英文的标点拼回去。逐段查表不会误伤用户数据——只有整段
     # 命中词条才会被替换。
-    for sep, joiner in ((" · ", " · "), ("，", ", ")):
+    for sep, joiner in ((" · ", " · "), ("，", ", "), ("：", ": ")):
         if sep not in text:
             continue
         pieces = text.split(sep)
@@ -684,3 +881,765 @@ def localize_widget(root) -> None:
                 action.setText(translated)
             action.setProperty("vb_action_applied", translated)
 
+
+
+# ---------------------------------------------------------------------------
+# 追加词条（1.3.1）：主窗口、托盘、气泡、登录、更新、插件中心
+# ---------------------------------------------------------------------------
+_MORE = {
+    # -- 启动与托盘
+    "启动失败：%s": "Startup failed: %s",
+    "（写入失败）": "(write failed)",
+    "晚星看板没能启动。\n\n%s: %s\n\n诊断文件：%s\n请把诊断文件发给开发者，或稍后重试。":
+        "Vesper Board could not start.\n\n%s: %s\n\nDiagnostics: %s\n"
+        "Send that file to the developer, or try again later.",
+    "晚星看板已经在运行，但没能把窗口叫到前面。\n\n请再等十几秒（第一次启动要准备数据），"
+    "然后点一次快捷方式；如果仍然没有反应，在任务管理器里结束 VesperBoard.exe 后重新打开。":
+        "Vesper Board is already running but could not bring its window forward.\n\n"
+        "Give it another ten seconds (the first launch prepares data) and open the "
+        "shortcut again. If nothing happens, end VesperBoard.exe in Task Manager "
+        "and start it again.",
+    "后台清理完成": "Background cleanup finished",
+    "打开看板窗口": "Open Vesper Board",
+    "立即刷新": "Refresh now",
+    "设置…": "Settings…",
+    "退出": "Quit",
+    "贴桌面（不挡窗口）": "Pin to desktop (stays out of the way)",
+    # -- 气泡
+    "新作业": "New assignment",
+    "即将截止": "Due soon",
+    "快上课了": "Class soon",
+    "专注开始 · 25 分钟": "Focus started · 25 min",
+    "专注结束": "Focus finished",
+    "还没有数据，先刷新一次": "No data yet — refresh first",
+    "已导出课表": "Timetable exported",
+    "拒绝打开非 http(s) 链接：": "Refused to open a non-http(s) link: ",
+    # -- 通用状态（kit）
+    "尚未登录": "Not signed in",
+    "登录已失效": "Session expired",
+    "网络不通": "No network",
+    "超时": "Timed out",
+    # -- 主窗口
+    "操作失败": "Action failed",
+    "注意：这个操作不可撤销。": "This cannot be undone.",
+    "确认插件操作": "Confirm plugin action",
+    "确认执行": "Confirm",
+    "打开本周课表": "Open this week's timetable",
+    "装好了，但插件系统没起来": "Installed, but the plugin system did not start",
+    "没能装好": "Could not install",
+    "原因未知": "Reason unknown",
+    "没能保存": "Could not save",
+    "插件状态写不进磁盘（可能是主密钥不可用）。这次改动没有生效。":
+        "The plugin state could not be written to disk (the master key may be "
+        "unavailable). This change did not take effect.",
+    "插件目录删不掉，可能还有程序占着它。":
+        "The plugin folder cannot be deleted — another program may be using it.",
+    "到插件中心把它启用，再回到这里": "Enable it in the plugin centre, then come back",
+    "插件已停用": "Plugin is disabled",
+    "未知原因": "Unknown reason",
+    "重新拉一次 Canvas 与 AMS": "Fetch Canvas and AMS again",
+    "页面": "Page",
+    # -- 登录窗
+    "用学校统一身份认证登录": "Sign in with the university SSO",
+    "（AMS 课表）": "(AMS timetable)",
+    "等待登录…密码不会离开这个窗口；如果登录页有「记住我」，勾选它可以延长免登录时间。":
+        "Waiting for sign-in… your password never leaves this window. If the page "
+        "offers “Remember me”, ticking it keeps you signed in for longer.",
+    "我已完成登录": "I have signed in",
+    # -- 课程页
+    "\n自建日程（右键可删）": "\nYour own events (right-click to delete)",
+    "没有删除": "Not deleted",
+    "这条日程已经不在了。": "That event is already gone.",
+    # -- 设置页
+    "系统没能打开这个地址，可以手动复制：\n%s":
+        "The system could not open this link — copy it manually://n%s",
+    "未知错误": "Unknown error",
+    "找不到安装包": "Installer not found",
+    # -- 更新
+    "地址不在允许的域里": "Address is outside the allowed domains",
+    "跳转响应里没有 Location": "Redirect without a Location header",
+    "跳转次数太多": "Too many redirects",
+    "响应体超过大小上限": "Response is larger than the limit",
+    "发布里没有校验值清单（SHA256SUMS.txt）":
+        "The release has no checksum file (SHA256SUMS.txt)",
+    "校验值文件的地址不可信": "The checksum file's address is not trusted",
+    "校验值文件读取失败：%s": "Could not read the checksum file: %s",
+    "更新包的签名校验不通过，已停止自动安装":
+        "The update's signature did not verify — automatic install stopped",
+    "读取发布信息时出错：%s": "Could not read the release: %s",
+    "版本号不合法": "Invalid version number",
+    "发布信息读取失败：%s": "Could not read the release: %s",
+    "发布信息格式不对": "The release information is malformed",
+    "发布信息里的版本标签与请求的不一致":
+        "The release tag does not match the one requested",
+    "GitHub 与签名清单给出的校验值不一致":
+        "GitHub and the signed checksum file disagree",
+    "发布方给出的下载地址不可信": "The download address is not trusted",
+    "安装包大小异常，已拒绝自动下载":
+        "The installer size looks wrong — automatic download refused",
+    "发布方没有提供 sha256 校验值，已拒绝自动安装":
+        "No sha256 checksum was published — automatic install refused",
+    "下载地址不可信": "The download address is not trusted",
+    "下载目录不可写：%s": "The download folder is not writable: %s",
+    "下载被重定向到不可信的主机": "The download redirected to an untrusted host",
+    "安装包超过大小上限，已拒绝下载": "The installer is too large — download refused",
+    "安装包超过大小上限，已停止下载": "The installer is too large — download stopped",
+    "安装包校验失败（sha256 不一致），已删除":
+        "The installer failed its checksum and was deleted",
+    "保存安装包失败：%s": "Could not save the installer: %s",
+    "Canvas：未登录": "Canvas: not signed in",
+    "AMS：未登录": "AMS: not signed in",
+    "正常": "OK",
+}
+
+_TEMPLATES.update({
+    "%s\n\n%s\n\n启动轨迹：\n%s\n":
+        "%s\n\n%s\n\nStartup trace://n%s//n",
+    "%s · 还剩 %d 分钟": "%s · %s min left",
+    "%s · %d 分钟后上课": "%s · class in %s min",
+    "今天 %d 节课": "%s classes today",
+    "%d 个待交": "%s to submit",
+    " · 要交 %d 项": " · %s to submit",
+    " · 今天 %d 节课": " · %s classes today",
+    "下一件 ": "Next ",
+    "，最近一件 ": ", soonest is ",
+    "专注 %02d:%02d · %s": "Focus %s:%s · %s",
+    "%s · 25 分钟到了": "%s · 25 minutes are up",
+    "已导出 %s": "Exported %s",
+    "提交结果：%s": "Submission: %s",
+    "周%s": "%s",
+    "插件：%s": "Plugin: %s",
+    "共 %d 项": "%s items",
+    "%s 的文件已经装好，但插件系统这次没能启动，它暂时不会出现。请重启本程序再看。":
+        "%s installed, but the plugin system did not start this time, so it will "
+        "not appear yet. Restart the app and look again.",
+    "%s 的代码已经装好，但启用状态写不进磁盘（可能是主密钥不可用）。它暂时不会出现，"
+    "请在卡片上点「启用」重试。":
+        "%s is installed, but its enabled state could not be written to disk (the "
+        "master key may be unavailable). It will not appear yet — press Enable on "
+        "its card to retry.",
+    "%s 的文件在，但加载不了：%s\n\n请到插件卡片上卸载后重装。":
+        "%s is on disk but could not be loaded: %s\n\nUninstall it from its card "
+        "and install it again.",
+    "加载失败：%s": "Load failed: %s",
+    "读不到插件状态：%s": "Could not read the plugin state: %s",
+    "%s\n\n插件代码在本程序内运行，只导入你信任的来源。":
+        "%s\n\nPlugin code runs inside this app — only install sources you trust.",
+    "已保存 %d 个 PDF 到 %s": "Saved %s PDFs to %s",
+    "编译失败：%s": "Build failed: %s",
+    "自建日程%s": "Your event%s",
+    "校验值文件读取失败（HTTP %d）": "Could not read the checksum file (HTTP %s)",
+    "发布信息读取失败（HTTP %d）": "Could not read the release (HTTP %s)",
+    "下载失败：%s": "Download failed: %s",
+    "下载失败（HTTP %d）": "Download failed (HTTP %s)",
+    "下载不完整（%d / %d 字节）": "Incomplete download (%s / %s bytes)",
+    "AMS：今天 %d 节": "AMS: %s lessons today",
+})
+
+
+_MORE.update({
+    "装好了，但没能启用": "Installed, but it could not be enabled",
+    "下载仓库里的 LaTeX 源码并在本机编译；需要 TeX Live（xelatex）":
+        "Download the LaTeX sources from the repo and build them locally; "
+        "needs TeX Live (xelatex)",
+    "发布里没有校验值清单（SHA256SUMS.txt）":
+        "The release has no checksum file (SHA256SUMS.txt)",
+    # -- 登录窗状态
+    "还在等待 Canvas 登录完成…": "Still waiting for Canvas sign-in…",
+    "会话已拿到但尚未登录成功，请在这个窗口里完成登录…":
+        "The session is here but sign-in is not complete — finish it in this window…",
+    "已到 AMS，但会话还没生效，完成登录后会自动继续…":
+        "Reached AMS, but the session is not active yet — sign-in continues automatically.",
+    "还在等待 AMS 登录完成…": "Still waiting for AMS sign-in…",
+    "ams 复用登录超时，先只保存 Canvas":
+        "AMS reuse timed out — saving the Canvas session only",
+    # -- 文件处理结果
+    "平均": "Average",
+    "已规范化": "Normalised",
+    "（无标题）": "(untitled)",
+    "视频": "Video",
+    "代码": "Code",
+    # -- 日程 / 网络 / 凭据
+    "日程文件读不出来": "The schedule file could not be read",
+    "日程文件内容已损坏": "The schedule file is damaged",
+    "日程文件结构不对": "The schedule file has an unexpected shape",
+    "标题不能为空": "The title cannot be empty",
+    "日期不合法": "Invalid date",
+    "时间不合法": "Invalid time",
+    "结束时间要晚于开始时间": "The end must be later than the start",
+    "无法解析": "cannot be resolved",
+    "没有可用 IP": "no usable IP",
+    "指向非公网地址，已拒绝": "points to a non-public address — refused",
+    "DPAPI 只在 Windows 上可用": "DPAPI is only available on Windows",
+})
+
+_TEMPLATES.update({
+    # -- 启动 / 托盘
+    "启动失败：%s": "Startup failed: %s",
+    "晚星看板没能启动。\n\n%s: %s\n\n诊断文件：%s\n请把诊断文件发给开发者，或稍后重试。":
+        "Vesper Board could not start.\n\n%s: %s\n\nDiagnostics: %s\n"
+        "Send that file to the developer, or try again later.",
+    " · 今天 %d 节课": " · %s classes today",
+    # -- 更新
+    "校验值清单里没有 %s 的 sha256": "The checksum file has no sha256 for %s",
+    "读取发布信息时出错：%s": "Error while reading the release: %s",
+    "发布信息读取失败：%s": "Could not read the release: %s",
+    "发布信息读取失败（HTTP %d）": "Could not read the release (HTTP %s)",
+    "校验值文件读取失败：%s": "Could not read the checksum file: %s",
+    "校验值文件读取失败（HTTP %d）": "Could not read the checksum file (HTTP %s)",
+    "下载目录不可写：%s": "The download folder is not writable: %s",
+    "下载失败（HTTP %d）": "Download failed (HTTP %s)",
+    "下载不完整（%d / %d 字节）": "Incomplete download (%s / %s bytes)",
+    "保存安装包失败：%s": "Could not save the installer: %s",
+    # -- 文件处理
+    "成功 %d": "%s ok", "失败 %d": "%s failed", "跳过 %d": "%s skipped",
+    "执行中断：%s": "Run interrupted: %s",
+    "未知的步骤类型：%s": "Unknown step type: %s",
+    "缩放 %d%%": "Scale %s%%",
+    "不是合法的 JSON：%s": "Not valid JSON: %s",
+    "模式 %s 的步骤不是数组": "Steps of mode %s are not a list",
+    "%s 等 %d 步": "%s and %s more steps",
+    "峰值 → %.1f dB": "Peak → %s dB",
+    "--- 第 %d 页%s ---": "--- Page %s%s ---",
+    "，目标 ≤ %s": ", target ≤ %s",
+    "  等": "  etc.",
+    "替换 %d 处": "%s replacements",
+    "编码 %s → %s": "Encoding %s → %s",
+    # -- 日程
+    "%s，为免覆盖原有日程，这次没有写入":
+        "%s — nothing was written, to avoid overwriting your existing events",
+    "日程数量已达上限（%d 条）": "You have reached the event limit (%s)",
+    "日程数量已达上限（%d 条），先删几条再加":
+        "You have reached the event limit (%s) — delete a few first",
+    # -- 网络 / 凭据 / 设置
+    "系统凭据服务写入失败：%s": "The system credential store refused the write: %s",
+    "设置暂时无法保存：%s": "Settings could not be saved: %s",
+    # -- 时间与提醒
+    "%d 分钟后": "in %s min", "%d 小时后": "in %s h", "%d 天后": "in %s d",
+})
+
+
+_MORE.update({
+    # -- 文件处理：规则与校验
+    "filter 必须是一个对象": "filter must be an object",
+    "step.params 必须是对象": "step.params must be an object",
+    "步骤必须是对象": "Each step must be an object",
+    "规则文件必须是一个对象": "The rule file must be an object",
+    "规则里没有任何步骤": "The rule has no steps",
+    "规则里有重复的步骤 id": "The rule has duplicate step ids",
+    "规则里没有任何模式": "The rule has no modes",
+    "整体响度 -16 LUFS": "Loudness -16 LUFS",
+    " 等": " etc.",
+    # -- 数据层
+    "上课": "In class",
+    "网络不通：": "No network: ",
+    "AMS 登录已失效（请求被重定向到登录页）":
+        "AMS session expired (redirected to the sign-in page)",
+    "AMS 登录已失效（返回的不是 JSON，可能被重定向到登录页）":
+        "AMS session expired (response was not JSON — likely the sign-in page)",
+    "AMS 返回错误": "AMS returned an error",
+    "AMS 返回 ": "AMS returned ",
+    "（已归档）": "(archived)",
+    "Canvas 请求地址不合法": "Invalid Canvas request address",
+    "拒绝向 Canvas 之外的地址发送登录凭据":
+        "Refused to send the Canvas token to another host",
+    "Canvas 重定向次数过多": "Too many Canvas redirects",
+    "Canvas 对写入请求返回了重定向，已拒绝继续携带登录凭据":
+        "Canvas redirected a write request — stopped carrying the token",
+    "Canvas 返回了没有目标地址的重定向": "Canvas redirect without a destination",
+    "Canvas 返回了不安全的重定向，已拒绝携带登录凭据":
+        "Canvas redirected somewhere unsafe — token not sent",
+    "登录已失效，请在设置里重新登录 Canvas":
+        "Session expired — sign in to Canvas again in Settings",
+    "Canvas 返回 ": "Canvas returned ",
+    "课程 ": "Course ",
+    "(未命名作业)": "(untitled assignment)",
+    "(无标题公告)": "(untitled announcement)",
+    "文件 ": "File ",
+    "下载重定向缺少 Location": "Download redirect without a Location header",
+    "下载重定向次数过多": "Too many download redirects",
+    "附件地址不是 https，已拒绝": "Attachment address is not https — refused",
+    "下载失败：HTTP ": "Download failed: HTTP ",
+    "附件大小超过允许的上限，已拒绝下载":
+        "The attachment is larger than allowed — download refused",
+    "附件超过允许的大小，已中止下载":
+        "The attachment exceeded the allowed size — download stopped",
+    "上传": "Upload",
+    "Canvas 未返回上传地址": "Canvas did not return an upload address",
+    "Canvas 返回的上传地址不合法": "Canvas returned an invalid upload address",
+    "Canvas 返回的上传地址不是 https，已拒绝":
+        "Canvas returned a non-https upload address — refused",
+    "对象存储拒绝了上传（签名可能已过期），请重试":
+        "Object storage refused the upload (the signature may have expired) — try again",
+    "上传成功后 Canvas 返回了外部回调地址，已拒绝携带登录凭据访问":
+        "Canvas returned an external callback after the upload — token not sent",
+    "没有选择文件": "No file selected",
+    "所有课程的作业都没拉到：%s": "Could not load assignments for any course: %s",
+    "创建上传失败：%s": "Could not start the upload: %s",
+    "上传确认失败：%s": "Could not confirm the upload: %s",
+    "文件上传失败：%s": "Upload failed: %s",
+    "提交失败：": "Submission failed: ",
+    # -- 主进程状态
+    "提交时出错，详情见日志": "Something went wrong while submitting — see the log",
+    "刷新异常：": "Refresh error: ",
+    "意外错误：": "Unexpected error: ",
+    "尚未设置 Canvas 访问令牌": "No Canvas token yet",
+    "尚未登录 Canvas": "Canvas is not signed in",
+    "尚未登录 AMS": "AMS is not signed in",
+    "AMS: 会话已自动续期": "AMS: session renewed automatically",
+    "AMS: 登录已过期，已自动续期": "AMS: session expired and was renewed",
+    "（沿用上次课表）": "(keeping the previous timetable)",
+    "AMS: 课表已更新": "AMS: timetable updated",
+    "成绩: ": "Grades: ",
+    "公告: ": "Announcements: ",
+    "AMS 通知: ": "AMS notices: ",
+    "AMS 下一节: ": "AMS next lesson: ",
+    "已下载到 ": "Downloaded to ",
+    "已提交：": "Submitted: ",
+    " 个文件）": " files)",
+    # -- 加密
+    "钥匙串写入失败，拒绝把主密钥降级为明文":
+        "The keychain write failed — refusing to fall back to a plaintext key",
+    "钥匙串里没有主密钥，本次不重建密钥":
+        "No master key in the keychain — not generating a new one this time",
+    "钥匙串里的主密钥格式不对": "The keychain key has an unexpected format",
+    "钥匙串里的主密钥长度不对": "The keychain key has an unexpected length",
+    "主密钥长度不对": "The master key has an unexpected length",
+    "主密钥格式与本平台不符，本次不重建密钥":
+        "The master key does not match this platform — not regenerating it",
+    "明文主密钥格式不对": "The plaintext key has an unexpected format",
+    "明文主密钥长度不对": "The plaintext key has an unexpected length",
+    "不是本程序的密文": "Not a ciphertext from this app",
+    "密文校验失败（被改过，或密钥不是这一把）":
+        "The ciphertext failed verification (edited, or a different key)",
+    # -- LaTeX 构建
+    "GitHub 返回了不安全的下载地址": "GitHub returned an unsafe download address",
+    "GitHub 返回了不合法的下载地址": "GitHub returned an invalid download address",
+    "GitHub 返回了不合法的端口": "GitHub returned an invalid port",
+    "正在下载源码…": "Downloading sources…",
+    "仓库不存在，或不是公开仓库（GitHub 返回 404）":
+        "The repository does not exist or is private (GitHub 404)",
+    "GitHub 拒绝访问（可能触发了限流），稍后再试":
+        "GitHub refused the request (rate limit?) — try again later",
+    "源码包超过 200 MB，已停止": "The source archive is over 200 MB — stopped",
+    "GitHub 返回的不是有效的 zip": "GitHub did not return a valid zip",
+    "编译完了，但没有生成 %s.pdf": "The build finished but produced no %s.pdf",
+    "仓库名不合法": "Invalid repository name",
+    "本机没有 xelatex，无法编译。请先安装 TeX Live（Windows）或 MacTeX（macOS），再回来试。":
+        "xelatex is not installed, so nothing can be built. Install TeX Live "
+        "(Windows) or MacTeX (macOS) and try again.",
+    "正在解压源码…": "Extracting sources…",
+    "仓库里没有找到带 \\documentclass 的 .tex 文件":
+        "No .tex file with \\documentclass was found in the repository",
+})
+
+_TEMPLATES.update({
+    "未知的步骤类型：%s": "Unknown step type: %s",
+    "日程数量已达上限（%d 条）": "You have reached the event limit (%s)",
+    "GitHub 把下载重定向到了未授权的主机：%s":
+        "GitHub redirected the download to an unauthorised host: %s",
+    "GitHub 返回 HTTP %d": "GitHub returned HTTP %s",
+    "下载源码失败：%s": "Could not download the sources: %s",
+    "编译 %s 超时（超过 %d 秒）": "Building %s timed out (over %s s)",
+    "正在编译 %s（第 %d 遍）…": "Building %s (pass %s)…",
+    "编译 %s 失败%s": "Could not build %s%s",
+    "读不到生成的 PDF：%s": "Could not read the generated PDF: %s",
+    "生成的文件不是 PDF：%s": "The generated file is not a PDF: %s",
+    "找到 %d 个文档，开始编译…": "Found %s documents — building…",
+    "已生成 %s": "Built %s",
+})
+
+
+_MORE.update({
+    "交：": "Due: ",
+    "[图片] ": "[image] ",
+    # -- 插件：安装与目录
+    "审计日志不可写，已拒绝执行本次写操作":
+        "The audit log is not writable — this write was refused",
+    "写操作必须带一个可执行的 run": "A write must carry an executable run",
+    "没有这张待确认的卡片（可能已取消、已过期或已执行）":
+        "That confirmation card is gone (cancelled, expired or already run)",
+    "这张卡片已过期，请让插件重新提出":
+        "That card has expired — ask the plugin to propose it again",
+    "插件 id 不合法": "Invalid plugin id",
+    "插件源目录不存在": "The plugin source folder does not exist",
+    "完整性记录写不进磁盘，插件不会被加载":
+        "The integrity record could not be written, so the plugin will not load",
+    "插件 id 不一致": "Plugin id does not match",
+    "插件源目录不在随包目录里": "The source folder is not inside the bundled catalog",
+    "目录里的版本并不比已装的新": "The catalog version is not newer than the installed one",
+    "插件目录不在用户插件目录里": "The plugin folder is not inside the user plugin folder",
+    "插件还没有安装，不能更新": "The plugin is not installed, so it cannot be updated",
+    "插件目录正被占用，关掉正在使用它的程序后再试":
+        "The plugin folder is in use — close whatever is using it and try again",
+    "完整性记录写不进磁盘，已回滚到旧版本":
+        "The integrity record could not be written — rolled back to the old version",
+    "完整性记录写不进磁盘，旧版本也没能还原，请卸载后重装":
+        "The integrity record could not be written and the old version could not "
+        "be restored — uninstall and install again",
+    "process 插件由进程宿主加载，不走这条路":
+        "Process plugins are loaded by the process host, not this path",
+    "插件目录里还有清不掉的字节码缓存，拒绝执行":
+        "The plugin folder still has bytecode caches that cannot be removed — refused",
+    "插件目录里有清不掉的字节码缓存（可能指向目录之外），已拒绝加载":
+        "The plugin folder has bytecode caches that cannot be removed (possibly "
+        "pointing outside it) — refused",
+    "没有这个插件的完整性记录（不是从安装界面装的，或记录已丢失）":
+        "No integrity record for this plugin (not installed from the UI, or lost)",
+    "插件文件与安装记录不一致，已拒绝加载":
+        "The plugin files do not match the install record — refused",
+    "process 插件暂不支持：需要独立进程宿主":
+        "Process plugins are not supported yet — they need a separate process host",
+    "read_view 必须返回 dict": "read_view must return a dict",
+    # -- 运行时
+    "API 限流": "API rate limit",
+    "连不上 GitHub：%s": "Could not reach GitHub: %s",
+    "下载地址不是 https，已停止：%s": "The download address is not https — stopped: %s",
+    "下载地址指向了 GitHub 之外的主机（%s），已停止":
+        "The download address points outside GitHub (%s) — stopped",
+    "下载地址的端口看不懂：%s": "The download address has an unreadable port: %s",
+    "下载地址重定向次数太多，已停止": "Too many download redirects — stopped",
+    "下载内容超过上限，已停止": "The download exceeded the limit — stopped",
+    "下载不完整（%d/%d 字节）": "Incomplete download (%s/%s bytes)",
+    "校验清单太大，已停止": "The checksum file is too large — stopped",
+    "压缩包条目太多（%d），已停止": "The archive has too many entries (%s) — stopped",
+    "压缩包里有空文件名": "The archive contains an empty file name",
+    "压缩包里的文件名含 NUL": "An archive entry name contains NUL",
+    "压缩包里有 Windows 保留名：%s": "The archive contains a Windows reserved name: %s",
+    "压缩包里有不安全的路径：%s": "The archive contains an unsafe path: %s",
+    "压缩包里的文件名含冒号：%s": "An archive entry name contains a colon: %s",
+    "压缩包里含符号链接：%s": "The archive contains a symlink: %s",
+    "解压后体积超过上限，已停止": "The extracted size exceeds the limit — stopped",
+    "下载的文件不是有效的 zip：%s": "The download is not a valid zip: %s",
+})
+
+_TEMPLATES.update({
+    "主密钥文件读不出来（%s），本次不重建密钥":
+        "The master key file could not be read (%s) — not regenerating it",
+    "主密钥解不开（%s），本次不重建密钥":
+        "The master key could not be decrypted (%s) — not regenerating it",
+    "明文主密钥读不出来（%s），本次不重建密钥":
+        "The plaintext key could not be read (%s) — not regenerating it",
+    "%s 本次解不开，拒绝用新内容覆盖":
+        "%s could not be decrypted this time — refusing to overwrite it",
+    "%s 正在准备中，请等它完成再试。": "%s is still being prepared — wait for it to finish",
+    "复制运行时失败：%s": "Could not copy the runtime: %s",
+    "%s 没有提供当前系统的版本": "%s has no build for this platform",
+    "%s 已被插件 %s 占用（依赖 id 都是 %s）。请先卸载那个插件，或让两个插件改用不同的 id。":
+        "%s is already used by plugin %s (both depend on %s). Uninstall that "
+        "plugin, or give the two different ids.",
+    "建不了运行时目录：%s": "Could not create the runtime folder: %s",
+    "清单没有为 %s 提供校验摘要，为安全已停止。":
+        "The manifest has no checksum for %s — stopped for safety.",
+    "%s 的下载文件校验不通过（SHA256 不一致），已丢弃，请重试。":
+        "%s failed its checksum (SHA256 mismatch) and was discarded — try again.",
+    "压缩包里没有找到 %s": "%s was not found in the archive",
+    "%s 的文件已经解压，但程序没有回应 %s，看起来不能用。":
+        "%s was extracted but %s does not respond, so it does not look usable.",
+    "准备 %s 失败：%s": "Could not prepare %s: %s",
+    "%s 的最新版本里没有匹配 %s 的文件": "The latest %s release has no asset matching %s",
+    "发布页里没有校验清单（%s），为安全已停止":
+        "The release has no checksum file (%s) — stopped for safety",
+    "找不到 %s 的发布页（仓库名可能变了）":
+        "Could not find the release page for %s (the repo may have been renamed)",
+    "GitHub 返回的内容看不懂：%s": "Could not make sense of GitHub's response: %s",
+    "打不开 %s 的发布页：HTTP %d": "Could not open the release page for %s: HTTP %s",
+    "认不出 %s 的最新版本号": "Could not work out the latest version of %s",
+    "读发布资源失败：%s": "Could not read the release assets: %s",
+    "读发布资源失败：HTTP %d": "Could not read the release assets: HTTP %s",
+    "%s 的发布页里没有可下载的文件": "The %s release has no downloadable files",
+    "校验清单下载失败：%s": "Could not download the checksum file: %s",
+    "校验清单下载失败：HTTP %d": "Could not download the checksum file: HTTP %s",
+    "校验清单里没有 %s 的摘要": "The checksum file has no digest for %s",
+    "文件太大（%.0f MB），已停止": "The file is too large (%s MB) — stopped",
+    "插件 id %r 与宿主数据文件冲突，请换一个":
+        "Plugin id %r collides with a host data file — pick another",
+    "插件没加载：%s": "The plugin is not loaded: %s",
+    "插件 %s 没有实现 read_view": "Plugin %s does not implement read_view",
+    "插件 %s 没有实现 run_command": "Plugin %s does not implement run_command",
+    "找不到入口文件 %s（或 %s）": "Entry file %s (or %s) not found",
+    "入口文件无法加载：%s": "Could not load the entry file: %s",
+    "%s 已经装过了，先卸载再导入": "%s is already installed — uninstall it first",
+    "装不进去：%s": "Could not install: %s",
+    "这个插件的完整性记录没能写下来，它不会被加载（详见日志）":
+        "The integrity record for this plugin could not be written, so it will "
+        "not load (see the log)",
+    "包里有空路径": "The package contains an empty path",
+    "路径里有 NUL 字符": "A path contains a NUL character",
+    "路径里有反斜杠：%s": "A path contains a backslash: %s",
+    "路径里有冒号：%s": "A path contains a colon: %s",
+    "路径是绝对路径：%s": "A path is absolute: %s",
+    "路径里有 .. 或空段：%s": "A path contains .. or an empty segment: %s",
+    "路径里有 Windows 保留名：%s": "A path uses a Windows reserved name: %s",
+    "路径以空格或点结尾：%s": "A path ends with a space or a dot: %s",
+    "目录层数超过 %d：%s": "Too many folder levels: %s",
+    "包里找不到 %s（要么平铺在根上，要么放在唯一一层文件夹里）":
+        "%s was not found in the package (put it at the root, or inside a single folder)",
+    "压缩包有 %d MB，超过上限 %d MB": "The archive is %s MB, over the %s MB limit",
+    "这不是一个能读的 zip：%s": "This is not a readable zip: %s",
+    "压缩包是空的": "The archive is empty",
+    "包里有 %d 个文件，超过上限 %d": "The package has %s files, over the %s limit",
+    "包里有加密条目：%s": "The package contains an encrypted entry: %s",
+    "包里有符号链接：%s": "The package contains a symlink: %s",
+    "解压后超过 %d MB，拒绝导入": "Extracted size is over %s MB — import refused",
+    "包里的路径跑出了目录：%s": "A path in the package escapes the folder: %s",
+    "解出来的包里没有 %s": "The extracted package has no %s",
+    "包里缺少入口文件 %s": "The package is missing its entry file %s",
+    "清单不合法：%s": "Invalid manifest: %s",
+    "解压失败：%s": "Extraction failed: %s",
+    "解压失败：%s%s": "Extraction failed: %s%s",
+    "插件 id 不合法：%r": "Invalid plugin id: %r",
+})
+
+
+_MORE.update({
+    # -- 清单校验（插件的 manifest.toml）
+    "清单必须是一个表": "The manifest must be a table",
+    "requires 必须是数组（[[requires]]）": "requires must be an array ([[requires]])",
+    "requires 里每一项都必须是表": "Each requires entry must be a table",
+    "清单里没有为 %s 提供校验摘要": "The manifest has no checksum for %s",
+    "访问网络：%s": "Reach the network: %s",
+    "使用统一认证登录：%s": "Sign in with the university SSO: %s",
+    "读取该校内域的登录会话：%s": "Read the sign-in session for %s",
+    "执行写操作（每次都要你确认）：%s": "Run write actions (you confirm each one): %s",
+    "读取你选择的文件": "Read the files you pick",
+    # -- 认证
+    "认证服务返回重定向，已拒绝跟随": "The auth service redirected — not followed",
+    "OIDC issuer 必须是 https": "The OIDC issuer must be https",
+    "OIDC issuer 不允许携带用户名/密码": "The OIDC issuer must not carry a username/password",
+    "OIDC issuer 只允许标准 https 端口（443）":
+        "The OIDC issuer must use the standard https port (443)",
+    "OIDC 配置不是对象": "The OIDC configuration is not an object",
+    "OIDC endpoint 不在 issuer 同源下": "The OIDC endpoint is not on the issuer's origin",
+    "没有可用的刷新令牌，请重新登录": "No refresh token — sign in again",
+    "认证服务返回的 expires_in 无法解析": "The auth service returned an unreadable expires_in",
+    "认证服务没有返回 access_token": "The auth service returned no access_token",
+    "未登录或登录已过期": "Not signed in, or the session expired",
+    "OIDC 只允许 GET / POST": "OIDC allows GET / POST only",
+    "path 必须是以 / 开头的相对路径": "path must be a relative path starting with /",
+    "OIDC 接口返回重定向，已拒绝跟随": "The OIDC endpoint redirected — not followed",
+    "登录已过期": "Session expired",
+    "OIDC 接口返回的不是 JSON": "The OIDC endpoint did not return JSON",
+    "未配置服务账号（IAM_SERVICE_CLIENT_ID / IAM_SERVICE_CLIENT_SECRET）":
+        "No service account configured (IAM_SERVICE_CLIENT_ID / IAM_SERVICE_CLIENT_SECRET)",
+    "OIDC 配置里缺 platform 代码": "The OIDC configuration has no platform code",
+    "没有这个认证后端：%s": "No such auth backend: %s",
+    # -- 知识库（Drawer）
+    "没有可用的 Drawer 数据源": "No Drawer data source is available",
+    "Catalog 必须是对象": "The catalog must be an object",
+    "（没有概览）": "(no overview)",
+    "上游仓库没有提供 README。": "The upstream repository has no README.",
+    "上游仓库没有提供 Contributing。": "The upstream repository has no Contributing guide.",
+    "上游仓库没有提供 License。": "The upstream repository has no license.",
+    " · 链接不可用": " · link unavailable",
+    "知识库": "Knowledge base",
+    "插件还没初始化": "The plugin is not initialised yet",
+    "Drawer 暂时不可用；联网后重试": "Drawer is unavailable right now — try again when online",
+    "Drawer 里还没有可显示的条目": "Drawer has nothing to show yet",
+    "（正在使用 search-index 兼容数据）": "(using search-index compatible data)",
+    "图片压到 1 MB 以下": "Compress images under 1 MB",
+    "系统没能打开这个地址，可以手动复制：\n%s":
+        "The system could not open this link — copy it manually://n%s",
+})
+
+_TEMPLATES.update({
+    "%s: 响应超过上限或中途断开": "%s: the response was too large or was cut off",
+    "%s: 不是 JSON": "%s: not JSON",
+    "缓存写入失败：%s": "Could not write the cache: %s",
+    "Drawer 已同步：%d 条资料，来源 %s": "Drawer synced: %s entries from %s",
+    "不支持的 Catalog 版本：%r": "Unsupported catalog version: %r",
+    "Catalog 条目过多（%d）": "Too many catalog entries (%s)",
+    "重复的资源 ID：%s": "Duplicate resource id: %s",
+    "刷新失败：%s": "Refresh failed: %s",
+    "已刷新 %d 条资料": "Refreshed %s entries",
+    # -- 清单校验
+    "%s 不能为空（压缩包内的相对路径）": "%s cannot be empty (a path inside the archive)",
+    "%s 必须是压缩包内的相对路径：%s": "%s must be a relative path inside the archive: %s",
+    "%s 不能包含冒号：%s": "%s cannot contain a colon: %s",
+    "%s 不能包含 ..：%s": "%s cannot contain ..: %s",
+    "requires 的 id 不合法：%r": "Invalid requires id: %r",
+    "requires 的 id 不能以点或空格结尾：%r": "A requires id cannot end with a dot or space: %r",
+    "requires 的 id 重复：%s": "Duplicate requires id: %s",
+    "requires.%s 的 provider 只能是 %s": "requires.%s provider must be %s",
+    "requires.%s 的 repo 必须是 owner/name：%r": "requires.%s repo must be owner/name: %r",
+    "requires.%s 缺少 asset（要下载哪个文件）": "requires.%s has no asset (which file to download)",
+    "requires.%s 的 url 必须是 https 地址": "requires.%s url must be https",
+    "requires.%s 的 probe 参数不合法": "requires.%s has an invalid probe argument",
+    "requires.%s 的平台不受支持：%s": "requires.%s platform is not supported: %s",
+    "requires.%s 的 exclude 只能是文件名模式：%r":
+        "requires.%s exclude must be a file-name pattern: %r",
+    "requires.%s 的 sha256 必须是 64 位十六进制":
+        "requires.%s sha256 must be 64 hex characters",
+    "%s 必须是字符串数组": "%s must be an array of strings",
+    "%s 里的域名不合法：%s": "%s contains an invalid domain: %s",
+    "%s 必须是完整域名（至少两段）：%s": "%s must be a full domain (at least two labels): %s",
+    "%s 不能授权公共后缀 %s（会覆盖整片域名）；请写具体域名，需要精确匹配时用 =%s":
+        "%s cannot grant the public suffix %s (that covers a whole domain); name "
+        "a specific domain, or use =%s for an exact match",
+    "%s 不接受 IP 地址：%s": "%s does not accept IP addresses: %s",
+    "id 不合法：%r（小写字母数字，点/横线/下划线）":
+        "Invalid id: %r (lowercase letters and digits, dots/dashes/underscores)",
+    "id 不能以点或空格结尾：%r": "An id cannot end with a dot or space: %r",
+    "id %r 是宿主保留名，请换一个（建议反向域名）":
+        "The id %r is reserved by the host — pick another (a reversed domain works well)",
+    "api 版本 %r 不受支持（宿主是 %d）": "API version %r is not supported (host is %s)",
+    "kind 只能是 %s": "kind must be %s",
+    "process 插件必须写 entry（可执行文件）": "A process plugin must declare entry (an executable)",
+    "inproc 的 entry 必须是模块名": "An inproc entry must be a module name",
+    "permissions 必须是表": "permissions must be a table",
+    "permissions.files 只能是 none / read": "permissions.files must be none / read",
+    "写动作码不合法：%s": "Invalid write action code: %s",
+    "views 里每一项都必须是表": "Each views entry must be a table",
+    "视图 id 重复或为空：%r": "A view id is duplicated or empty: %r",
+    "视图 %s 的 kind 不受支持：%s": "View %s has an unsupported kind: %s",
+    "视图 %s 的 order 必须是整数": "View %s order must be an integer",
+    "commands 里每一项都必须是表": "Each commands entry must be a table",
+    "命令 id 重复或为空：%r": "A command id is duplicated or empty: %r",
+    "命令 %s 的 keys 必须是字符串数组": "Command %s keys must be an array of strings",
+    "读不了清单 %s：%s": "Could not read the manifest %s: %s",
+    # -- API / 认证
+    "只允许 https：%s": "Only https is allowed: %s",
+    "URL 不允许携带用户名/密码：%s": "A URL must not carry a username/password: %s",
+    "域名不合法：%s": "Invalid domain: %s",
+    "端口不合法：%s": "Invalid port: %s",
+    "只允许标准 https 端口（443）：%s": "Only the standard https port (443) is allowed: %s",
+    "拒绝访问 %s：%s": "Refused to reach %s: %s",
+    "这个插件没有访问 %s 的权限": "This plugin is not allowed to reach %s",
+    "重定向到其他来源已拒绝：%s": "Refused a redirect to another origin: %s",
+    "重定向次数过多": "Too many redirects",
+    "这个插件没有 %s 的认证权限": "This plugin has no auth permission for %s",
+    "这个插件没有声明 oidc:%s": "This plugin does not declare oidc:%s",
+    "这个插件没有声明写动作 %s": "This plugin does not declare the write action %s",
+    "OIDC issuer 端口不合法：%s": "The OIDC issuer has an invalid port: %s",
+    "取 OIDC 配置失败：%s": "Could not fetch the OIDC configuration: %s",
+    "OIDC 配置里没有 %s": "The OIDC configuration has no %s",
+    "认证被拒绝（%s）": "Sign-in was refused (%s)",
+    "换取令牌失败：%s": "Could not exchange the token: %s",
+    "这个 OIDC 路径不允许 POST：%s": "This OIDC path does not allow POST: %s",
+    "OIDC 请求失败：%s": "OIDC request failed: %s",
+    "OIDC 接口返回 %s": "The OIDC endpoint returned %s",
+    "读取账号信息失败：%s": "Could not read the account: %s",
+    "取服务令牌失败：%s": "Could not get a service token: %s",
+    "授权检查失败：%s": "Authorisation check failed: %s",
+    "没有可用于 %s 的会话": "No session available for %s",
+    "压缩包里含符号链接：%s": "The archive contains a symlink: %s",
+    "压缩包条目太多（%d），已停止": "The archive has too many entries (%s) — stopped",
+    "下载的文件不是有效的 zip：%s": "The download is not a valid zip: %s",
+    "下载不完整（%d/%d 字节）": "Incomplete download (%s/%s bytes)",
+    "连不上 GitHub：%s": "Could not reach GitHub: %s",
+    "下载地址不是 https，已停止：%s": "The download address is not https — stopped: %s",
+    "下载地址指向了 GitHub 之外的主机（%s），已停止":
+        "The download address points outside GitHub (%s) — stopped",
+    "下载地址的端口看不懂：%s": "The download address has an unreadable port: %s",
+    "压缩包里有不安全的路径：%s": "The archive contains an unsafe path: %s",
+    "压缩包里的文件名含冒号：%s": "An archive entry name contains a colon: %s",
+    "压缩包里有 Windows 保留名：%s": "The archive contains a Windows reserved name: %s",
+})
+
+# 带参数的词条写进了 `_MORE` 也不要紧：这里统一挪进模板表，
+# 免得以后再把 `%s` 句子写错地方（写错了就只有原文，看着像漏翻）。
+for _key in [k for k in list(_MORE) if _ARGS.search(k)]:
+    _TEMPLATES.setdefault(_key, _MORE.pop(_key))
+
+
+# 地址校验：`%s地址…` 那种写法会让 `%s` 吃到「不接受 IP 地址」里的“地址”，
+# 结果拼出「The 下载 address is 不是 https…」。改成按动作写死两套句子。
+_ADDRESS = {
+    "下载": "download", "上传": "upload",
+}
+for _zh, _en in _ADDRESS.items():
+    _MORE.update({
+        "%s地址不合法" % _zh: "The %s address is invalid" % _en,
+        "%s地址非 https，已拒绝" % _zh: "The %s address is not https — refused" % _en,
+        "%s地址不允许携带用户名/密码" % _zh:
+            "The %s address must not carry a username/password" % _en,
+        "%s地址端口不合法" % _zh: "The %s address has an invalid port" % _en,
+        "%s地址只允许标准 https 端口" % _zh:
+            "The %s address must use the standard https port" % _en,
+        "%s地址缺少主机名" % _zh: "The %s address has no host name" % _en,
+    })
+
+_TEMPLATES.update({
+    "%s地址指向非公网地址，已拒绝：%s": "The address points to a non-public host — refused: %s",
+    "%s 已经装过了": "%s is already installed",
+    "目录层数超过 %d：%s": "Too many folder levels (%s): %s",
+    "%s 不接受 IP 地址：%s": "%s does not accept IP addresses: %s",
+})
+_MORE.update({
+    "Catalog.entries 必须是数组": "Catalog.entries must be an array",
+    "PluginSession 在构造后不可修改：%s": "PluginSession is immutable after construction: %s",
+})
+
+
+_MORE.update({
+    "HostAPI 的权限范围在构造后就固定了，不能改 %r":
+        "HostAPI scopes are fixed at construction and cannot change: %r",
+    "HostAPI 的字段不能删除：%r": "HostAPI fields cannot be deleted: %r",
+    "插件 API 不暴露宿主内部对象 %r；请使用 get()/session_for()/oidc_request()/propose()":
+        "The plugin API does not expose host internals (%r) — use "
+        "get()/session_for()/oidc_request()/propose()",
+    "oidc_request 只支持无 body 的 GET；写操作请走 propose()":
+        "oidc_request only supports bodyless GET — send writes through propose()",
+    "propose 需要一个可调用的执行函数": "propose needs a callable to run",
+})
+
+_TEMPLATES.update({
+    "PluginSession 在构造后不可修改：%s":
+        "PluginSession is immutable after construction: %s",
+    "插件不能直接发 OIDC %s 请求；写操作请走 propose()":
+        "A plugin cannot send OIDC %s requests directly — send writes through propose()",
+})
+
+
+_TEMPLATES.update({
+    "%s地址不合法": "The %s address is invalid",
+    "%s地址非 https，已拒绝": "The %s address is not https — refused",
+    "%s地址不允许携带用户名/密码": "The %s address must not carry a username/password",
+    "%s地址端口不合法": "The %s address has an invalid port",
+    "%s地址只允许标准 https 端口": "The %s address must use the standard https port",
+    "%s地址缺少主机名": "The %s address has no host name",
+})
+
+
+# 再折一次：文件末尾还有几批 `_MORE.update`（HostAPI、地址校验），
+# 它们是在上面那次折叠之后才加进来的，含 `%s` 的句子仍然留在精确表里，
+# 填好参数的句子就永远查不到。
+for _key in [k for k in list(_MORE) if _ARGS.search(k)]:
+    _TEMPLATES.setdefault(_key, _MORE.pop(_key))
+_SORTED_TEMPLATES = None
+
+
+_TEMPLATES.update({
+    "%s地址%s：%s": "The %s address is %s: %s",
+    "%s地址指向非公网地址，已拒绝：%s":
+        "The %s address points to a non-public host — refused: %s",
+})
+
+
+_MORE.update({
+    "下载地址指向非公网地址，已拒绝：%s":
+        "The download address points to a non-public host — refused: %s",
+    "上传地址指向非公网地址，已拒绝：%s":
+        "The upload address points to a non-public host — refused: %s",
+})
+
+
+_MORE.update({
+    # 产品名中英同形：拆段翻译会拼成「Vesper Board · Vesper Board」。
+    "晚星看板 · Vesper Board": "Vesper Board",
+    "网络不通": "No network",
+})
+
+_TEMPLATES.update({
+    "--- 第 %d 页%s ---": "--- Page %s%s ---",
+    "：%s": ": %s",
+})
+
+
+_MORE.update({
+    "所有课程的作业都没拉到": "Could not load assignments for any course",
+})
+
+_TEMPLATES.update({
+    "--- 第 %d 页：%s ---": "--- Page %s: %s ---",
+})

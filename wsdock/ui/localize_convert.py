@@ -705,8 +705,9 @@ PATTERNS: tuple[tuple[str, str], ...] = (
      "processed files stay. Once deleted, those runs can no longer be undone."),
     (r"^记录文件正被占用或没有权限：\n(.*)$",
      "The record file is in use, or not writable:\n%s"),
-    # 兜底：全角括号换半角。放最后，别抢在更具体的规则前面。
-    (r"^(.+)（(.+)）$", "%s (%s)"),
+    # （全角括号的兜底挪去了 `localize._PATTERNS` 的最末尾：它在这里会抢在
+    #  全局表前面，把「发布里没有校验值清单（SHA256SUMS.txt）」改成半角括号
+    #  却没翻译——看着像「改了一半」，而且让精确词条永远命中不了。）
 )
 
 # 「共 5 项：改名 2 · 移动 3」——尾巴是一串「名字 + 数量」，逐段查表

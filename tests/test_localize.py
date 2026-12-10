@@ -99,17 +99,96 @@ def test_main_pages_have_no_chinese_when_english(tmp_path, monkeypatch):
                                 html_url="https://x/1", submitted=False,
                                 graded=False, submission_types=["online_upload"])],
     ))
-    cjk = re.compile(r"[\u4e00-\u9fff]")
     leftovers = set()
     for key in ("today", "courses", "assign", "messages", "plugins", "settings"):
         shell.open_page(key)
         app.processEvents()
-        page = shell._pages[key]
-        for widget in list(page.findChildren(QLabel)) + list(page.findChildren(QAbstractButton)):
-            text = widget.text()
-            if text and cjk.search(text):
-                leftovers.add(text)
+        # 文字、悬停提示、下拉项、占位符、菜单项一起扫：1.3.0 只看了
+        # QLabel 与按钮，恰好漏掉「打开本周课表」这种 tooltip。
+        leftovers |= _chinese(_all_texts(shell._pages[key]))
+    leftovers |= _chinese(_all_texts(shell))
     shell.deleteLater()
+    assert leftovers == set(), leftovers
+
+
+def test_plugin_host_page_and_tour_are_english(app):
+    """Drawer 插件页：标题、分组、详情、下载卡和引导都不许留中文。
+
+    页面是数据回来后才搭的，控件树翻译跑不到这批控件；漏一条就会在英文
+    界面里看到「共 15 项」或中文的引导正文。
+    """
+    from wsdock.settings import Settings
+    from wsdock.ui.shell import PluginHostPage
+    from wsdock.ui.tour import Coach
+
+    class Registry:
+        class Manifest:
+            id = "westlake.drawer"
+
+            class permissions:
+                network = ("drawer.westlakehive.com", "github.com")
+                auth = ()
+
+        def views(self):
+            return [{"plugin": "westlake.drawer", "id": "catalog"}]
+
+        def manifests(self):
+            return [self.Manifest()]
+
+        def is_enabled(self, *args, **kwargs):
+            return True
+
+    i18n.set_language("en")
+    settings = Settings()
+    settings.plugin_tour_seen = True
+    page = PluginHostPage(registry=Registry(), settings=settings)
+    payload = {
+        "subtitle": "共 2 项",
+        "search": "搜索课程、笔记或作者…",
+        "facets": [
+            {"id": "kind", "label": "类型",
+             "options": [{"value": "notes", "label": "笔记"}]},
+            {"id": "subject", "label": "学科",
+             "options": [{"value": "math", "label": "数学"}]},
+            {"id": "course", "label": "所属课程", "depends": ["subject"],
+             "options": [{"value": "calculus", "label": "Calculus"}]},
+        ],
+        "items": [{
+            "title": "Calculus",
+            "subtitle": "2025 Fall · qwerasdasd1",
+            "note": "笔记 · 1 PDF",
+            "facets": {"kind": "notes", "subject": "math",
+                       "course": "calculus"},
+            "detail": {
+                "description": "Single-variable and multivariable calculus.",
+                "fields": [["学科", "数学"], ["所属课程", "Calculus"],
+                           ["学期", "2025 Fall"], ["作者", "qwerasdasd1"],
+                           ["仓库", "qwerasdasd1/Calculus-notes"]],
+                "links": [{"label": "在 GitHub 打开",
+                           "url": "https://github.com/qwerasdasd1/Calculus-notes"}],
+                "notice": "作者、README 等仍在后台读取；稍后点「刷新」查看。",
+                "tabs": [{"label": "概览", "markdown": "（没有概览）"}],
+                "downloads": [{
+                    "label": "PDF v2026.12.05",
+                    "url": "https://drawer.westlakehive.com/api/v1/pdfs/x",
+                    "fallback": "https://github.com/qwerasdasd1/Calculus-notes/x.pdf",
+                    "name": "Calculus - PDF.pdf",
+                }],
+            },
+        }],
+    }
+    page._render_payload("westlake.drawer", "西湖 Drawer 知识库", payload)
+    leftovers = _chinese(_all_texts(page))
+
+    page._select(page._items[0], page._cards[id(page._items[0])])
+    leftovers |= _chinese(_all_texts(page))
+
+    coach = Coach(page, page._tour_steps())
+    leftovers |= _chinese(_all_texts(coach))
+    assert "Westlake Drawer Knowledge" in page.title.text()
+    coach.deleteLater()
+    page.deleteLater()
+
     assert leftovers == set(), leftovers
 
 
@@ -248,12 +327,18 @@ def test_file_tools_page_is_english_all_the_way_down(tmp_path, monkeypatch, app)
         page.deleteLater()
 
 
-def test_no_chinese_string_in_the_page_source_goes_untranslated():
-    """源码里每个中文字面量都得翻得出来——加新文案时忘了补表，这条先红。
+def test_every_ui_string_has_an_english_entry():
+    """整个 `wsdock/` 与 `main.py` 里每个中文字面量都得翻得出来。
 
-    只扫界面文件（`pages/convert.py`）。`convert/model.py` 里的步骤名、模板名、
-    摘要由上面那条整页用例覆盖：菜单和对话框会把它们全渲染一遍。
-    日志里的文字不算——用户看不到，翻了也没用。
+    以前只扫 `pages/convert.py`，所以主窗口的托盘、气泡、登录窗、插件中心
+    漏了一大片；1.3.1 起改成全量扫，非界面模块（网络层、加密层）也算在内——
+    它们的报错会原样出现在界面和对话框里。
+
+    跳过三类：
+    - `wsdock/timefmt.py`、`wsdock/skins.py`：自己按 `i18n.LANG` 分支，中文
+      只给中文界面用，且都带着英文副本；
+    - 日志与调试输出（`log.*` / `_log` / `print` / `_boot_mark`）；
+    - 正则字面量（含 `[^` 或以 `^` 开头），它们不是文案。
     """
     import ast
 
@@ -262,45 +347,64 @@ def test_no_chinese_string_in_the_page_source_goes_untranslated():
     from wsdock.ui.localize import translate
 
     QCoreApplication.instance() or QCoreApplication([])
-    path = Path(__file__).resolve().parent.parent / "wsdock/ui/pages/convert.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    parent = {child: node for node in ast.walk(tree)
-              for child in ast.iter_child_nodes(node)}
-
-    def is_docstring(node) -> bool:
-        holder = parent.get(node)
-        while holder is not None and not isinstance(
-                holder, (ast.Module, ast.ClassDef, ast.FunctionDef)):
-            holder = parent.get(holder)
-        body = getattr(holder, "body", [])
-        return bool(body) and body[0] is parent.get(node)
-
-    def in_log_call(node) -> bool:
-        holder = parent.get(node)
-        while holder is not None and not isinstance(holder, ast.Call):
-            holder = parent.get(holder)
-        func = getattr(holder, "func", None)
-        return getattr(func, "attr", "") in (
-            "debug", "info", "warning", "error", "exception")
+    root = Path(__file__).resolve().parent.parent
+    skip_files = {"localize.py", "localize_convert.py", "i18n.py",
+                  "timefmt.py", "skins.py"}
+    paths = [root / "main.py"] + sorted((root / "wsdock").rglob("*.py"))
+    paths = [path for path in paths
+             if path.name not in skip_files and "__pycache__" not in path.parts]
 
     spec = re.compile(r"%[-+ #0]*[\d.]*[sdifrxXeEgG]")
     sample = {"s": "1", "d": "1", "i": "1", "f": "1.0", "r": "1", "x": "1",
               "X": "1", "e": "1.0", "E": "1.0", "g": "1.0", "G": "1.0"}
 
     def filled(template: str) -> str:
-        """把 %d / %s 换成样本值：字面量本身带格式符，翻的是填好之后的句子。"""
         return spec.sub(lambda m: sample[m.group(0)[-1]],
                         template.replace("%%", "%"))
 
+    # 「西」是院徽上的那个字，属于图形而不是文案，中英文界面都画它。
+    allowed = {"西"}
+
+    def looks_like_regex(text: str) -> bool:
+        return "[^" in text or text.startswith("^") or text.endswith("$")
+    # `_finish(message)` 只把 message 写进日志，不显示给用户。
+    log_funcs = ("debug", "info", "warning", "error", "exception",
+                 "_log", "print", "_boot_mark", "trace", "_finish")
+
     i18n.set_language("en")
-    missed = []
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
-            continue
-        if not CJK.search(node.value) or is_docstring(node) or in_log_call(node):
-            continue
-        if CJK.search(translate(filled(node.value))):
-            missed.append(node.value)
+    missed: list[str] = []
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        parent = {child: node for node in ast.walk(tree)
+                  for child in ast.iter_child_nodes(node)}
+
+        def is_docstring(node) -> bool:
+            holder = parent.get(node)
+            while holder is not None and not isinstance(
+                    holder, (ast.Module, ast.ClassDef, ast.FunctionDef)):
+                holder = parent.get(holder)
+            body = getattr(holder, "body", [])
+            return bool(body) and body[0] is parent.get(node)
+
+        def in_log_call(node) -> bool:
+            holder = parent.get(node)
+            while holder is not None and not isinstance(holder, ast.Call):
+                holder = parent.get(holder)
+            func = getattr(holder, "func", None)
+            name = getattr(func, "attr", "") or getattr(func, "id", "")
+            return name in log_funcs
+
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)):
+                continue
+            text = node.value
+            if not CJK.search(text) or is_docstring(node) or in_log_call(node):
+                continue
+            if looks_like_regex(text) or text in allowed:
+                continue
+            if CJK.search(translate(filled(text))):
+                missed.append("%s:%d %s" % (path.name, node.lineno, text))
     assert missed == [], missed
 
 
