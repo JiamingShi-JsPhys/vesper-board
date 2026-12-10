@@ -25,8 +25,10 @@ import logging
 
 log = logging.getLogger("wsdock.update_sign")
 
-# 32 字节 Ed25519 公钥的 base64（1.1.0-beta.8 起启用）。
-UPDATE_PUBKEY = "d3o9a2BMxSinA7cL/ctefFn7DJCqtryROkYbrA+GbbM="
+# 32 字节 Ed25519 公钥的 base64（1.1.0-beta.8 起启用；1.3.3 换钥：
+# 原私钥在另一台发版机上，本机拿不到，经用户确认换信任根。1.3.2 及
+# 更早版本的「应用内检查更新」会拒绝新签名，需手动装一次 1.3.3）。
+UPDATE_PUBKEY = "bqKMTguLVWT67uVcIG5sGzro6UUJqW5htXspGPMNs5g="
 
 _SIGNATURE_BYTES = 64
 
