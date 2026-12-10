@@ -169,6 +169,7 @@ class Worker(QThread):
         snap.assignments = canvas["assignments"]
         snap.canvas_ok = canvas["ok"]
         snap.canvas_error = canvas["error"]
+        snap.canvas_partial = canvas.get("canvas_partial") or []
         snap.user_name = canvas["user_name"]
         snap.grades = canvas["grades"]
 
@@ -204,6 +205,15 @@ class Worker(QThread):
             result["client"] = client
             result["assignments"] = client.assignments()
             result["ok"] = True
+            # assignments() 只在全部课程都失败时才抛异常；部分失败会带着
+            # 成功的数据回来——不在这里消费 last_errors，用户就会看着
+            # 正常的界面错过另一门课的作业（code review P1）。
+            partial = list(getattr(client, "last_errors", []) or [])
+            result["canvas_partial"] = partial
+            if partial:
+                self.log.emit("作业: %d 门课程未加载" % len(partial))
+                for item in partial:
+                    self.log.emit("  %s" % item)
             result["user_name"] = client.self_name()
             try:
                 result["grades"] = client.grades()

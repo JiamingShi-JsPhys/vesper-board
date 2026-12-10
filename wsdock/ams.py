@@ -43,9 +43,15 @@ def _to_dt(text: str | None) -> datetime | None:
         except ValueError:
             continue
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if parsed.tzinfo is not None:
+        # 业务链路（排序、与 datetime.now() 比较）统一用本地 naive
+        # datetime——aware/naive 混比会抛 TypeError，让整个课表刷新失败。
+        # 在解析边界归一，而不是在每个比较点临时补。
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed
 
 
 def clean_location(address: str | None) -> str:

@@ -1954,6 +1954,8 @@ class Shell(QWidget):
         self.plugin_page.notice.connect(self.toast)
         self.plugin_page.load_finished.connect(self._on_plugin_loaded)
         self.plugin_page.load_started.connect(self._on_plugin_reload)
+        self.settings_page.language_changed.connect(
+            lambda _code: self._on_language_switched())
         self.convert = ConvertPage(self.registry, self._settings)
         self.ai_chat = AiChatPage(self.registry, self._settings)
         self.ai_chat.open_settings.connect(
@@ -2142,6 +2144,15 @@ class Shell(QWidget):
     def _hide_toast(self) -> None:
         if self._toast is not None:
             self._toast.hide()
+
+    def _on_language_switched(self) -> None:
+        """切语言：静态文案重译之外，数据行（成绩/列表）也按新语言重建——
+        不刷新的话旧卡片会一直挂着旧语言（用户实测：「成绩」残留）。"""
+        localize_widget(self)
+        self.convert.refresh_language()
+        self.courses.refresh_language()
+        if self._snapshot is not None:
+            self.apply_snapshot(self._snapshot)
 
     def _on_settings_changed(self) -> None:
         # 不在这里落盘：设置页自己有 250ms 防抖保存，Dock 也会在大约 400ms
@@ -2365,6 +2376,11 @@ class Shell(QWidget):
         # 消息角标用「未读数」而不是通知总数：全部读过之后角标应该消失。
         self.sidebar.set_badges(pending, self.messages.unread_count("all"))
         self.set_auth(view.canvas_ok, view.ams_ok)
+        # 部分课程加载失败：canvas_ok 仍是 True，但用户必须知道少了东西
+        if getattr(view, "canvas_partial", None):
+            self.toast("部分课程作业未加载（%d 门）：%s"
+                       % (len(view.canvas_partial),
+                          "；".join(view.canvas_partial[:2])))
         self._index = self._build_index(view)
         localize_widget(self)          # 动态内容（列表/角标/分数）也要翻译
 

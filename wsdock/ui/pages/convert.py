@@ -316,6 +316,11 @@ _FIELD_QSS = (
     " border-color: __INK30__; }"
     "QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {"
     " border-color: __ACCENT__; }"
+    # 弹层不跟系统主题走就会在亮色页面上开出暗色菜单（真实事故）：
+    # 显式样式化 QAbstractItemView，跟页面主题保持一致。
+    "QComboBox QAbstractItemView {"
+    " background: __CARD__; color: __TEXT__; border: 1px solid __INK18__;"
+    " selection-background-color: __ACCENT__; selection-color: white; }"
 )
 
 
@@ -1623,10 +1628,10 @@ class _Coach(QWidget):
         self._count = _muted("", 9)
         foot.addWidget(self._count)
         foot.addStretch(1)
-        self._prev = _ghost("上一步", "回到上一条")
+        self._prev = _ghost(translate("上一步"), translate("回到上一条"))
         self._prev.clicked.connect(lambda: self._go(-1))
         foot.addWidget(self._prev)
-        self._skip = _ghost("不再显示", "以后不再自动出现")
+        self._skip = _ghost(translate("不再显示"), translate("以后不再自动出现"))
         self._skip.clicked.connect(self._finish)
         foot.addWidget(self._skip)
         self._next = QPushButton("下一步")
@@ -1718,6 +1723,13 @@ class _Coach(QWidget):
         self._body.setFixedWidth(self._card.width() - 32)
         self._count.setText(translate("第 %d / %d 步")
                             % (self._index + 1, len(self._steps)))
+        # 按钮也要跟渲染走：引导浮层是页面打开后才创建的，创建之后
+        # 全局 localize 扫描不会再经过这里（上一步/不再显示曾因此
+        # 在英文界面残留中文）。
+        self._prev.setText(translate("上一步"))
+        self._prev.setToolTip(translate("回到上一条"))
+        self._skip.setText(translate("不再显示"))
+        self._skip.setToolTip(translate("以后不再自动出现"))
         last = self._index == len(self._steps) - 1
         self._next.setText(translate("知道了" if last else "下一步"))
         self._prev.setEnabled(self._index > 0)

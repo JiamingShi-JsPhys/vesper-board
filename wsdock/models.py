@@ -145,6 +145,9 @@ class Snapshot:
     updated_at: Optional[datetime] = None
     canvas_ok: bool = False
     canvas_error: str = ""
+    # 部分课程作业加载失败时的明细（全部失败走 canvas_error）：
+    # 不进这里，用户就会看着正常的界面错过另一门课的作业。
+    canvas_partial: list[str] = field(default_factory=list)
     user_name: str = ""
     ams_ok: bool = False
     ams_error: str = ""

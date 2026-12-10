@@ -259,8 +259,35 @@ class CanvasClient:
         try:
             yield session
         finally:
+            # 并发请求期间服务端可能通过 Set-Cookie 轮换登录态
+            # （_csrf_token / log_session_id）：不合并回主 Session，
+            # 线程隔离反而会把新的登录态隔离丢掉。
+            self._merge_pool_cookies(session)
             self._pool_session.session = None
             session.close()
+
+    def _merge_pool_cookies(self, session) -> None:
+        """把池线程 Session 里的 cookie 合并回主 Session。
+
+        同 (name, path, domain) 的旧值先删再放（Set-Cookie 的轮换语义是
+        覆盖）；整只 Cookie 对象搬过去，domain/path/secure 等属性原样
+        保留——用 `.set()` 重建会丢掉这些属性。
+        """
+        host = urlsplit(self.base).hostname or ""
+        main_jar = self.session.cookies
+        for cookie in list(session.cookies):
+            domain = (cookie.domain or "").lstrip(".").lower()
+            if host and not in_domain(domain, host):
+                continue
+            for stale in [c for c in main_jar
+                          if c.name == cookie.name
+                          and (c.path or "/") == (cookie.path or "/")
+                          and (c.domain or "").lstrip(".").lower() == domain]:
+                try:
+                    main_jar.clear(stale.domain, stale.path, stale.name)
+                except KeyError:
+                    pass
+            main_jar.set_cookie(cookie)
 
     def _active_session(self):
         return getattr(self._pool_session, "session", None) or self.session
