@@ -1,16 +1,16 @@
 id = "westlake.drawer"
 name = "西湖 Drawer 知识库"
-version = "0.5.0"
+version = "0.6.4"
 api = 1
 kind = "inproc"
 entry = "westlake_drawer"
 
-description = "Westlake Drawer 的课程、笔记与学习路径：搜索、分类、作者/Star，可本地编译 PDF。"
+description = "Westlake Drawer 的课程、笔记与工具：多级筛选、检索、作者/Star，PDF 直接下载。"
 activation = ["onStartup", "onView:catalog"]
 
 [permissions]
-network = ["westlake-drawer.github.io", "github.com",
-           "raw.githubusercontent.com"]
+network = ["drawer.westlakehive.com", "westlake-drawer.github.io",
+           "github.com", "raw.githubusercontent.com"]
 auth = []
 write = []
 files = "none"

@@ -88,13 +88,17 @@ def read_view(view_id: str) -> dict:  # 每个 view 都要能读
         ],
         "items": [
             {"title": "量子力学", "subtitle": "物理 · 量子力学 · 薛杰特",
-             "note": "笔记 · ★ 3", "badge": "笔记",
-             "url": "https://westlake-drawer.github.io/notes/physics/",
-             "facets": {"kind": "notes", "subject": "physics"},
+             "note": "笔记 · 2 PDF · ★ 3", "badge": "笔记",
+             "url": "https://drawer.westlakehive.com/notes/physics/",
+             "facets": {"kind": "notes", "subject": "physics",
+                        "course": "quantum-mechanics"},
              "search": "Physics Quantum Mechanics JieteXue",
              "detail": {
                  "description": "个人学习笔记。",
                  "fields": [["作者", "薛杰特"], ["仓库", "JieteXue/notes"]],
+                 "downloads": [{"label": "PDF v1.0",
+                                "url": "https://github.com/JieteXue/notes/releases/download/v1/notes.pdf",
+                                "name": "量子力学 - PDF v1.0.pdf"}],
                  "links": [{"label": "在 GitHub 打开",
                             "url": "https://github.com/JieteXue/notes"}],
                  "compile": {"repo": "JieteXue/notes", "name": "量子力学"},
@@ -120,14 +124,33 @@ def run_command(command_id: str):     # 可选
 
 * `detail.description`、`detail.fields`（`[标签, 值]` 列表）和
   `detail.links`（`{"label", "url"}`，只放 https 且域名在清单里）；
-* `detail.compile = {"repo": "owner/name"}` 时显示「编译 PDF」：下载该
-  GitHub 仓库默认分支的源码，用本机 `xelatex` 编译带 `\documentclass` 的
-  `.tex`，把成品存到用户选的目录。需要 TeX Live / MacTeX；仓库必须公开，
-  私有仓库会返回 404。宿主只接受 `owner/name` 并自行拼接下载地址，插件给不了
-  任意 URL；编译以 `-no-shell-escape` 运行，并限制读写范围。TeX 不是沙箱，
-  只编译可信仓库。
+* `detail.downloads = [{"label": "PDF v1.0", "url": "https://github.com/…pdf",
+  "fallback": "https://…/mirror.pdf", "name": "量子力学 - PDF v1.0.pdf"}]`
+  时显示「下载」按钮：宿主把文件流式写到用户选的路径（默认下载目录），带进度条
+  和取消，先写 `.part` 再原子替换。`fallback` 可选，主地址失败（HTTP 错误、
+  断流、不是 PDF）时再试它一次。地址必须是 https、443、无 userinfo，且主机在
+  `permissions.network` 里；
+  重定向逐跳校验，跨域只允许 GitHub release 的资源主机
+  （`release-assets.githubusercontent.com` / `objects.githubusercontent.com`）。
+  下载量上限 256 MB；`Content-Length` 与实收字节不一致、或内容不是 PDF 时
+  判失败，不会留下半截文件。插件拿不到文件名之外的任何路径控制权。
+* `detail.compile = {"repo": "owner/name"}` 的旧字段仍然会被解析，但插件页
+  已经不再显示「编译 PDF」入口：下载源码并跑 `xelatex` 这条路依赖本机环境、
+  失败面太大，留给独立的转换工具处理。
 * `note` 是列表右侧的短标签（类型、Star 等）；`stars` 是数字，宿主会把它与
   `badge` 组合成 `笔记 · ★ 3`。
+
+**多级筛选**：`facets` 里的某一项可以写 `"depends": ["subject"]`，宿主会在
+上一级选择变化后按剩余条目重算这一级的选项（选了学科，课程下拉只剩该学科的
+课程；当前值不在了就回到「全部」）。选项只受「除自己以外」的选择影响，所以
+不会因为当前选中的课程把列表缩成一项。插件侧只需要在每项的 `facets` 里给出
+对应字段（如 `{"subject": "physics", "course": "quantum-mechanics"}`）。
+
+**首次进入的讲解**：宿主会在第一次打开插件页时自动盖一层蒙版，按「工具条 →
+列表 → 详情 → 下载入口」走一遍；看过记在 `settings.json` 的
+`plugin_tour_seen`，之后可以用工具条上的「用法」再打开。插件不需要为它做
+任何事——讲解指向的是宿主自己的控件。
+
 
 ### HostAPI（全部能力）
 
@@ -151,6 +174,12 @@ def run_command(command_id: str):     # 可选
 **域名写法**：`example.com` 匹配自己和子域；`=canvas.example.com` 只匹配
 精确主机。公共后缀（`cn`、`edu.cn`、`co.uk`）不允许作为授权值，IP 字面量也
 不允许。所有请求只走 443，重定向必须保持同源（scheme + host + port）。
+
+插件声明的域名还必须**解析到公网地址**：白名单只约束域名，不约束它的 A 记录，
+否则「声明自己的域名、再把它指到 192.168.1.1」就能让宿主当内网探测器。宿主
+自己的第一方校内服务是例外——目前只有 `drawer.westlakehive.com`（校园网 10.x），
+名单写死在 `wsdock/hub/api.py` 的 `LAN_HOSTS`，插件清单里加不进来。`detail.downloads`
+的重定向跨域也只放行 GitHub release 的资源主机。
 
 第三方插件默认**不启用**：安装后需要在插件卡片上点「启用」并再次确认——inproc
 插件与宿主同进程，权限 API 不是安全沙箱；只装你信任的插件。

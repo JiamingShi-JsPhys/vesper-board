@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from ..i18n import t
 from ..models import Assignment, Attachment, CourseGrade, Lesson, Notice
 from . import theme
+from .localize import translate
 
 from ..timefmt import WEEKDAYS, fmt_day, fmt_relative, fmt_time, to_local  # noqa: F401
 
@@ -606,7 +607,7 @@ class EmptyState(QWidget):
             " border-radius: 23px; color: __MUTED__;")
         layout.addWidget(mark, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        title = QLabel(headline)
+        title = QLabel(translate(headline))
         # 提示文本常常来自插件（加载错误、清单里的名字），是未受信内容。
         # AutoText 会把它当 HTML 渲染，一个 `<img src=…>` 就能探本地文件。
         title.setTextFormat(Qt.TextFormat.PlainText)
@@ -617,7 +618,7 @@ class EmptyState(QWidget):
         layout.addWidget(title)
 
         if hint:
-            body = QLabel(hint)
+            body = QLabel(translate(hint))
             body.setTextFormat(Qt.TextFormat.PlainText)
             body.setFont(theme.font(8))
             body.setWordWrap(True)

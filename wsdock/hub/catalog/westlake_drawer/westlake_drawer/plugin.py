@@ -1,13 +1,14 @@
 """Westlake Drawer 知识库插件。
 
 只读、离线优先：缓存由宿主加密 KV 管理；首次打开没有缓存时才访问
-``westlake-drawer.github.io``。不持有任何认证凭据，不需要文件权限。
+``drawer.westlakehive.com``（旧静态站作为兜底）。不持有任何认证凭据，
+不需要文件权限。
 
 视图返回的是「列表 + 详情 + 分类」的结构：
 
-* 每项带 ``detail``（描述、字段、链接、编译配置），宿主点开卡片后展示；
-* 每项带 ``facets``，宿主据此做类型/学科筛选；
-* ``note`` 里带作者与 Star（Star 由 GitHub 仓库页抓取并缓存）。
+* 每项带 ``detail``（描述、字段、链接、PDF 下载、编译配置），宿主点开卡片后展示；
+* 每项带 ``facets``，宿主据此做类型/学科/课程的逐级筛选；
+* ``note`` 里带 PDF 数量、作者与 Star（Star 由 GitHub 仓库页抓取并缓存）。
 """
 
 from __future__ import annotations
@@ -34,6 +35,10 @@ _KIND_LABEL = {
     "path": "学习路径",
 }
 _BAD_SLUG = re.compile(r"[^0-9a-z一-鿿-]+")
+_TERM = re.compile(
+    r"^(\d{4})-(fall|spring|summer|winter)"
+    r"(?:-(\d{4})-(fall|spring|summer|winter))?$", re.I)
+
 _SUBJECT_ZH = {
     "mathematics": "数学", "physics": "物理", "chemistry": "化学",
     "biology": "生物", "computer science": "计算机科学",
@@ -69,6 +74,20 @@ def _subject_label(label: str) -> str:
     return _SUBJECT_ZH.get((label or "").strip().lower(), label)
 
 
+def _format_term(term: str) -> str:
+    """``2025-fall-2026-spring`` → ``2025 Fall – 2026 Spring``，与站点一致。"""
+    probe = (term or "").strip()
+    match = _TERM.match(probe)
+    if not match:
+        if probe.lower() == "undated":
+            return "Undated"
+        return probe
+    first = "%s %s" % (match.group(1), match.group(2).capitalize())
+    if match.group(3):
+        return "%s – %s %s" % (first, match.group(3), match.group(4).capitalize())
+    return first
+
+
 def _slugify(text: str) -> str:
     probe = (text or "").strip().lower().replace(" ", "-").replace("_", "-")
     probe = _BAD_SLUG.sub("-", probe).strip("-")
@@ -84,9 +103,36 @@ def _subject_slugs(cat: Catalog) -> dict[str, str]:
     # 旧版 search-index 没有 subjects 数组，从条目里的学科名补出来。
     for entry in cat.entries:
         label = (entry.subject or "").strip()
-        if label:
+        if not label:
+            continue
+        if entry.subject_slug:
+            out.setdefault(label.lower(), entry.subject_slug)
+        else:
             out.setdefault(label.lower(), _slugify(label))
     return out
+
+
+def _pdf_name(entry: Entry, label: str) -> str:
+    stem = "%s - %s" % (entry.title, label or "PDF")
+    return stem[:110].rstrip(" .") + ".pdf"
+
+
+def _downloads(entry: Entry) -> list[dict]:
+    """笔记集自带的 PDF：站内镜像优先（校园网内快），GitHub 原文兜底。"""
+    out: list[dict] = []
+    for pdf in entry.pdfs:
+        if pdf.status and pdf.status != "ready":
+            continue
+        mirror = pdf.absolute_preview
+        if not mirror and not pdf.url:
+            continue
+        out.append({
+            "label": pdf.label,
+            "url": mirror or pdf.url,
+            "fallback": pdf.url if mirror else "",
+            "name": _pdf_name(entry, pdf.label),
+        })
+    return out[:8]
 
 
 def _entry_item(entry: Entry, info_map: dict[str, dict],
@@ -98,33 +144,48 @@ def _entry_item(entry: Entry, info_map: dict[str, dict],
     stars_count = info.get("stars") if repo else None
 
     subject_label = _subject_label(entry.subject)
-    course = (entry.course or "").strip()
-    if course.casefold() == (entry.title or "").strip().casefold():
+    subject_slug = (entry.subject_slug
+                    or subject_slugs.get((entry.subject or "").strip().lower(), ""))
+    course_title = (entry.course or "").strip()
+    if entry.kind and entry.kind != "notes":
+        # 工具不是课程资源，站点也只把它们挂在「Tools」下面。
+        course_title = ""
+    course_slug = (entry.course_slug
+                   or (_slugify(course_title) if course_title else ""))
+    course = course_title
+    if course and course.casefold() == (entry.title or "").strip().casefold():
         course = ""                     # 标题已经写了课程名，副标题不再重复
-    bits = [subject_label, course, author]
+    term = _format_term(entry.term)
+    # 副标题按 Drawer 的字段顺序：学期 · 作者；学科由分组标题承担，不再重复。
+    if entry.kind == "notes":
+        bits = [course, term, author]
+    else:
+        bits = [entry.description, author]
     subtitle = " · ".join(dict.fromkeys(bit for bit in bits if bit))
     subtitle = subtitle or entry.description or repo
 
     note_bits = [kind_label]
+    ready = [pdf for pdf in entry.pdfs
+             if not pdf.status or pdf.status == "ready"]
+    if ready:
+        note_bits.append("%d PDF" % len(ready))
     if stars_count is not None:
         note_bits.append("★ %d" % stars_count)
     note = " · ".join(note_bits)
 
     fields: list[list[str]] = []
+    if subject_label:
+        fields.append(["学科", subject_label])
+    if course:
+        fields.append(["所属课程", course])
+    if term:
+        fields.append(["学期", term])
     if author:
         fields.append(["作者", author])
     if stars_count is not None:
         fields.append(["Star", str(stars_count)])
     if repo:
         fields.append(["仓库", repo])
-    if subject_label:
-        fields.append(["学科", subject_label])
-    if course:
-        fields.append(["课程", course])
-    if entry.term:
-        fields.append(["学期", entry.term])
-    if entry.path:
-        fields.append(["路径", entry.path])
 
     drawer_url = resolver.external_url(entry.url)
     links = []
@@ -162,6 +223,9 @@ def _entry_item(entry: Entry, info_map: dict[str, dict],
         "fields": fields,
         "links": links,
     }
+    downloads = _downloads(entry)
+    if downloads:
+        detail["downloads"] = downloads
     if tabs:
         detail["tabs"] = tabs
     if entry.kind == "notes":
@@ -171,9 +235,6 @@ def _entry_item(entry: Entry, info_map: dict[str, dict],
         elif info.get("repoOk") is False:
             detail["notice"] = (
                 "这个仓库不是公开仓库，README / Contributing / License 无法读取。")
-    if entry.kind == "notes" and _repo_ok(repo):
-        # 笔记仓库大多只提交 LaTeX 源码；宿主据此下载源码并在本机编译 PDF。
-        detail["compile"] = {"repo": repo, "name": entry.title}
 
     item = {
         "title": entry.title,
@@ -184,11 +245,12 @@ def _entry_item(entry: Entry, info_map: dict[str, dict],
         "url": drawer_url,
         "detail": detail,
         "search": " ".join(bit for bit in (
-            entry.title, entry.subject, entry.course, entry.description,
-            repo, author) if bit),
+            entry.title, entry.subject, entry.course, term, entry.description,
+            entry.description_zh, repo, author) if bit),
         "facets": {
             "kind": entry.kind or "other",
-            "subject": subject_slugs.get(entry.subject.strip().lower(), ""),
+            "subject": subject_slug,
+            "course": course_slug,
         },
     }
     if not drawer_url:
@@ -255,24 +317,42 @@ def _facets(cat: Catalog, items: list[dict]) -> list[dict]:
     kind_options = [{"value": kind,
                      "label": _KIND_LABEL.get(kind, kind)}
                     for kind in kinds]
-    if cat.subjects:
-        subject_options = [{"value": subject.slug,
-                            "label": subject.label_zh or subject.label}
-                           for subject in cat.subjects]
-    else:
-        labels: dict[str, str] = {}
-        for entry in cat.entries:
-            label = (entry.subject or "").strip()
-            if label:
-                labels.setdefault(label.lower(), label)
-        subject_options = [{"value": _slugify(label),
-                            "label": _subject_label(label)}
-                           for _, label in sorted(labels.items(),
-                                                  key=lambda pair: pair[1])]
-    return [
+    # 学科选项按条目实际使用的 slug 生成：平台给了 subjectSlug 时，按学科名
+    # slugify 会得到 mathematics，而条目里是 math，选中就变成 0 条。
+    labels_by_slug = {subject.slug: (subject.label_zh or subject.label)
+                      for subject in cat.subjects}
+    subjects_seen: dict[str, str] = {}
+    for entry in cat.entries:
+        label = (entry.subject or "").strip()
+        slug = entry.subject_slug or (_slugify(label) if label else "")
+        if not slug:
+            continue
+        subjects_seen.setdefault(
+            slug, labels_by_slug.get(slug) or _subject_label(label) or slug)
+    subject_options = [{"value": slug, "label": title}
+                       for slug, title in sorted(subjects_seen.items(),
+                                                 key=lambda pair: pair[1])]
+    # 课程是第二层：选了学科之后，宿主按 depends 只留下该学科的课程。
+    courses: dict[str, str] = {}
+    for entry in cat.entries:
+        if entry.kind and entry.kind != "notes":
+            continue
+        title = (entry.course or "").strip()
+        if not title:
+            continue
+        slug = entry.course_slug or _slugify(title)
+        courses.setdefault(slug, title)
+    course_options = [{"value": slug, "label": title}
+                      for slug, title in sorted(courses.items(),
+                                                key=lambda pair: pair[1])]
+    facets = [
         {"id": "kind", "label": "类型", "options": kind_options},
         {"id": "subject", "label": "学科", "options": subject_options},
     ]
+    if course_options:
+        facets.append({"id": "course", "label": "所属课程",
+                       "options": course_options, "depends": ["subject"]})
+    return facets
 
 
 def read_view(view_id: str) -> dict:
@@ -303,7 +383,7 @@ def read_view(view_id: str) -> dict:
     if not items:
         empty = "Drawer 里还没有可显示的条目"
         if cat.legacy:
-            empty += "（正在使用 search-index 兼容数据）"
+            empty += " · 正在使用 search-index 兼容数据"
         return {"title": title, "kind": "list", "items": [], "empty": empty}
     facets = _facets(cat, items) if view_id == "catalog" else []
     return {

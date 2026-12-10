@@ -16,13 +16,24 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
-BASE_URL = "https://westlake-drawer.github.io"
+BASE_URL = "https://drawer.westlakehive.com"
 MAX_ENTRIES = 5000
 MAX_TEXT = 4000
 MAX_PATH = 500
 
-_BAD_CHARS = re.compile(r"[\x00-\x1f\x7f]")
-_CONTROL = re.compile(r"[\r\n\t]")
+# PDF 只允许来自 GitHub 的发布资源：站点接口给的是这几类主机。
+_PDF_HOSTS = frozenset({
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+})
+
+
+_BAD_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# C0/C1、行内换行和双向控制字符：标题/描述里出现它们会把界面排版弄乱，
+# 也会让「x.exe」在对话框里看起来像「x.pdf」。
+_CONTROL = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 class CatalogError(ValueError):
@@ -59,7 +70,13 @@ def _relative_url(value) -> str:
         return ""
     if _BAD_CHARS.search(url) or "\\" in url:
         return ""
-    parsed = urlsplit(url)
+    if re.search(r"%(?:2e|2f|5c)", url, re.I):
+        # %2e%2e / %2f / %5c 是 `..` 和斜杠的等价写法，浏览器会解码。
+        return ""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
     if parsed.scheme or parsed.netloc:
         return ""
     if not url.startswith("/") or url.startswith("//"):
@@ -70,6 +87,47 @@ def _relative_url(value) -> str:
     if any(part in ("..", ".") for part in path.split("/")):
         return ""
     return path
+
+
+def _pdf_url(value) -> str:
+    """PDF 下载地址：只收 GitHub 发布资源的 https 绝对地址。"""
+    url = _text(value, MAX_PATH)
+    if not url:
+        return ""
+    if _BAD_CHARS.search(url) or _CONTROL.search(url):
+        return ""
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme != "https" or parsed.username is not None:
+        return ""
+    if port not in (None, 443):
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host not in _PDF_HOSTS:
+        return ""
+    return url
+
+
+def _pdfs(raw, limit: int = 12) -> tuple["PdfFile", ...]:
+    out: list[PdfFile] = []
+    if not isinstance(raw, list):
+        return ()
+    for item in raw[:limit]:
+        if not isinstance(item, dict):
+            continue
+        url = _pdf_url(item.get("url"))
+        if not url:
+            continue
+        out.append(PdfFile(
+            label=_text(item.get("label"), 200) or "PDF",
+            url=url,
+            status=_text(item.get("status"), 20),
+            preview_url=_relative_url(item.get("previewUrl")),
+        ))
+    return tuple(out)
 
 
 def absolute_url(relative: str) -> str:
@@ -92,6 +150,20 @@ def _derive_id(entry: dict) -> str:
 
 
 @dataclass(frozen=True)
+class PdfFile:
+    """一条 PDF：地址来自 GitHub 发布资源，站内镜像只作为备用展示。"""
+
+    label: str
+    url: str
+    status: str = ""
+    preview_url: str = ""
+
+    @property
+    def absolute_preview(self) -> str:
+        return absolute_url(self.preview_url) if self.preview_url else ""
+
+
+@dataclass(frozen=True)
 class Entry:
     id: str
     title: str
@@ -105,6 +177,11 @@ class Entry:
     repo: str = ""
     path: str = ""
     url: str = ""
+    subject_slug: str = ""
+    course_slug: str = ""
+    description_zh: str = ""
+    pdfs: tuple[PdfFile, ...] = ()
+
 
     @property
     def absolute_url(self) -> str:
@@ -155,9 +232,13 @@ class Catalog:
             "legacy": self.legacy,
             "entries": [{
                 "id": e.id, "title": e.title, "description": e.description,
+                "descriptionZh": e.description_zh,
                 "kind": e.kind, "group": e.group, "subject": e.subject,
                 "course": e.course, "term": e.term, "noteSet": e.note_set,
+                "subjectSlug": e.subject_slug, "courseSlug": e.course_slug,
                 "repo": e.repo, "path": e.path, "url": e.url,
+                "pdfs": [{"label": p.label, "url": p.url, "status": p.status,
+                          "previewUrl": p.preview_url} for p in e.pdfs],
             } for e in self.entries],
             "subjects": [{
                 "slug": s.slug, "label": s.label, "labelZh": s.label_zh,
@@ -198,6 +279,10 @@ def _entry(raw, index: int) -> Entry | None:
         repo=_text(raw.get("repo"), 200),
         path=_text(raw.get("path"), MAX_PATH),
         url=url,
+        subject_slug=_text(raw.get("subjectSlug") or raw.get("subject_slug"), 80),
+        course_slug=_text(raw.get("courseSlug") or raw.get("course_slug"), 120),
+        description_zh=_text(raw.get("descriptionZh"), 1200),
+        pdfs=_pdfs(raw.get("pdfs")),
     )
 
 
@@ -249,17 +334,23 @@ def parse_catalog(data, source_url: str = "", legacy: bool = False) -> Catalog:
             if not pid or not title:
                 continue
             steps = []
-            for step in raw.get("steps") or []:
+            raw_steps = raw.get("steps")
+            if not isinstance(raw_steps, list):
+                raw_steps = []
+            for step in raw_steps:
                 if not isinstance(step, dict):
                     continue
                 url = _relative_url(step.get("url"))
                 if url:
                     steps.append(LearningPathStep(url, _text(step.get("why"), 500)))
+            raw_keywords = raw.get("keywords")
+            if not isinstance(raw_keywords, list):
+                raw_keywords = []
             paths.append(LearningPath(
                 id=pid, title=title,
                 title_zh=_text(raw.get("titleZh"), 300),
                 summary=_text(raw.get("summary"), 1200),
-                keywords=tuple(_text(x, 80) for x in (raw.get("keywords") or [])
+                keywords=tuple(_text(x, 80) for x in raw_keywords
                                if _text(x, 80)),
                 steps=tuple(steps),
             ))
@@ -271,6 +362,71 @@ def parse_catalog(data, source_url: str = "", legacy: bool = False) -> Catalog:
         generated_at=_when(data.get("generatedAt")),
         source_url=_text(source_url, 500),
         legacy=legacy,
+    )
+
+
+def _subjects(raw) -> tuple[Subject, ...]:
+    out: list[Subject] = []
+    if not isinstance(raw, list):
+        return ()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        slug = _text(item.get("slug"), 80)
+        label = _text(item.get("label"), 120)
+        if slug and label:
+            out.append(Subject(slug, label, _text(item.get("labelZh"), 120)))
+    return tuple(out)
+
+
+def parse_resources(data, source_url: str = "",
+                    subjects=None, note_sets=None) -> Catalog:
+    """平台接口的 ``/api/v1/resources``：裸数组，字段比旧索引多。
+
+    PDF 与学期不在 resources 里，按 ``id``（退回 ``url``）从 ``/api/v1/note-sets``
+    补进来；拿不到就只是没有 PDF，不影响条目本身。
+    """
+    if not isinstance(data, list):
+        raise CatalogError("资源列表必须是数组")
+    if len(data) > MAX_ENTRIES:
+        raise CatalogError("资源过多（%d）" % len(data))
+
+    extra: dict[str, dict] = {}
+    for raw in note_sets or []:
+        if not isinstance(raw, dict):
+            continue
+        for key in (_text(raw.get("id"), 200), _relative_url(raw.get("url"))):
+            if key:
+                extra.setdefault(key, raw)
+
+    entries: list[Entry] = []
+    seen: set[str] = set()
+    for index, raw in enumerate(data):
+        if not isinstance(raw, dict):
+            continue
+        merged = dict(raw)
+        match = (extra.get(_text(raw.get("id"), 200))
+                 or extra.get(_relative_url(raw.get("url"))) or {})
+        if match:
+            if not _text(merged.get("term"), 40):
+                merged["term"] = match.get("term")
+            if isinstance(match.get("pdfs"), list):
+                merged["pdfs"] = match.get("pdfs")
+            merged.setdefault("noteSet", match.get("id"))
+        item = _entry(merged, index)
+        if item is None:
+            continue
+        if item.id in seen:
+            raise CatalogError("重复的资源 ID：%s" % item.id)
+        seen.add(item.id)
+        entries.append(item)
+
+    return Catalog(
+        entries=tuple(entries),
+        subjects=_subjects(subjects),
+        generated_at=now_iso(),
+        source_url=_text(source_url, 500),
+        legacy=False,
     )
 
 

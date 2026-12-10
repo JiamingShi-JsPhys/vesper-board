@@ -133,6 +133,100 @@ _EN = {
     "编译 PDF · %s": "Compile PDF · %s",
     "已保存 %d 个 PDF 到 %s": "Saved %d PDF(s) to %s",
     "编译失败：%s": "Compilation failed: %s",
+    "PDF 下载": "PDF downloads",
+    "PDF": "PDF",
+    "详情": "Details", "仓库文件": "Repository files", "筛选": "Filters",
+    "搜索与筛选": "Search and filters",
+    "用法": "How to use", "再放一遍这套讲解": "Show this tour again",
+    "重新播放教程": "Replay the tour",
+    "按课程、作者或关键词搜索；输入即筛选。":
+        "Search by course, author or keyword; results filter as you type.",
+    "类型、学科、课程逐级收窄；选了学科，课程只留这一科的。":
+        "Narrow down by type, subject and course — picking a subject "
+        "leaves only that subject's courses.",
+    "左边一条一个资源；右侧写着它带几份 PDF。":
+        "One resource per card on the left; the right side shows its PDFs.",
+    "点开一条，右边是作者、仓库和 README。":
+        "Pick a card to see the author, repository and README on the right.",
+    "带 PDF 的资源会在这里列出来。":
+        "Resources with PDFs list them here.",
+    "点「下载」直接存到本机：站内镜像优先，失败自动换 GitHub。":
+        "Download saves to this computer: campus mirror first, GitHub if it fails.",
+    "列表": "List", "搜索": "Search", "其他": "Other",
+    "上一步": "Back", "下一步": "Next", "知道了": "Got it",
+    "不再显示": "Don’t show again",
+    "回到上一条": "Go back one step", "以后不再自动出现": "Never show automatically",
+    "站内镜像优先，失败自动换 GitHub":
+        "Campus mirror first, GitHub if it fails",
+    "从 Drawer 下载": "Download from Drawer",
+    "下载到本机，不用打开浏览器":
+        "Save to this computer without opening a browser",
+    "正在下载上一个文件，请稍等":
+        "Still downloading the previous file; please wait",
+    "保存 PDF": "Save PDF", "下载 PDF": "Download PDF",
+    "正在取消…": "Cancelling…",
+    "所属课程": "Course", "已取消": "Cancelled",
+    "插件已停用": "Plugin is disabled",
+    "到插件中心把它启用，再回到这里":
+        "Enable it in the plugin center, then come back.",
+    "read_view 必须返回 dict": "read_view must return a dict",
+    "插件还没初始化": "The plugin is not ready yet",
+    "Drawer 暂时不可用；联网后重试":
+        "Drawer is temporarily unavailable; try again when online.",
+    "Drawer 里还没有可显示的条目": "Drawer has no items to show yet.",
+    "（正在使用 search-index 兼容数据）":
+        "(using search-index compatibility data)",
+    "正在使用 search-index 兼容数据":
+        "using search-index compatibility data",
+    "（没有概览）": "(No overview)",
+    "上游仓库没有提供 README。": "The upstream repository has no README.",
+    "上游仓库没有提供 Contributing。":
+        "The upstream repository has no Contributing guide.",
+    "上游仓库没有提供 License。":
+        "The upstream repository has no license file.",
+    "链接不可用": "link unavailable",
+    "装好了，但插件系统没起来":
+        "Installed, but the plugin system did not start",
+    "装好了，但没能启用": "Installed, but it could not be enabled",
+    "没能装好": "Could not install it properly",
+    "没能保存": "Could not save",
+    "原因未知": "Unknown reason",
+    "process 暂不支持": "process mode is not supported yet",
+    "随包": "Bundled",
+    "插件状态写不进磁盘（可能是主密钥不可用）。这次改动没有生效。":
+        "The plugin state could not be written to disk (the master key may be "
+        "unavailable). This change did not take effect.",
+    "插件目录删不掉，可能还有程序占着它。":
+        "The plugin folder cannot be deleted; another program may be using it.",
+    "响应超过上限或中途断开":
+        "The response exceeded the limit or was cut off",
+    "资源列表里没有可用条目": "The resource list has no usable entries",
+    "没有可用的静态数据源": "No static data source is available",
+    "不是 JSON": "The response is not JSON",
+    "资源列表必须是数组": "The resource list must be an array",
+    "只允许 https 地址": "Only https URLs are allowed",
+    "只允许标准 https 端口（443）":
+        "Only the standard https port (443) is allowed",
+    "这个插件没有下载该地址的权限":
+        "This plugin is not allowed to download that address",
+    "下载地址指向非公网地址，已拒绝":
+        "The download address points to a non-public host; rejected",
+    "没有可用的下载地址": "No download address is available",
+    "下载失败：服务器没有返回内容":
+        "Download failed: the server returned no content",
+    "服务器返回的是网页，不是文件":
+        "The server returned a web page, not a file",
+    "重定向缺少目标地址": "The redirect is missing a target address",
+    "备用地址：不在权限范围内":
+        "Fallback address: outside the allowed hosts",
+    "文件超过允许的大小，已中止下载":
+        "The file exceeded the allowed size; download stopped",
+    "下载到的内容不是 PDF": "The downloaded content is not a PDF",
+    "下载不完整：文件尾部缺少结束标记":
+        "Incomplete download: the file is missing its end marker",
+    "主地址": "Primary address", "备用地址": "Fallback address",
+    "下载失败": "Download failed",
+
     "全部 %s": "All %s", "共 %d 项": "%d items",
     "搜索课程、笔记或作者…": "Search courses, notes or authors…",
     "从左边选一条资料": "Pick an item on the left",
@@ -158,10 +252,13 @@ _EN = {
     "临床医学": "Clinical Medicine", "材料科学": "Materials Science",
     "电子信息": "Electronic Information", "通识": "General Education",
     "语言": "Languages", "人工智能": "Artificial Intelligence",
+    "生物科学": "Biological Sciences", "电子信息工程": "Electronic Information",
+    "材料科学与工程": "Materials Science", "数学与应用数学": "Mathematics",
+    "物理学": "Physics",
     "西湖 Drawer 知识库": "Westlake Drawer Knowledge",
-    "Westlake Drawer 的课程、笔记与学习路径：搜索、分类、作者/Star，可本地编译 PDF。":
-        "Courses, notes and learning paths from Westlake Drawer: search, categories, "
-        "authors/stars and local PDF compilation.",
+    "Westlake Drawer 的课程、笔记与工具：多级筛选、检索、作者/Star，PDF 直接下载。":
+        "Courses, notes and tools from Westlake Drawer: multi-level filters, "
+        "search, authors/stars and direct PDF download.",
     "保存附件": "Save attachment", "下载": "Download", "开始下载…": "Downloading…",
     "打开": "Open", "查看": "View", "完成": "Done", "动作": "Action",
     "全部": "All", "通知": "Notices", "公告": "Announcements", "成绩": "Grades",
@@ -363,6 +460,11 @@ def _fmt(template: str):
     return lambda m: template % tuple(m.groups())
 
 
+def _fmt_t(template: str):
+    """Like _fmt, but translate captured fragments (plugin names) first."""
+    return lambda m: template % tuple(translate(group) for group in m.groups())
+
+
 def _item_count(match: re.Match) -> str:
     n = match.group(1)
     return "%s item" % n if n == "1" else "%s items" % n
@@ -419,6 +521,14 @@ _PATTERNS = (
     (re.compile(r"^正在下载 (.+)…$"), _fmt("Downloading %s…")),
     (re.compile(r"^正在下载 (.+)…\n([\d.]+) / ([\d.]+) MB$"),
      _fmt("Downloading %s…\n%s / %s MB")),
+    (re.compile(r"^资源过多（(\d+)）$"), _fmt("Too many resources (%s)")),
+    (re.compile(r"^文件超过 (\d+) MB，已拒绝下载$"),
+     _fmt("The file is larger than %s MB; download refused")),
+    (re.compile(r"^连接失败：(.+)$"), _fmt("Connection failed: %s")),
+    (re.compile(r"^重定向到其他站点，已拒绝：(.+)$"),
+     _fmt("Redirected to another site; rejected: %s")),
+    (re.compile(r"^下载不完整：收到 (\d+) / (\d+) 字节$"),
+     _fmt("Incomplete download: received %s / %s bytes")),
     (re.compile(r"^准备 (.+)$"), _fmt("Preparing %s")),
     (re.compile(r"^没能准备好 (.+)$"), _fmt("Could not prepare %s")),
     (re.compile(r"^(.+) 没有提供当前系统的版本。$"),
@@ -428,6 +538,28 @@ _PATTERNS = (
      _fmt("Downloaded to %s, but the startup check failed. A security tool "
           "may be blocking it, or the architecture does not match.")),
     (re.compile(r"^来自插件 (.+)$"), _fmt("From plugin %s")),
+    (re.compile(r"^已保存到 (.+)$"), _fmt("Saved to %s")),
+    (re.compile(r"^下载失败：(.+)$"), _fmt("Download failed: %s")),
+    (re.compile(r"^第 (\d+) / (\d+) 步$"), _fmt("Step %s of %s")),
+    (re.compile(r"^(\d+) 项$"), _fmt("%s items")),
+    (re.compile(r"^共 (\d+) 项$"), _fmt("%s items")),
+    (re.compile(r"^刷新失败：(.+)$"), _fmt("Refresh failed: %s")),
+    (re.compile(r"^已刷新 (\d+) 条资料$"), _fmt("%s resources refreshed")),
+    (re.compile(r"^加载失败：(.+)$"), _fmt("Load failed: %s")),
+    (re.compile(r"^读不到插件状态：(.+)$"), _fmt("Cannot read plugin status: %s")),
+    (re.compile(r"^(.+) 的文件已经装好，但插件系统这次没能启动，它暂时不会出现。"
+                r"请重启本程序再看。$"),
+     _fmt_t("%s is installed, but the plugin system did not start this time. "
+            "It will not appear until you restart the app.")),
+    (re.compile(r"^(.+) 的代码已经装好，但启用状态写不进磁盘（可能是主密钥"
+                r"不可用）。它暂时不会出现，请在卡片上点「启用」重试。$"),
+     _fmt_t("%s is installed, but the enabled state could not be written to disk "
+            "(the master key may be unavailable). It will not appear; choose "
+            "Enable on its card to retry.")),
+    (re.compile(r"^(.+) 的文件在，但加载不了：(.+)\n\n"
+                r"请到插件卡片上卸载后重装。$", re.S),
+     _fmt_t("%s is installed but cannot be loaded: %s\n\n"
+            "Uninstall it from its card and install it again.")),
     (re.compile(r"^导出失败：(.+)$"), _fmt("Export failed: %s")),
     (re.compile(r"^导入失败：(.+)$"), _fmt("Import failed: %s")),
     (re.compile(r"^归档失败：(.+)$"), _fmt("Archive failed: %s")),

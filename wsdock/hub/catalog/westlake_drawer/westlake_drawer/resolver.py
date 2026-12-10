@@ -44,7 +44,7 @@ def external_url(value: str) -> str:
     if not url:
         return ""
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or parsed.netloc != "westlake-drawer.github.io":
+    if parsed.scheme != "https" or parsed.netloc != urlsplit(BASE_URL).netloc:
         return ""
     return url
 
