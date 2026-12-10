@@ -197,6 +197,20 @@ Function .onInit
     StrCpy $INSTDIR $PrevDir
   ${EndIf}
 
+  ; 注册表里的 InstallLocation 谁都能写（本仓库的 /D= 测试就曾把它指到
+  ; %TEMP%，之后每次静默安装都装进临时目录——真实事故）。沿用它之前
+  ; 验一遍：那里得真的装着本应用，且不许落在临时目录里。
+  ${If} $INSTDIR != "$LOCALAPPDATA\Programs\VesperBoard"
+    ${AndIfNot} ${FileExists} "$INSTDIR\VesperBoard.exe"
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\VesperBoard"
+    ${Else}
+      StrLen $0 "$TEMP"
+      StrCpy $1 "$INSTDIR" $0
+      ${If} $1 == "$TEMP"
+        StrCpy $INSTDIR "$LOCALAPPDATA\Programs\VesperBoard"
+      ${EndIf}
+    ${EndIf}
+
   ; Inno Setup 写进注册表的 InstallLocation 带尾随反斜杠。留着它拼
   ; "$INSTDIR\VesperBoard.exe" 会出双反斜杠，RMDir /r 对尾随反斜杠也不友好，
   ; 所以在这里统一削掉一次。

@@ -337,9 +337,20 @@ class _StreamProcess:
         self.stdout = iter(self._lines) if release is None \
             else _Blocked(release)
         self.stderr_mode = subprocess.DEVNULL
+        self.stdin_value = ""
         self.returncode = None
         self.kill_count = 0
         self.argv: list = []
+
+    @property
+    def stdin(self):
+        engine = self
+
+        class _Stdin(io.BytesIO):
+            def close(self):
+                engine.stdin_value = self.getvalue().decode("utf-8",
+                                                            "replace")
+        return _Stdin()
 
     @property
     def stderr(self):

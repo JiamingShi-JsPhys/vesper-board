@@ -20,19 +20,13 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from .errors import AiCancelled, AiError
+
 log = logging.getLogger("wsdock.ai")
 
 # 单条发给模型的上下文上限（条数）。超长会话按结尾截取——最近的内容
 # 才是用户正在谈的，砍头部比砍尾部安全。
 MAX_CONTEXT_MESSAGES = 40
-
-
-class AiError(RuntimeError):
-    """调用失败；消息可以直接展示给用户。"""
-
-
-class AiCancelled(AiError):
-    """用户取消。"""
 
 
 def _endpoint(base_url: str) -> str:
@@ -72,9 +66,22 @@ def _raise_http(exc: urllib.error.HTTPError) -> None:
         msg = "接口路径不存在（检查接口地址与版本）"
     elif code == 429:
         msg = "请求太频繁或额度用尽"
+    elif code in (301, 302, 303, 307, 308):
+        # 令牌只进 Authorization 头，绝不能跟着 30x 挪到别的主机去。
+        msg = "接口地址返回重定向（不允许跟随，请直接填最终地址）"
     else:
         msg = f"接口返回 {code}"
     raise AiError(f"{msg}：{detail}" if detail else msg)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """一律不跟随重定向：网关 30x 时把令牌带去别处就是泄露。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def trim_messages(messages: list[dict], limit: int = MAX_CONTEXT_MESSAGES
@@ -115,7 +122,7 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict], *,
     log.info("AI 请求 %s model=%s msgs=%d", host, model, len(messages))
     started = time.perf_counter()
     try:
-        response = urllib.request.urlopen(request, timeout=connect_timeout)
+        response = _OPENER.open(request, timeout=connect_timeout)
     except urllib.error.HTTPError as exc:
         _raise_http(exc)
     except urllib.error.URLError as exc:
@@ -132,9 +139,18 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict], *,
     try:
         content_type = (response.headers.get("Content-Type") or "").lower()
         if "event-stream" in content_type:
+            # 恶意端点可以一行永不换行地灌数据：单行与总量都要有上限，
+            # 不然 OOM 就是泄露之外的另一种事故。
+            max_line, max_total = 2 * 1024 * 1024, 8 * 1024 * 1024
+            received = 0
             for raw_line in response:
                 if _cancelled():
                     raise AiCancelled("已取消")
+                if len(raw_line) > max_line:
+                    raise AiError("响应单行超长，已断开（接口行为异常）")
+                received += len(raw_line)
+                if received > max_total:
+                    raise AiError("响应超过大小上限，已断开（接口行为异常）")
                 line = raw_line.decode("utf-8", "replace").strip()
                 if not line.startswith("data:"):
                     continue
@@ -145,6 +161,8 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict], *,
                     event = json.loads(data)
                 except ValueError:
                     continue            # 心跳行/注释行：直接跳过
+                if not isinstance(event, dict):
+                    continue            # data: [1,2,3] 之类：不是事件
                 if isinstance(event.get("usage"), dict) and event["usage"]:
                     usage = event["usage"]
                 choices = event.get("choices") or []

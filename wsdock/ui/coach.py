@@ -74,6 +74,7 @@ class Coach(QWidget):
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
+        self._foot = foot
         self._count = _muted("", 9)
         foot.addWidget(self._count)
         foot.addStretch(1)
@@ -97,7 +98,12 @@ class Coach(QWidget):
         foot.addWidget(self._next)
         col.addLayout(foot)
 
-        self._card.setFixedWidth(360)
+        # 卡片宽度按内容来：中文三颗按钮 360 刚好，英文的 “Don't show again”
+        # 一颗就要两百多像素，写死 360 会把底排挤到互相压住（自 origin/main
+        # 的 _fit_width 移植）。只增不减，免得翻到最后一步（按钮换成更短的
+        # “Got it”）时卡片忽地缩一下。
+        self._card_width = 360
+        self._card.setFixedWidth(self._card_width)
         self._render()
 
     # ------------------------------------------------------------------
@@ -174,7 +180,6 @@ class Coach(QWidget):
             self._goto(step[3])    # 跨页引导：先把要讲的页面切出来
         self._title.setText(translate(step[0]))
         self._body.setText("\n\n".join(translate(part) for part in step[1]))
-        self._body.setFixedWidth(self._card.width() - 32)
         self._count.setText(translate("第 %d / %d 步")
                             % (self._index + 1, len(self._steps)))
         # 按钮也要跟渲染走：导览是显示时才创建的，创建之后全局 localize
@@ -187,9 +192,29 @@ class Coach(QWidget):
         self._next.setText(translate("知道了" if last else "下一步"))
         self._prev.setEnabled(self._index > 0)
         self._skip.setVisible(not last)
+        self._fit_width()
         self._card.adjustSize()
         self._place()
         self.update()
+
+    def _fit_width(self) -> None:
+        """按底排（计数 + 三颗按钮）的最小宽度定卡片宽度。
+
+        布局在空间不够时不会报错，只会把按钮压到比文字还窄——看着就是
+        「按钮叠在一起」。宁可让卡片宽一点，也不让字被切。
+        """
+        self._foot.invalidate()
+        # 用 sizeHint 而不是 minimumSize：`_ghost` 们可能被显式设成很窄的
+        # 最小宽，minimumSize 会报一个「压扁也合规」的数，算不出真实需要。
+        # 32 是左右内边距，2 是卡片描边，4 留给布局取整——差这两像素
+        # 就会把最长的按钮切掉半个字母。
+        need = self._foot.sizeHint().width() + 38
+        cap = max(320, self._owner.width() - 32)
+        self._card_width = max(self._card_width, min(need, cap))
+        width = min(self._card_width, cap)
+        if width != self._card.width():
+            self._card.setFixedWidth(width)
+        self._body.setFixedWidth(width - 32)
 
     def _go(self, delta: int) -> None:
         if delta > 0 and self._index >= len(self._steps) - 1:

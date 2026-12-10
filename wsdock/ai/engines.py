@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -183,8 +184,14 @@ def run(engine_id: str, prompt: str, *, cancel=None,
         raise AiError("问题是空的")
 
     def _attempt(extra: list[str]) -> tuple[str, str, int | None]:
+        argv = _resolve_cmd(cmd) + engine["base_argv"] + extra
+        if cmd in ("claude", "codex", "opencode"):
+            # `--` 结束选项解析：以「-」开头的问题不再被当成命令行参数
+            #（垫片解析已消掉 cmd 注入面，这里堵的是选项自伤）。
+            argv += ["--"]
+        argv += [prompt]
         process = subprocess.Popen(
-            _resolve_cmd(cmd) + engine["base_argv"] + extra + [prompt],
+            argv,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL, cwd=str(work_dir()),
             env=child_env(), creationflags=no_window_flags())
@@ -230,13 +237,49 @@ def supports_sessions(engine_id: str) -> bool:
 
 
 def _resolve_cmd(cmd: str) -> list[str]:
-    """Windows 上 .cmd/.bat 垫片必须经 cmd.exe 起进程（Popen 不认）。"""
+    """Windows 上 .cmd/.bat 垫片的处理：解析出真实入口直接拉起。
+
+    垫片经 ``cmd /c`` 起进程时，提示词会被 cmd 再解析一遍（BatBadBut，
+    CVE-2024-24576 同类）：``a " b " & calc`` 可以逃出引号执行任意命令，
+    ``%VAR%``、``^`` 也会篡改日常问题。npm 垫片的内容是固定的——读出
+    里面的 node 脚本入口，用 node 直接起进程，cmd 解析面归零。解析不出
+    的垫片退回老路（cmd /c），此时 argv 里只剩固定参数。
+    """
     path = shutil.which(cmd)
     if not path:
         raise AiError("本机没有安装 %s" % cmd)
     if path.lower().endswith((".cmd", ".bat")):
+        node = shutil.which("node")
+        entry = _shim_entry(Path(path))
+        if node and entry:
+            return [node, entry]
         return ["cmd", "/c", path]
     return [path]
+
+
+_JS_ENTRY = re.compile(r'"(%~dp0[^"]+?\.(?:m|c)?js)"')
+
+
+def _shim_entry(shim: Path) -> str | None:
+    """npm 的 .cmd 垫片 → 真实的 node 脚本路径；解析不出返回 None。"""
+    try:
+        text = shim.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = _JS_ENTRY.search(text)
+    if not match:
+        return None
+    return match.group(1).replace("%~dp0", str(shim.parent))
+
+
+# 会话引用来自上一轮 CLI 的 JSON 输出（claude 的 session_id / codex 的
+# thread_id）。正常是 UUID 或十六进制；不合法的一律丢弃重新开话，别让
+# 一份畸形 JSON 借 --resume 往命令行里塞任意参数。
+_REF_OK = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_]{7,63}$")
+
+
+def _clean_ref(ref: str) -> str:
+    return (ref or "").strip() if _REF_OK.match((ref or "").strip()) else ""
 
 
 def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
@@ -259,20 +302,22 @@ def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
     argv = _resolve_cmd(cmd) + list(engine["base_argv"])
     if engine_id == "claude":
         argv += ["--output-format", "stream-json", "--verbose"]
-        if session_ref:
-            argv += ["--resume", session_ref]
-        argv += [prompt]
+        clean = _clean_ref(session_ref)
+        if clean:
+            argv += ["--resume", clean]
+        # 提示词走 stdin：argv 里只剩固定参数与白名单过的会话引用——
+        # cmd 解析面归零，也不再受 Windows 命令行长度上限约束。
     elif engine_id == "codex":
         argv += ["--json"]
-        if session_ref:
-            argv += ["resume", session_ref]
-        argv += [prompt]
+        clean = _clean_ref(session_ref)
+        if clean:
+            argv += ["resume", clean]
     else:
         raise AiError("该引擎不支持会话：%s" % engine_id)
 
     process = subprocess.Popen(
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, cwd=str(work_dir()),
+        stdin=subprocess.PIPE, cwd=str(work_dir()),
         env=child_env(), creationflags=no_window_flags())
 
     texts: list[str] = []
@@ -314,6 +359,14 @@ def run_session(engine_id: str, prompt: str, *, session_ref: str = "",
 
     threading.Thread(target=_pump_out, daemon=True).start()
     threading.Thread(target=_pump_err, daemon=True).start()
+
+    # 提示词从 stdin 送入。泵线程已先启动：引擎如果边读边回，stdout 的
+    # 缓冲不会因为还没人读而把两头堵死。
+    try:
+        process.stdin.write(prompt.encode("utf-8"))
+        process.stdin.close()
+    except (OSError, ValueError):
+        pass                    # 引擎提前退出：EOF 哨兵会走失败路径
 
     def _stderr_detail(limit: int = 300) -> str:
         text = err_tail[0].decode("utf-8", "replace").strip()
