@@ -272,6 +272,10 @@ Section "程序文件" SEC_APP
   Delete "$COMMONDESKTOP\WestlakeDock.lnk"
   Delete "$SMPROGRAMS\Vesper Board.lnk"
   Delete "$SMPROGRAMS\WestlakeDock.lnk"
+  ; 早期安装器把快捷方式放进「晚星看板」子文件夹；升级后那个入口还在，
+  ; 开始菜单里就会出现两个同名项，而且可能指向旧目录。
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -329,6 +333,8 @@ Section "Uninstall"
   Sleep 600
 
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${APP_NAME}"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   DeleteRegValue HKCU "${RUN_KEY}" "VesperBoard"
   DeleteRegValue HKCU "${RUN_KEY}" "WestlakeDock"
