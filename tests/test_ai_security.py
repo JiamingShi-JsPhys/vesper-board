@@ -12,11 +12,14 @@ from __future__ import annotations
 import io
 import re
 import subprocess
+import sys
 
 import pytest
 
 
 # ---------------------------------------------------------------- H1 垫片
+@pytest.mark.skipif(sys.platform != "win32",
+                    reason="npm 的 .cmd 垫片只在 Windows 上存在")
 def test_resolve_cmd_uses_node_entry_from_shim(monkeypatch):
     """npm 垫片里的 node 脚本入口被解析出来直接拉起，不走 cmd /c。"""
     from pathlib import Path
