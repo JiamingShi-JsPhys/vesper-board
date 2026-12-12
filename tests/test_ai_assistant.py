@@ -83,6 +83,9 @@ def test_run_success(monkeypatch):
 
     calls: list = []
     monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
+    # 这一层只验证「怎么调用」，Popen 已经被替身接管；引擎必须先被找到，
+    # 不能让用例依赖本机真的装了 codex。
+    monkeypatch.setattr(engines.shutil, "which", lambda cmd: "C:/x/%s.cmd" % cmd)
     _install_engine_popen(monkeypatch, calls,
                           [("回答文本\n", "", 0)])
     text, secs = engines.run("codex", "你好")
@@ -100,6 +103,7 @@ def test_run_rescue_retry_on_quirk(monkeypatch):
 
     calls: list = []
     monkeypatch.setattr(engines, "_orca_agent_ids", lambda: [])
+    monkeypatch.setattr(engines.shutil, "which", lambda cmd: "C:/x/%s.cmd" % cmd)
     _install_engine_popen(
         monkeypatch, calls,
         [("", '{"error": "Unexpected reasoning effort high."}', 1),
