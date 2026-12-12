@@ -1,4 +1,4 @@
-﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.3.4-setup.exe
+﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.3.5-setup.exe
 ; 用免安装的 NSIS 编译：
 ;   & "$env:TEMP\nsis\nsis-3.11\makensis.exe" packaging\windows_installer.nsi
 ;
@@ -20,9 +20,9 @@ Unicode True
 
 !define APP_NAME "晚星看板"
 !define APP_EXE "VesperBoard.exe"
-!define APP_VER "1.3.4"
+!define APP_VER "1.3.5"
 ; NSIS 的 VIProductVersion 要求四段数字，不能用 APP_VER 直接代替。
-!define APP_VER4 "1.3.4.0"
+!define APP_VER4 "1.3.5.0"
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperBoard"
 !define INNO_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4A61-3B7F-4C55-9A1E-5D0F2B8C7A31}_is1"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"

@@ -3,6 +3,20 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.5] — 2026-12-12
+
+### 修复
+
+- **登录页一片空白**：打包裁剪把 `qml/` 与 Qt Quick Controls 当成「只有 QML
+  应用才用」删掉了。Qt 6 的 `QWebEngineView`（Widgets）内部就走 Qt Quick，
+  缺了这些组件，网页区域只剩纯白——标题、按钮都在，就是加载不出页面。
+  现在保留 `qml/`、`Qt6QuickControls2`、`Qt6QuickTemplates2`、
+  `Qt6QuickDialogs2`，构建自检也新增了对应必需项，再裁掉会直接失败
+
+### 测试
+
+- 全量 821 passed / 3 skipped
+
 ## [1.3.4] — 2026-12-12
 
 ### 修复

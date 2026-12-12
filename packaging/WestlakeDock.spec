@@ -158,7 +158,8 @@ def _trim(root: Path) -> None:
     # QtWebEngine 只依赖 QtQuick/Qml（见 Qt6WebEngineCore.dll 的导入表），
     # 其余 Quick3D / Qt3D / Charts / Multimedia / Controls2 等模块不会被加载。
     # 每个都实测过：删完后 `--login-check`（真实 WebEngine 登录页）与
-    # `--window` 启动都正常。qml/ 目录是给 QML 应用用的，本程序不用。
+    # `--window` 启动都正常。qml/ 与 Qt Quick Controls 不能删：Qt 6 的
+    # QWebEngineView（Widgets）内部走 Qt Quick，缺了它们登录页会一片空白。
     qt = resources.parent
     # 调试版资源与 QML 调试插件在发行包里用不到（约 5 MB）。
     for pattern in ("*.debug.pak", "v8_context_snapshot.debug.bin"):
@@ -173,8 +174,7 @@ def _trim(root: Path) -> None:
     drop = (
         "Qt6Quick3D*", "Qt63D*", "Qt6Charts*", "Qt6DataVisualization*",
         "Qt6Graphs*", "Qt6Multimedia*", "Qt6Location*",
-        "Qt6Sql*", "Qt6QuickControls2*", "Qt6QuickTemplates2*",
-        "Qt6QuickDialogs2*", "Qt6LabsStyleKit*", "Qt6ShaderTools*",
+        "Qt6Sql*", "Qt6ShaderTools*",
         "Qt6Designer*", "Qt6Help*", "Qt6Test*", "Qt6Bluetooth*", "Qt6Nfc*",
         "Qt6Sensors*", "Qt6SerialPort*", "Qt6NetworkAuth*",
         "Qt6TextToSpeech*", "Qt6RemoteObjects*", "Qt6WebSockets*",
@@ -184,9 +184,6 @@ def _trim(root: Path) -> None:
         for target in qt.glob(pattern):
             if target.is_file():
                 target.unlink()
-    qml = qt / "qml"
-    if qml.is_dir():
-        shutil.rmtree(qml)
 
     # PyInstaller 6 把 datas 放进 _internal/，许可证应该摆在安装目录根下
     internal = root / "_internal"

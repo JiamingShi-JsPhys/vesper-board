@@ -37,11 +37,13 @@ REQUIRED = (
     # 缺了它转换页会静默退化成「引擎不可用」。
     "_internal/PySide6/Qt6Pdf.dll",
     "_internal/PySide6/QtPdf.pyd",
+    # Qt 6 的 QWebEngineView 内部走 Qt Quick；这两样缺一个登录页就纯白。
+    "_internal/PySide6/Qt6QuickControls2.dll",
+    "_internal/PySide6/qml/QtQuick/Controls/qmldir",
 )
 
 # 这轮裁剪掉的东西：如果又被打回来，说明 spec 的 _trim 失效了。
 TRIMMED = (
-    "_internal/PySide6/qml",
     "_internal/PySide6/Qt6Quick3D.dll",
     "_internal/PySide6/Qt6Charts.dll",
     "_internal/PySide6/Qt6Multimedia.dll",
