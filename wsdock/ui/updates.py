@@ -150,7 +150,8 @@ def _session():
 
 
 def _get(session, url: str, *, timeout, allowed: frozenset[str],
-         headers: dict | None = None, stream: bool = False):
+         headers: dict | None = None, stream: bool = False,
+         method: str = "GET"):
     """自己跟跳转，每一跳都校验落点。
 
     `requests` 跟着 302 走时只在最后给出 `resp.url`，中间任何一跳的
@@ -161,8 +162,13 @@ def _get(session, url: str, *, timeout, allowed: frozenset[str],
     for _ in range(MAX_REDIRECTS + 1):
         if not _host_safe(current, allowed):
             raise ValueError("地址不在允许的域里")
-        resp = session.get(current, timeout=timeout, headers=headers,
-                           stream=stream, allow_redirects=False)
+        if method == "GET":
+            resp = session.get(current, timeout=timeout, headers=headers,
+                               stream=stream, allow_redirects=False)
+        else:
+            resp = session.request(method, current, timeout=timeout,
+                                   headers=headers, stream=stream,
+                                   allow_redirects=False)
         if resp.status_code not in (301, 302, 303, 307, 308):
             return resp
         location = resp.headers.get("Location") or ""
@@ -185,6 +191,24 @@ def _read_capped(resp, limit: int) -> bytes:
             raise ValueError("响应体超过大小上限")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _head_size(session, url: str) -> int:
+    """用 HEAD 拿安装包字节数；拿不到就返回 0（调用方拒绝自动下载）。
+
+    下载完成后要核对「写了多少字节 == 发布方报了多少字节」，所以大小不是
+    可有可无的展示信息，而是校验的一部分。GitHub 的资产地址会 302 到
+    objects.githubusercontent.com，`_get` 会逐跳校验落点。
+    """
+    try:
+        with _get(session, url, timeout=10, allowed=DOWNLOAD_HOSTS,
+                  stream=True, method="HEAD") as resp:
+            if resp.status_code != 200 or not _trusted_redirect_url(resp.url):
+                return 0
+            return int(resp.headers.get("Content-Length") or 0)
+    except Exception:                     # noqa: BLE001 - 大小拿不到就换下一种写法
+        log.debug("读取安装包大小失败：%s", url, exc_info=True)
+        return 0
 
 
 def _digest_hex(value: str) -> str:
@@ -311,7 +335,8 @@ class _ReleaseAssets(QThread):
                 resp = _get(session, RELEASE_TAG_API + quote(candidate), timeout=10,
                             headers=headers, allowed=API_HOSTS)
             except Exception as exc:      # noqa: BLE001
-                self.done.emit(False, None, "发布信息读取失败：%s" % exc)
+                self._lookup_direct(session, version,
+                                    "发布信息读取失败：%s" % exc)
                 return
             last_status = resp.status_code
             if resp.status_code == 200:
@@ -319,8 +344,10 @@ class _ReleaseAssets(QThread):
                 matched = candidate
                 break
         if data is None:
-            self.done.emit(False, None,
-                           "发布信息读取失败（HTTP %d）" % last_status)
+            # 403 多半是未认证 API 的限流（每个 IP 每小时 60 次，国内还常被
+            # 直接挡掉）。资产名字由版本号就能推出来，改走 releases/download。
+            self._lookup_direct(session, version,
+                                "发布信息读取失败（HTTP %d）" % last_status)
             return
         if not isinstance(data, dict):
             self.done.emit(False, None, "发布信息格式不对")
@@ -365,13 +392,54 @@ class _ReleaseAssets(QThread):
         if not _trusted_asset_url(url, matched, name):
             self.done.emit(False, None, "发布方给出的下载地址不可信")
             return
-        if size <= 0 or size > MAX_UPDATE_BYTES:
+        # 大小未知（0）不拦：真正的完整性由签名清单里的 sha256 保证，
+        # 大小只是额外的合理性检查。某些网络里 HEAD 会被中间设备吃掉，
+        # 那时因为「读不到大小」拒绝安装，等于把能装的更新挡在门外。
+        if size < 0 or size > MAX_UPDATE_BYTES:
             self.done.emit(False, None, "安装包大小异常，已拒绝自动下载")
             return
         self.done.emit(True, ReleaseInfo(
             version, safe_release_url(data.get("html_url") or RELEASES_URL),
             UpdateAsset(name=name, url=url, size=size, sha256=digest,
                         tag=matched)), "")
+
+    def _lookup_direct(self, session, version: str, api_error: str) -> None:
+        """API 用不了时，按固定命名直接摸发布里的文件。
+
+        安装包、清单、签名三个名字都能从版本号推出来，而签名能证明「这批
+        字节是维护者发的」——不需要 API 的资产列表。`releases/download/...`
+        不限流，国内也通常能直连。清单和签名仍然要过验签与 tag 钉死，
+        所以这条退路不会降低安全性，只是少了一次 API 查询。
+        """
+        name = "VesperBoard-%s-setup.exe" % version
+        last = api_error
+        for tag in ("v" + version, version):
+            url = "%sreleases/download/%s/%s" % (
+                RELEASES_PREFIX, quote(tag), quote(name))
+            sums_url = "%sreleases/download/%s/SHA256SUMS.txt" % (
+                RELEASES_PREFIX, quote(tag))
+            digest, error = _sums_digest(
+                session,
+                [{"name": "SHA256SUMS.txt",
+                  "browser_download_url": sums_url}],
+                name, tag, update_sign.enabled())
+            if error:
+                last = error
+                log.debug("直连回退：%s 的清单不可用（%s）", tag, error)
+                continue
+            size = _head_size(session, url)
+            if size < 0 or size > MAX_UPDATE_BYTES:
+                last = "安装包大小异常，已拒绝自动下载"
+                log.debug("直连回退：%s 的大小异常（%s）", url, size)
+                continue
+            if not size:
+                log.debug("直连回退：%s 没给出 Content-Length，按 sha256 校验", url)
+            self.done.emit(True, ReleaseInfo(
+                version, RELEASES_URL,
+                UpdateAsset(name=name, url=url, size=size, sha256=digest,
+                            tag=tag)), "")
+            return
+        self.done.emit(False, None, last)
 
 
 class _DownloadUpdate(QThread):
@@ -471,7 +539,9 @@ class _DownloadUpdate(QThread):
             # 留下的 .part 可能几百 MB，而且下次下载还会撞上它。
             self._fail(part, error)
             return
-        if written != asset.size:
+        # 发布方没报大小时（asset.size == 0）跳过这一步：sha256 才是判据，
+        # 写少一个字节也会在下一个检查里被抓住。
+        if asset.size and written != asset.size:
             self._fail(part, "下载不完整（%d / %d 字节）" % (written, asset.size))
             return
         if digest.hexdigest().lower() != asset.sha256:

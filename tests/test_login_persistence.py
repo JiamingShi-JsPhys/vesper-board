@@ -79,16 +79,24 @@ class _ReloginDock:
         self.calls.append((mode, reason, visible))
 
 
-def test_auth_expired_opens_visible_login_window():
-    """走到 auth_expired 说明 HTTP 换票已经失败，IAM 也过期了——必须让用户输密码。
+def test_auth_expired_opens_the_side_that_expired():
+    """谁过期就开谁的登录窗：AMS 过期时必须走 AMS 入口。
 
-    worker 每次采集都会先试 sso.renew_ams()；这里再开个不可见的窗口只会在
-    authenticate 页面空转，用户看到的就是「每次启动都要重新登录」。
+    以前这里写死 `"canvas"`：Canvas 靠还有效的 cookie 自动通过，IAM 的 usk
+    和 AMS 的 SESSION 都没刷新，五分钟后 worker 又报 AMS 失效——用户看到的
+    就是「登录窗反复弹」。开 AMS 窗才会重新走一遍 IAM，把两张票一起换掉。
     """
     dock = _ReloginDock()
     main.Dock._on_auth_expired(dock, "ams")
 
-    assert dock.calls == [("canvas", "ams", True)]
+    assert dock.calls == [("ams", "ams", True)]
+
+
+def test_auth_expired_canvas_still_opens_canvas():
+    dock = _ReloginDock()
+    main.Dock._on_auth_expired(dock, "canvas")
+
+    assert dock.calls == [("canvas", "canvas", True)]
 
 
 def test_auth_expired_skips_while_failure_cooldown():

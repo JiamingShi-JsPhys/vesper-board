@@ -119,6 +119,11 @@ class _Session:
         self.calls.append(url)
         return self._handler(url, **kwargs)
 
+    def request(self, method, url, **kwargs):
+        # `_get` 取安装包大小时走 HEAD，测试替身也要认这一支。
+        self.calls.append((method, url))
+        return self._handler(url, **kwargs)
+
 
 def _fake_requests(monkeypatch, response):
     def get(url, **kwargs):
@@ -505,3 +510,150 @@ def _signing_key_pair():
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     return Ed25519PrivateKey.generate()
+
+
+# ---------------------------------------------------------------- API 限流回退
+def _sums(*lines: str) -> bytes:
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def test_release_assets_falls_back_to_direct_urls_when_the_api_is_limited(
+        app, monkeypatch):
+    """未认证 API 每小时只有 60 次，国内还常被 403。
+
+    资产名字由版本号就能推出来，因此哪怕 API 完全用不了，也应该能凭
+    「直连地址 + 签名清单」把安装包找出来。
+    """
+    version = "1.1.0"
+    name = "VesperBoard-1.1.0-setup.exe"
+    digest = "a" * 64
+    sums = _sums("%s  %s" % (digest, name))
+
+    def handler(url, **kwargs):
+        if "/releases/tags/" in url:
+            return _JsonResp({}, 403)
+        if url.endswith("/SHA256SUMS.txt"):
+            return _Resp(sums, url)
+        if url.endswith(name):
+            return _Resp(b"x" * 123, url)     # HEAD 只读 Content-Length
+        return _JsonResp({}, 404)
+
+    session = _Session(handler)
+    monkeypatch.setattr(updates, "_session", lambda: session)
+    monkeypatch.setattr(updates.update_sign, "enabled", lambda: False)
+    thread = updates._ReleaseAssets(version)
+    results = []
+    thread.done.connect(lambda ok, info, err: results.append((ok, info, err)))
+    thread.run()
+
+    assert results and results[-1][0] is True, results
+    info = results[-1][1]
+    assert info.asset.name == name
+    assert info.asset.sha256 == digest
+    assert info.asset.size == 123
+    assert info.asset.tag == "v1.1.0"
+    assert info.asset.url.endswith("v1.1.0/" + name)
+    assert any(isinstance(call, tuple) and call[0] == "HEAD"
+               for call in session.calls)
+
+
+def test_release_assets_falls_back_when_the_api_request_raises(app, monkeypatch):
+    """连不上 api.github.com（超时/代理拒绝）时同样走直连。"""
+    version = "1.1.0"
+    name = "VesperBoard-1.1.0-setup.exe"
+    digest = "b" * 64
+    sums = _sums("%s  %s" % (digest, name))
+
+    def handler(url, **kwargs):
+        if "/releases/tags/" in url:
+            raise TimeoutError("api unreachable")
+        if url.endswith("/SHA256SUMS.txt"):
+            return _Resp(sums, url)
+        if url.endswith(name):
+            return _Resp(b"x" * 9, url)
+        return _JsonResp({}, 404)
+
+    monkeypatch.setattr(updates, "_session", lambda: _Session(handler))
+    monkeypatch.setattr(updates.update_sign, "enabled", lambda: False)
+    thread = updates._ReleaseAssets(version)
+    results = []
+    thread.done.connect(lambda ok, info, err: results.append((ok, info, err)))
+    thread.run()
+    assert results and results[-1][0] is True, results
+    assert results[-1][1].asset.size == 9
+
+
+def test_direct_fallback_still_requires_a_signed_manifest(app, monkeypatch):
+    """直连只是换一条路，不降低信任：清单验不过签名就不装。"""
+    version = "1.1.0"
+    name = "VesperBoard-1.1.0-setup.exe"
+    sums = _sums("%s  %s" % ("c" * 64, name))
+
+    def handler(url, **kwargs):
+        if "/releases/tags/" in url:
+            return _JsonResp({}, 403)
+        if url.endswith("/SHA256SUMS.txt"):
+            return _Resp(sums, url)
+        if url.endswith(".sig"):
+            return _Resp(b"", url, 404)
+        if url.endswith(name):
+            return _Resp(b"x" * 9, url)
+        return _JsonResp({}, 404)
+
+    monkeypatch.setattr(updates, "_session", lambda: _Session(handler))
+    monkeypatch.setattr(updates.update_sign, "enabled", lambda: True)
+    thread = updates._ReleaseAssets(version)
+    results = []
+    thread.done.connect(lambda ok, info, err: results.append((ok, info, err)))
+    thread.run()
+    assert results and results[-1][0] is False
+    assert "签名" in results[-1][2]
+
+
+def test_direct_fallback_accepts_an_unknown_size(app, monkeypatch):
+    """HEAD 拿不到 Content-Length 时也要能装：sha256 才是完整性判据。"""
+    version = "1.1.0"
+    name = "VesperBoard-1.1.0-setup.exe"
+    digest = "d" * 64
+    sums = _sums("%s  %s" % (digest, name))
+
+    class _NoLength(_Resp):
+        def __init__(self, url):
+            super().__init__(b"", url)
+            self.headers = {}                 # 没有 Content-Length
+
+    def handler(url, **kwargs):
+        if "/releases/tags/" in url:
+            return _JsonResp({}, 403)
+        if url.endswith("/SHA256SUMS.txt"):
+            return _Resp(sums, url)
+        if url.endswith(name):
+            return _NoLength(url)
+        return _JsonResp({}, 404)
+
+    monkeypatch.setattr(updates, "_session", lambda: _Session(handler))
+    monkeypatch.setattr(updates.update_sign, "enabled", lambda: False)
+    thread = updates._ReleaseAssets(version)
+    results = []
+    thread.done.connect(lambda ok, info, err: results.append((ok, info, err)))
+    thread.run()
+    assert results and results[-1][0] is True, results
+    assert results[-1][1].asset.size == 0
+
+
+def test_download_accepts_an_unknown_size_when_the_hash_matches(app, tmp_path,
+                                                               monkeypatch):
+    data = b"installer-bytes" * 100
+    asset = updates.UpdateAsset(
+        "VesperBoard-1.1.0-setup.exe",
+        "https://github.com/JiamingShi-JsPhys/vesper-board/releases/download/"
+        "v1.1.0/VesperBoard-1.1.0-setup.exe",
+        0, hashlib.sha256(data).hexdigest(), "v1.1.0")
+    _fake_requests(monkeypatch, _Resp(data, asset.url))
+    target = tmp_path / "setup.exe"
+    thread = updates._DownloadUpdate(asset, target)
+    results = []
+    thread.done.connect(lambda ok, payload: results.append((ok, payload)))
+    thread.run()
+    assert results and results[-1][0] is True, results
+    assert target.read_bytes() == data

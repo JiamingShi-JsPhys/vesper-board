@@ -1073,7 +1073,11 @@ class Dock(QWidget):
         if now - self._last_relogin < 300:
             return
         self._last_relogin = now
-        self._silent_relogin("canvas", which, visible=True)
+        # 谁过期就开谁的登录窗：AMS 过期却开 Canvas 窗时，Canvas 靠着还有效
+        # 的 cookie 自动通过，IAM 的 usk 与 AMS 的 SESSION 一点没刷新，
+        # 五分钟后 worker 再次报 AMS 失效——表现就是「登录窗反复弹」。
+        mode = which if which in ("canvas", "ams") else "canvas"
+        self._silent_relogin(mode, which, visible=True)
 
     def _silent_relogin(self, mode: str = "canvas", reason: str = "",
                         visible: bool = False) -> None:
