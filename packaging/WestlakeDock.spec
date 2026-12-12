@@ -148,12 +148,37 @@ if sys.platform == "darwin":
 def _trim(root: Path) -> None:
     import shutil
 
+    # 有些环境（沙箱、杀软正在扫 dist）不允许构建过程删文件。设了
+    # VESPER_TRIM_MOVE 就把该删的东西整批搬过去，而不是中断打包。
+    stash = os.environ.get("VESPER_TRIM_MOVE")
+    if stash:
+        Path(stash).mkdir(parents=True, exist_ok=True)
+
+    def _drop(target) -> None:
+        target = Path(target)
+        if stash:
+            dest = Path(stash) / target.name
+            index = 1
+            while dest.exists():
+                dest = Path(stash) / ("%s.%d" % (target.name, index))
+                index += 1
+            shutil.move(str(target), str(dest))
+        else:
+            target.unlink()
+
+    def _drop_tree(target) -> None:
+        target = Path(target)
+        if stash:
+            _drop(target)
+        else:
+            shutil.rmtree(target)
+
     resources = root / "_internal" / "PySide6" / "resources" if (root / "_internal").is_dir() else root / "PySide6" / "resources"
     for name in ("qtwebengine_devtools_resources.pak",
                  "qtwebengine_devtools_resources.debug.pak"):
         target = resources / name
         if target.exists():
-            target.unlink()
+            _drop(target)
 
     # QtWebEngine 只依赖 QtQuick/Qml（见 Qt6WebEngineCore.dll 的导入表），
     # 其余 Quick3D / Qt3D / Charts / Multimedia / Controls2 等模块不会被加载。
@@ -165,10 +190,10 @@ def _trim(root: Path) -> None:
     for pattern in ("*.debug.pak", "v8_context_snapshot.debug.bin"):
         for target in resources.glob(pattern):
             if target.is_file():
-                target.unlink()
+                _drop(target)
     qmltooling = qt / "plugins" / "qmltooling"
     if qmltooling.is_dir():
-        shutil.rmtree(qmltooling)
+        _drop_tree(qmltooling)
     # Qt6Pdf* 不能删：1.1.0-beta.7 起「PDF→图片」「PDF→DOCX」由内置引擎
     # 直接用 QPdfDocument 渲染与取文字，缺了它转换页会静默退化成「引擎不可用」。
     drop = (
@@ -183,7 +208,7 @@ def _trim(root: Path) -> None:
     for pattern in drop:
         for target in qt.glob(pattern):
             if target.is_file():
-                target.unlink()
+                _drop(target)
 
     # PyInstaller 6 把 datas 放进 _internal/，许可证应该摆在安装目录根下
     internal = root / "_internal"
@@ -192,12 +217,12 @@ def _trim(root: Path) -> None:
             src = internal / name
             if src.exists():
                 shutil.copy2(src, root / name)
-                src.unlink()
+                _drop(src)
         lic = internal / "licenses"
         if lic.is_dir():
             dest = root / "licenses"
             if dest.exists():
-                shutil.rmtree(dest)
+                _drop_tree(dest)
             shutil.move(str(lic), str(dest))
 
     if (root / "_internal").is_dir():
@@ -212,28 +237,28 @@ def _trim(root: Path) -> None:
     if pet.is_dir() and _os.environ.get("WESPER_SHIP_ALL_SKINS") != "1":
         for child in pet.iterdir():
             if child.is_dir() and child.name != "mascot":
-                shutil.rmtree(child)
+                _drop_tree(child)
 
     keep = ("_zh_CN", "_zh_TW", "_en")
     if trans.is_dir():
         for qm in list(trans.glob("*.qm")) + list(trans.glob("*.pak")):
             if not any(k in qm.stem for k in keep):
-                qm.unlink()
+                _drop(qm)
         # Chromium 自己的语言包（qtwebengine_locales/*.pak），一百多种，只留中英
         locales = trans / "qtwebengine_locales"
         if locales.is_dir():
             for pak in locales.iterdir():
                 if pak.name not in ("en-US.pak", "zh-CN.pak", "zh-TW.pak"):
-                    pak.unlink()
+                    _drop(pak)
 
     # datas 会把源码目录里的 __pycache__ 一起带进来，.pyc 里嵌着开发机的
     # 绝对路径（C:\Users\<name>\...）。发行包里一个都不留。
     for cache in root.rglob("__pycache__"):
         if cache.is_dir():
-            shutil.rmtree(cache, ignore_errors=True)
+            _drop_tree(cache)
     for pyc in root.rglob("*.pyc"):
         try:
-            pyc.unlink()
+            _drop(pyc)
         except OSError:
             pass
 

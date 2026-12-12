@@ -3,6 +3,25 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.6] — 2026-12-12
+
+### 修复
+
+- **一个会话里第二次登录必白屏**：每次开登录窗都新建一个同名
+  `QWebEngineProfile`（`wsdock-login`），而 Chromium 把「名字 + 存储目录」
+  当成独占锁——第二个同名 profile 的页面拿不到网络栈，URL 变了却永远不触发
+  `loadFinished`，界面上就是标题、按钮都在、网页区一片纯白。主窗口用
+  `window._login` 牢牢持有旧登录窗，所以「登录过一次、过期后再点登录」几乎
+  必然复现。现在 profile 在一个进程里只建一次（`_profile_for`），cookie
+  按 profile 转发给还活着的窗口，并保证同一时刻只有一个登录窗
+- **白屏不再只能干等**：登录窗 12 秒没有 `loadFinished` 会自己重载一次，
+  仍然不行就在状态栏直说「登录页没能加载出来」
+
+### 测试
+
+- 探针验证：旧窗不销毁时连开三窗，加载耗时 2458 / 464 / 554 ms，
+  修复前第二窗 10 秒超时、无 `loadFinished`
+
 ## [1.3.5] — 2026-12-12
 
 ### 修复

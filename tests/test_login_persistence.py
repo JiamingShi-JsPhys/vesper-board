@@ -135,3 +135,58 @@ def test_reqid_is_never_replayed():
     assert not _replay_allowed(".iam.westlake.edu.cn", "REQID")
     assert _replay_allowed(".iam.westlake.edu.cn", "usk")
     assert _replay_allowed("ams.westlake.edu.cn", "SESSION")
+
+
+def test_login_profile_is_built_once(monkeypatch, tmp_path):
+    """同名 QWebEngineProfile 建第二个，页面就永远白屏（拿不到网络栈）。
+
+    所以登录窗必须共用同一个 profile 实例：这里把 profile 类换成替身，
+    数一数同一个名字到底建了几次。
+    """
+    from pathlib import Path
+
+    from wsdock.ui import login
+
+    created: list[str] = []
+
+    class _Signal:
+        def connect(self, *_args, **_kwargs):
+            pass
+
+    class _Store:
+        cookieAdded = _Signal()
+
+    class _FakeProfile:
+        downloadRequested = _Signal()
+
+        class HttpCacheType:
+            MemoryHttpCache = "memory"
+
+        class PersistentCookiesPolicy:
+            NoPersistentCookies = "none"
+
+        def __init__(self, name: str) -> None:
+            created.append(name)
+            self.name = name
+            self.storage = ""
+
+        def setPersistentStoragePath(self, storage) -> None:
+            self.storage = str(storage)
+
+        def setHttpCacheType(self, _mode) -> None:
+            pass
+
+        def setPersistentCookiesPolicy(self, _policy) -> None:
+            pass
+
+        def cookieStore(self):
+            return _Store()
+
+    monkeypatch.setattr(login, "QWebEngineProfile", _FakeProfile)
+    monkeypatch.setattr(login, "_PROFILES", {})
+
+    first = login._profile_for("wsdock-login", Path(tmp_path))
+    second = login._profile_for("wsdock-login", Path(tmp_path))
+
+    assert first is second
+    assert created == ["wsdock-login"]

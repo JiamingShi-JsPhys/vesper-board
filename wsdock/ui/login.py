@@ -127,13 +127,66 @@ def _replay_allowed(record_domain: str, name: str) -> bool:
     return key not in _SKIP_REPLAY
 
 
-def clear_web_sessions() -> None:
-    """登出时清掉还活着的登录窗的 cookie 与页面缓存。"""
+# 一个进程里同名 profile 只能有一个：Chromium 把「名字 + 存储目录」当成一把
+# 独占锁。再建一个同名的 QWebEngineProfile，第二个页面拿不到网络栈——URL 会
+# 变，但 loadFinished 永远不来，界面上就是一片白（实测第二次点登录必白屏）。
+_PROFILES: "dict[str, QWebEngineProfile]" = {}
+
+
+def _deny_download(item) -> None:
+    """登录窗不需要下载任何东西；拒绝掉，避免被页面诱导落盘。"""
+    try:
+        log.warning("登录窗拒绝下载：%s", item.url().host())
+        item.cancel()
+    except RuntimeError:
+        pass
+
+
+def _relay_cookie(profile, cookie) -> None:
+    """profile 是共享的，cookie 要按 profile 分发给还活着的窗口。"""
     for window in list(_LIVE_WINDOWS):
         try:
-            window.profile.cookieStore().deleteAllCookies()
-            window.profile.clearHttpCache()
+            if window.profile is profile:
+                window._on_cookie(cookie)
         except RuntimeError:                 # 窗口已经被 Qt 回收
+            continue
+
+
+def _profile_for(name: str, storage) -> QWebEngineProfile:
+    profile = _PROFILES.get(name)
+    if profile is not None:
+        return profile
+    profile = QWebEngineProfile(name)
+    profile.setPersistentStoragePath(str(storage))
+    # 页面缓存只放内存：磁盘上不留 Canvas / AMS 的页面内容
+    profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+    # 只放内存：Chromium 的 cookie 库是明文的，落盘等于把账号钥匙摊在磁盘上。
+    # 登录时我们用 cookieAdded 实时抓下来，再经 DPAPI 存进 canvas/ams_session.bin。
+    profile.setPersistentCookiesPolicy(
+        QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+    profile.cookieStore().cookieAdded.connect(
+        lambda cookie, p=profile: _relay_cookie(p, cookie))
+    profile.downloadRequested.connect(_deny_download)
+    _PROFILES[name] = profile
+    return profile
+
+
+def _retire_previous() -> None:
+    """同一时刻只留一个登录窗：旧窗还在跑同一个 SSO 流程，会和新窗抢会话。"""
+    for window in list(_LIVE_WINDOWS):
+        try:
+            window.reject()
+        except RuntimeError:
+            continue
+
+
+def clear_web_sessions() -> None:
+    """登出时清掉登录用的 profile 里的 cookie 与页面缓存。"""
+    for profile in list(_PROFILES.values()):
+        try:
+            profile.cookieStore().deleteAllCookies()
+            profile.clearHttpCache()
+        except RuntimeError:                 # 已经被 Qt 回收
             continue
 
 
@@ -229,6 +282,9 @@ class LoginWindow(QDialog):
 
         self.setWindowTitle("登录 Canvas · Vesper Board" if mode == "canvas"
                             else "登录 AMS · Vesper Board")
+        # 先把上一扇登录窗关掉再建 profile：两个窗跑同一条 SSO 链只会互相抢
+        # 会话，而且旧窗里的 profile 一旦还活着，同名的新 profile 就建不出来。
+        _retire_previous()
         _LIVE_WINDOWS.add(self)
         # 悬浮球和面板都是置顶窗口；登录窗如果只是普通对话框，会被压在它们下面，
         # 学校的输入框正好被挡住。让它自己也置顶，并在 showEvent 里提到最前。
@@ -264,36 +320,17 @@ class LoginWindow(QDialog):
         root.addWidget(header)
 
         if seed:
-            self.profile = QWebEngineProfile("wsdock-login", self)
-            self.profile.setPersistentStoragePath(str(paths.web_profile_dir()))
-            # 页面缓存只放内存：磁盘上不留 Canvas / AMS 的页面内容
-            self.profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-            # 只放内存：Chromium 的 cookie 库是明文的，落盘等于把账号钥匙摊在磁盘上。
-            # 登录时我们用 cookieAdded 实时抓下来，再经 DPAPI 存进 canvas/ams_session.bin。
-            self.profile.setPersistentCookiesPolicy(
-                QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
-            )
+            # 种子窗用 web-profile 根目录，和历史目录保持一致
+            self.profile = _profile_for("wsdock-login", paths.web_profile_dir())
         else:
-            # 主动登录也必须用命名 profile：Qt 的默认 profile 在本机会卡在
-            # 空白页（页面一直不进 loadFinished）。给一个独立目录，天然没有
-            # 旧 cookie，也不会和静默续期抢同一个 profile。
-            #
-            # 名字固定、不带 id(self)：带上实例 id 等于每次登录都在磁盘上多造
-            # 一个目录，而 Qt 不会替我们删——开几次登录窗就攒几个。
+            # 「一次性」窗（自检 / 静默续期）放独立子目录：天然没有旧 cookie，
+            # 也不会把上一轮的登录状态带回来。
             name = "wsdock-login-active"
-            self.profile = QWebEngineProfile(name, self)
-            self.profile.setPersistentStoragePath(
-                str(paths.web_profile_dir() / name))
-            self.profile.setHttpCacheType(
-                QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-            self.profile.setPersistentCookiesPolicy(
-                QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
-            )
+            self.profile = _profile_for(
+                name, paths.web_profile_dir() / name)
         self._cookie_store = self.profile.cookieStore()
-        self._cookie_store.cookieAdded.connect(self._on_cookie)
         if seed:
             self._seed_cookies()
-        self.profile.downloadRequested.connect(self._deny_download)
 
         self.page = _LoginPage(self.profile, self)
         self.view = QWebEngineView(self)
@@ -330,6 +367,15 @@ class LoginWindow(QDialog):
         self._timer.timeout.connect(self._check)
         self._timer.start()
 
+        # 白屏兜底：正常 0.5～2 秒就 loadFinished，十几秒还没动静说明渲染或
+        # 网络栈没起来。与其让用户盯着一片白，不如自己重载一次。
+        self._loaded_once = False
+        self._stall_retries = 0
+        self._watchdog = QTimer(self)
+        self._watchdog.setSingleShot(True)
+        self._watchdog.timeout.connect(self._on_load_stalled)
+        self._watchdog.start(12000)
+
         QTimer.singleShot(800, self._cookie_store.loadAllCookies)
         log.info("登录窗构建 %.0f ms", (time.perf_counter() - _t0) * 1000)
         self._t_open = time.perf_counter()
@@ -347,15 +393,6 @@ class LoginWindow(QDialog):
             return
         self.raise_()
         self.activateWindow()
-
-    @staticmethod
-    def _deny_download(item) -> None:
-        """登录窗不需要下载任何东西；拒绝掉，避免被页面诱导落盘。"""
-        try:
-            log.warning("登录窗拒绝下载：%s", item.url().host())
-            item.cancel()
-        except RuntimeError:
-            pass
 
     def _seed_cookies(self) -> None:
         """内存 profile 没有磁盘 cookie，静默续期会变成要求重新登录。
@@ -444,10 +481,30 @@ class LoginWindow(QDialog):
         self._check()
 
     def _on_loaded(self, ok: bool) -> None:
+        self._loaded_once = True
+        self._watchdog.stop()
         log.info("登录页加载完成 %.0f ms（ok=%s）",
                  (time.perf_counter() - getattr(self, "_t_open", time.perf_counter())) * 1000, ok)
         self.progress.emit()
         self._check()
+
+    def _on_load_stalled(self) -> None:
+        """十几秒都没有 loadFinished：页面停在白屏。重载一次，再不行就直说。"""
+        if self._done or self._loaded_once:
+            return
+        if self._stall_retries < 1:
+            self._stall_retries += 1
+            log.warning("登录页 12 秒没有加载完成，重新加载一次")
+            current = self.view.url()
+            if current.isValid() and not current.isEmpty():
+                self.view.reload()
+            else:
+                self.view.setUrl(
+                    QUrl(CANVAS_START if self.mode == "canvas" else AMS_START))
+            self._watchdog.start(15000)
+            return
+        log.warning("登录页重载后仍然没有加载完成，提示用户重试")
+        self.status.setText("登录页没能加载出来，请关闭本窗口再试一次。")
 
     def _check(self) -> None:
         try:

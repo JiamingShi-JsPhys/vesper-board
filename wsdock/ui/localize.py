@@ -1106,6 +1106,8 @@ _MORE.update({
     "已到 AMS，但会话还没生效，完成登录后会自动继续…":
         "Reached AMS, but the session is not active yet — sign-in continues automatically.",
     "还在等待 AMS 登录完成…": "Still waiting for AMS sign-in…",
+    "登录页没能加载出来，请关闭本窗口再试一次。":
+        "The sign-in page didn't load. Close this window and try again.",
     "ams 复用登录超时，先只保存 Canvas":
         "AMS reuse timed out — saving the Canvas session only",
     # -- 文件处理结果

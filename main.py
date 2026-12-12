@@ -1862,6 +1862,14 @@ def _main() -> int:
             login.raise_()
             window._login = login          # 保住引用，别被回收
 
+            # 关窗后放开：留着的话每次登录都会多一个登录窗对象和它的计时器。
+            # （profile 本身是进程内单例，不会因为窗口回收而失效。）
+            def _release(*_args, w=window, current=login):
+                if getattr(w, "_login", None) is current:
+                    w._login = None
+
+            login.finished.connect(_release)
+
         window.login_requested.connect(_open_login)
         worker.log.connect(lambda text: logging.getLogger("wsdock.worker").info("%s", text))
         app.aboutToQuit.connect(worker.stop)
