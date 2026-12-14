@@ -242,7 +242,9 @@ class Sidebar(QFrame):
         super().__init__(parent)
         self.setObjectName("side")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedWidth(252)
+        # 英文的品牌名 "Vesper Board" 比「晚星看板」宽 49px，252 会把名字切掉；
+        # 英文侧栏加宽 44px，导航项（Schedule / Homework / Messages）也宽一些。
+        self.setFixedWidth(308 if i18n.LANG == "en" else 252)
         self.setStyleSheet(
             "QFrame#side { background: %s; border: 1px solid %s;"
             " border-radius: 20px; }" % (theme.glass_bg(16), theme.card_border()))

@@ -132,6 +132,9 @@ def _alert(parent, title: str, text: str, *, error: bool = False) -> None:
     box.setIcon(QMessageBox.Icon.Warning if error else QMessageBox.Icon.Information)
     box.setWindowTitle(translate(title))
     box.setText(translate(text))
+    # 带数字的句子（「删除 3 条记录（含备份）。」）只查静态表翻不出来，
+    # 得让 localize 再走一遍带参数的 PATTERNS。
+    localize_widget(box)
     box.addButton(translate("确定"), QMessageBox.ButtonRole.AcceptRole)
     box.exec()
 
@@ -184,6 +187,10 @@ def _tiny(text: str, tip: str = "") -> QPushButton:
     button.setFont(theme.font(9))
     button.setFixedHeight(22)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
+    # 「更改…」翻成 "Change…" 会长一截；不按目标语言的宽度留位置，
+    # 布局就会把它压到 sizeHint 以下，末字被切掉。
+    button.setMinimumWidth(
+        button.fontMetrics().horizontalAdvance(translate(text)) + 12)
     if tip:
         button.setToolTip(tip)
     button.setStyleSheet(
@@ -2428,7 +2435,10 @@ class ConvertPage(Page, DropArea):
         out_row.setContentsMargins(0, 0, 0, 0)
         out_row.setSpacing(4)
         out_label = _label("输出到", 9, weight=QFont.Weight.DemiBold)
-        out_label.setFixedWidth(52)
+        # 中文「输出到」52px 刚好，"Output" 更宽一截。只给 minimumWidth 不够：
+        # 右侧路径带 stretch，布局照样能把它压到 sizeHint 以下。按目标语言取宽。
+        out_label.setFixedWidth(max(
+            52, out_label.fontMetrics().horizontalAdvance(translate("输出到")) + 4))
         out_row.addWidget(out_label)
         self._out_label = _muted("", 9)
         out_row.addWidget(self._out_label)

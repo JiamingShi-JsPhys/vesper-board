@@ -185,3 +185,44 @@ def test_dynamic_button_text_translates(en_shell):
     panel.add_files([])                    # 触发 _refresh_submit
     assert CJK.search(panel.submit_btn.text()) is None, panel.submit_btn.text()
     assert panel.submit_btn.text() == "Submit files"
+
+
+def test_brand_label_fits_its_english_text(en_shell, app):
+    """侧栏品牌名："Vesper Board" 比「晚星看板」宽 49px，252 宽会切字。"""
+    from PySide6.QtWidgets import QLabel
+
+    en_shell.resize(1160, 760)
+    en_shell.show()
+    app.processEvents()
+    labels = [w for w in en_shell.findChildren(QLabel)
+              if w.text() == "Vesper Board" and w.isVisible()]
+    assert labels, "英文界面里找不到品牌名标签"
+    for label in labels:
+        need = label.fontMetrics().horizontalAdvance(label.text()) + 2
+        assert label.width() >= need, (
+            "品牌名标签 %dpx 装不下 %dpx 的 Vesper Board"
+            % (label.width(), need))
+
+
+def test_message_box_body_is_translated(app):
+    """确认框正文不在子控件上：localize_widget 必须直接换 text()。
+
+    删记录的确认句带数字，只能命中模板；以前只翻子控件，正文原样留中文。
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    from wsdock import i18n
+    from wsdock.ui.localize import localize_widget
+
+    body = ("删除 3 条记录（含备份）。\n\n只删记录与备份，已经处理好的文件"
+            "不会被改动；删掉之后就不能再撤销对应的执行了。")
+    box = QMessageBox()
+    box.setText(body)
+    i18n.set_language("en")
+    try:
+        localize_widget(box)
+        assert CJK.search(box.text()) is None, box.text()
+        assert box.text().startswith("Delete 3 records")
+    finally:
+        i18n.set_language("zh")
+        box.deleteLater()

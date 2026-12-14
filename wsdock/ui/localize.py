@@ -860,7 +860,8 @@ def _apply_text(widget, attribute: str, getter, setter) -> None:
 def localize_widget(root) -> None:
     """对控件树做一次翻译；切回中文时用保存的原文恢复。"""
     from PySide6.QtWidgets import (
-        QAbstractButton, QComboBox, QLabel, QLineEdit, QMenu, QWidget,
+        QAbstractButton, QComboBox, QLabel, QLineEdit, QMenu, QMessageBox,
+        QWidget,
     )
 
     english = i18n.LANG == "en"
@@ -892,10 +893,18 @@ def localize_widget(root) -> None:
             # 对话框和主窗口的标题栏也是界面文字，别让它留在中文
             _apply_text(widget, "vb_title", widget.windowTitle,
                         widget.setWindowTitle)
-        if widget.isWindow():
-            # 对话框和主窗口的标题栏也是界面文字，别让它留在中文
-            _apply_text(widget, "vb_title", widget.windowTitle,
-                        widget.setWindowTitle)
+        if isinstance(widget, QMessageBox):
+            # QMessageBox 的正文不在任何子控件上，`_apply_text` 走 QLabel 那条
+            # 路翻不到它；确认框的句子还带数字，只有这里能按模板换掉。
+            current = widget.text()
+            translated = translate(current)
+            if translated != current:
+                widget.setText(translated)
+            detail = widget.informativeText()
+            if detail:
+                translated = translate(detail)
+                if translated != detail:
+                    widget.setInformativeText(translated)
         if isinstance(widget, ElidedLabel):
             # 自绘控件，不继承 QLabel：只有声明过要翻的那几个才进表
             if widget.translatable:

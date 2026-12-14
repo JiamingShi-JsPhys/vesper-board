@@ -446,6 +446,10 @@ class _EventDialog(QDialog):
             translate("取消"))
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText(
             translate("保存"))
+        # 英文 "Cancel" 比「取消」宽，Qt 给的默认宽会差 6px 把末字切掉。
+        for standard in (QDialogButtonBox.StandardButton.Cancel,
+                         QDialogButtonBox.StandardButton.Ok):
+            buttons.button(standard).setMinimumWidth(92)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         box.addWidget(buttons)

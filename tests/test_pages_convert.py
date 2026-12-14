@@ -1195,3 +1195,32 @@ def test_ask_name_dialog_is_translated(app, monkeypatch):
     assert seen["title"] == "Save as preset"
     assert "Name this queue" in seen["labels"]
     assert "Save" in seen["buttons"] and "Cancel" in seen["buttons"]
+
+
+def test_out_row_fits_english_labels(app, data):
+    """"输出到 / 更改…" 的英文比中文宽：标签和按钮都不能被压到切字。"""
+    from wsdock import i18n
+    from wsdock.settings import Settings
+    from wsdock.ui.pages.convert import ConvertPage
+
+    i18n.set_language("en")
+    page = ConvertPage(settings=Settings())
+    page.resize(1160, 760)
+    page.show()
+    app.processEvents()
+    try:
+        from PySide6.QtWidgets import QLabel
+
+        labels = [w for w in page.findChildren(QLabel) if w.text() == "Output"]
+        assert labels, "英文界面里找不到 Output 标签"
+        for out_label in labels:
+            assert out_label.width() >= out_label.fontMetrics().horizontalAdvance(
+                "Output") + 2, "「输出到」标签被压窄"
+        button = page._out_btn
+        assert button.text() == "Change…"
+        assert button.width() + 2 >= button.sizeHint().width(), (
+            "更改按钮 %dpx < sizeHint %dpx" % (button.width(),
+                                               button.sizeHint().width()))
+    finally:
+        page.shutdown()
+        i18n.set_language("zh")
