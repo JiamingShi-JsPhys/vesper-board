@@ -29,7 +29,7 @@ from ...models import Lesson, Snapshot
 from ... import timefmt
 from ...timefmt import to_local
 from .. import theme
-from ..localize import translate
+from ..localize import localize_widget, translate
 from ..kit import Page, _label, _muted, ams_hint
 from ..widgets import ElidedLabel, EmptyState
 
@@ -561,6 +561,17 @@ class AgendaPage(Page):
             return []
 
     def _new_event(self) -> None:
+        # 槽函数里抛异常会被 Qt 直接丢掉，界面上只表现为「点了没反应」。
+        # 1.3.6 就栽在这里：localize_widget 忘了 import，点按钮什么都不会发生。
+        try:
+            self._open_event_dialog()
+        except Exception as exc:                # noqa: BLE001 - 兜住整条链路
+            logging.getLogger("wsdock.courses").error(
+                "新建日程失败：%s", exc, exc_info=True)
+            QMessageBox.warning(self, translate("没能新建日程"),
+                                translate("打开新建日程窗口时出错，请重试。"))
+
+    def _open_event_dialog(self) -> None:
         today = datetime.now().date()
         dialog = _EventDialog(self, today)
         # 对话框是点按钮才创建的，全局 localize 扫描不会经过它；

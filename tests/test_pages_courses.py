@@ -39,6 +39,28 @@ def page(app, tmp_path, monkeypatch):
     vault.reset_cache()
 
 
+def test_new_event_button_really_opens_the_dialog(page, monkeypatch):
+    """点「＋ 新建日程」必须真的弹出对话框。
+
+    Qt 会把槽函数里的异常直接丢掉，界面上只表现为「点了没反应」——
+    1.3.6 就是这样：localize_widget 忘了 import，按钮永远打不开窗口。
+    这里把 exec() 换成桩，断言它确实被调用，而不是被异常提前打断。
+    """
+    from PySide6.QtWidgets import QDialog, QPushButton
+
+    opened = []
+
+    def fake_exec(self):
+        opened.append(self)
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    buttons = [b for b in page.findChildren(QPushButton) if "新建日程" in b.text()]
+    assert buttons, "日程页上找不到「新建日程」按钮"
+    buttons[0].click()
+    assert len(opened) == 1, "点击后没有打开新建日程对话框"
+
+
 def _monday() -> datetime:
     now = datetime.now()
     return (now - timedelta(days=now.weekday())).replace(

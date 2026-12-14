@@ -3,6 +3,22 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.7] — 2026-12-14
+
+### 修复
+
+- **日程页「＋ 新建日程」点了没反应**：`_new_event` 里调用了
+  `localize_widget(dialog)`，但 `courses.py` 只导入了 `translate`。`NameError`
+  被 Qt 的槽机制直接丢掉，界面上就是「按了什么都不发生」。这个洞从 1.3.3
+  就存在，1.3.3–1.3.6 全部受影响。补上导入，并给整条链路加兜底：以后同类
+  异常会写进日志、同时弹一句提示，不再静默失败
+
+### 测试
+
+- 新增 `test_new_event_button_really_opens_the_dialog`：把 `QDialog.exec`
+  换成桩，断言点击按钮后对话框确实被创建并执行
+- 全量 829 passed / 3 skipped
+
 ## [1.3.6] — 2026-12-12
 
 ### 修复

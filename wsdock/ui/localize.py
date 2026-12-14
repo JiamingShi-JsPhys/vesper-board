@@ -236,6 +236,9 @@ _EN = {
     "装好了，但没能启用": "Installed, but it could not be enabled",
     "没能装好": "Could not install it properly",
     "没能保存": "Could not save",
+    "没能新建日程": "Could not create the event",
+    "打开新建日程窗口时出错，请重试。":
+        "The new-event window failed to open — please try again.",
     "原因未知": "Unknown reason",
     "process 暂不支持": "process mode is not supported yet",
     "随包": "Bundled",
