@@ -3,11 +3,11 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.3.9] — 2026-12-14
 
 ### 修复
 
-- **英文界面逐页核对出的 5 处文本问题**（尚未发版）：
+- **英文界面逐页核对出的 5 处文本问题**：
   侧栏品牌名 `Vesper Board` 被 252px 的固定宽切掉（英文改 308px）；
   文件处理页「输出到」的 `Output` 与「更改…」的 `Change…` 被压窄；
   新建日程的 `Cancel` 差 6px；以及删除确认框正文仍是中文——`QMessageBox`
@@ -17,7 +17,7 @@
 ### 测试
 
 - 新增 3 条：品牌名宽度、确认框正文翻译、「输出到 / 更改」宽度
-- 全量 834 passed / 3 skipped
+- 全量 837 passed / 3 skipped
 
 ## [1.3.8] — 2026-12-14
 
