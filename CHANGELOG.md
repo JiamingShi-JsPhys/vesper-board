@@ -3,6 +3,24 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.8] — 2026-12-14
+
+### 修复
+
+- **英文模式下「存为预设」按钮文字被切**：侧栏固定 96px，装得下「存为预设」
+  四字，装不下 `Save as preset`／`Delete preset`，两端被裁成 `re as pre`。
+  现在侧栏跟着这颗按钮的实际字宽走（英文约 214px，中文仍是 96px），切语言
+  当场重算，不会留下一条按旧语言定死的宽度
+- **英文模式下「存为预设」弹窗仍说中文**：命名框是点按钮才现造的，全局控件树
+  扫描盖不到，只有标题过了 `translate()`，正文与「取消 / 保存」原样留中文。
+  现在构造完统一走 `localize_widget()`
+
+### 测试
+
+- 新增 `test_preset_action_rail_fits_the_english_label`（按字宽断言按钮不被裁）
+  与 `test_ask_name_dialog_is_translated`（英文下标题、正文、两个按钮全英文）
+- 全量 831 passed / 3 skipped
+
 ## [1.3.7] — 2026-12-14
 
 ### 修复

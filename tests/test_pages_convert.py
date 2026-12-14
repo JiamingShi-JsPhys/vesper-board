@@ -1143,3 +1143,55 @@ def test_the_tour_card_widens_so_english_buttons_are_not_squeezed(page):
     finally:
         i18n.set_language("zh")
         page._close_tour()
+
+
+def test_preset_action_rail_fits_the_english_label(app, data):
+    """英文的 Save as preset 比「存为预设」长：侧栏要跟着撑开，不能切字。"""
+    from wsdock import i18n
+    from wsdock.settings import Settings
+    from wsdock.ui.pages.convert import ConvertPage
+
+    i18n.set_language("en")
+    page = ConvertPage(settings=Settings())
+    try:
+        page._style_preset_action(False)
+        page.show()
+        app.processEvents()
+        button = page._preset_action
+        assert button.text() == "Save as preset"
+        # 真正会切字的是「按钮实际宽度 < 文字宽度 + 左右 padding」，
+        # 所以按字宽判，而不是只看栏宽。
+        need = button.fontMetrics().horizontalAdvance(button.text()) + 24
+        assert button.width() >= need, (
+            "按钮 %dpx 装不下 %dpx 的文字，两端会被裁"
+            % (button.width(), need))
+    finally:
+        page.shutdown()
+        i18n.set_language("zh")
+
+
+def test_ask_name_dialog_is_translated(app, monkeypatch):
+    """命名弹窗是点按钮才现造的，必须现场翻译正文与「取消 / 保存」。"""
+    from PySide6.QtWidgets import QDialog, QLabel, QPushButton
+
+    from wsdock import i18n
+    from wsdock.ui.pages.convert import _ask_name
+
+    seen = {}
+
+    def fake_exec(box):
+        seen["title"] = box.windowTitle()
+        seen["labels"] = [w.text() for w in box.findChildren(QLabel)]
+        seen["buttons"] = [b.text() for b in box.findChildren(QPushButton)]
+        return QDialog.DialogCode.Rejected
+
+    i18n.set_language("en")
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    try:
+        assert _ask_name(None, "存为预设", "给这条队列起个名字", "预设 1") == ""
+    finally:
+        i18n.set_language("zh")
+
+    assert seen["title"] == "Save as preset"
+    assert "Name this queue" in seen["labels"]
+    assert "Save" in seen["buttons"] and "Cancel" in seen["buttons"]

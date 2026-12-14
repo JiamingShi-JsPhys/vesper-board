@@ -118,6 +118,9 @@ def _ask_name(parent, title: str, text: str, default: str = "") -> str:
     ok.clicked.connect(box.accept)
     row.addWidget(ok)
     col.addLayout(row)
+    # 弹窗是点按钮才现造的，全局控件树扫描盖不到；不在这里翻一道，
+    # 英文模式下正文和「取消 / 保存」会原样留中文。
+    localize_widget(box)
     edit.returnPressed.connect(box.accept)
     if box.exec() == QDialog.DialogCode.Accepted:
         return edit.text().strip()
@@ -2407,6 +2410,8 @@ class ConvertPage(Page, DropArea):
         lane.addWidget(self._preset_actions)
         lane.addStretch(1)
         self._rail = rail
+        # 侧栏宽度是可变的：_fit_rail 会按预设按钮的字宽把它撑开
+        self._rail_w = 96
         panes.addWidget(rail, 0,
                         Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
         card.body.addWidget(self._panes_host)
@@ -3418,7 +3423,7 @@ class ConvertPage(Page, DropArea):
         title = getattr(self, "_rail_title", None)
         if title is None:
             return
-        title.setFixedWidth(96)
+        title.setFixedWidth(getattr(self, "_rail_w", 96))
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if self._preset_index is None:
             title.setText(translate("队列"))
@@ -3452,6 +3457,23 @@ class ConvertPage(Page, DropArea):
             self._preset_action.setText(text)
         self._preset_action.setToolTip(tip)
         self._preset_action.setStyleSheet(qss)
+        # 「Save as preset」比「存为预设」长一截：96px 的栏会把两端切掉，
+        # 只剩下 "re as pre"。按按钮自己的 sizeHint（已含 QSS 的左右 padding）
+        # 留位置，再补上 lane 两侧的边距。
+        self._fit_rail(self._preset_action.sizeHint().width() + 20)
+
+    def _fit_rail(self, need: int) -> None:
+        """侧栏宽度跟着最长的那颗按钮走，中文仍是原来的 96。"""
+        width = max(96, int(need))
+        if width == getattr(self, "_rail_w", 0):
+            return
+        self._rail_w = width
+        rail = getattr(self, "_rail", None)
+        if rail is not None:
+            rail.setFixedWidth(width)
+        title = getattr(self, "_rail_title", None)
+        if title is not None:
+            title.setFixedWidth(width)
 
     def _take_preset_action(self) -> None:
         """那颗按钮现在是什么意思，就做哪件事。"""
