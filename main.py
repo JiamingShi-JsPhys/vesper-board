@@ -1192,6 +1192,8 @@ class Dock(QWidget):
     def _on_busy(self, busy: bool) -> None:
         self._busy = bool(busy)
         self._refresh_ball_mode()
+        if getattr(self, "shell", None) is not None:
+            self.shell.set_busy(self._busy)
         if busy:
             self._say("refresh", t("say.refresh"), 8.0)
 
@@ -1843,6 +1845,7 @@ def _main() -> int:
         worker.detail_ready.connect(window.show_detail)
         worker.submitted.connect(window.on_submit_result)
         worker.downloaded.connect(window.on_download_result)
+        worker.busy.connect(window.set_busy)      # 调试窗也要有「刷新中…」
 
         def _open_login(mode: str) -> None:
             from wsdock.ui.login import LoginWindow

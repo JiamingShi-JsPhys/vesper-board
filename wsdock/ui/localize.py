@@ -126,6 +126,7 @@ _EN = {
     "消息": "Messages", "设置": "Settings", "插件": "Plugins", "插件中心": "Plugins",
     "搜索…": "Search…", "搜索": "Search",
     "刷新": "Refresh", "刷新数据": "Refresh data", "同步": "Sync",
+    "刷新中…": "Refreshing…",
     "登录": "Sign in", "登出": "Sign out", "重新登录": "Sign in again",
     "登录 Canvas": "Sign in to Canvas", "登录 AMS": "Sign in to AMS",
     "正在续期登录…": "Renewing session…", "未登录": "Not signed in",
@@ -848,19 +849,53 @@ def translate(text: str) -> str:
 
 
 # ---------------------------------------------------------------- widget pass
+_REVERSE_CACHE: dict[str, str] | None = None
+
+
+def _reverse_index() -> dict[str, str]:
+    """英文译文 → 中文原文。
+
+    给「切回中文」用：代码里 `setText(translate("队列"))` 这类文本从来没走过
+    中文→英文那一步，`vb_text_zh` 里没有原文，只能靠这张表翻回去。一词多译
+    （同一个英文对应多个中文）直接丢掉，宁可留英文也不还原成错的。
+    """
+    global _REVERSE_CACHE
+    if _REVERSE_CACHE is not None:
+        return _REVERSE_CACHE
+
+    tables = [_EN, _MORE, _BASE, localize_convert.TABLE]
+    reverse: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for table in tables:
+        for zh, en in table.items():
+            if not isinstance(zh, str) or not isinstance(en, str):
+                continue
+            if not en or en == zh or "%" in en or "%" in zh:
+                continue          # 模板不做反查：拿掉数字就认不出来
+            if en in reverse and reverse[en] != zh:
+                ambiguous.add(en)
+                continue
+            reverse[en] = zh
+    for en in ambiguous:
+        reverse.pop(en, None)
+    _REVERSE_CACHE = reverse
+    return reverse
+
+
 def _apply_text(widget, attribute: str, getter, setter) -> None:
     current = getter()
     if not current:
         return
-    applied = widget.property(attribute + "_applied")
-    source = widget.property(attribute + "_zh")
-    if current != applied:
-        # 首次或文本更新：当前值就是新的原文（可能是用户数据）。
-        source = current
-        widget.setProperty(attribute + "_zh", source)
-    translated = translate(source or current)
-    if translated != current:
-        setter(translated)
+    translated = translate(current)
+    if translated == current:
+        # 已经是对的语言（或本来就不用翻译）。这里**不能**把当前值记成
+        # 「中文原文」：像文件处理页那一格是代码里 `setText(translate("队列"))`
+        # 写进去的，英文模式下它的文本就是 "Queue"；一旦被记成原文，切回中文
+        # 时还原出来的还是 "Queue"——中文界面里那块英文就是这么留下的。
+        widget.setProperty(attribute + "_applied", current)
+        return
+    widget.setProperty(attribute + "_zh", current)
+    setter(translated)
     widget.setProperty(attribute + "_applied", translated)
 
 
@@ -873,21 +908,38 @@ def localize_widget(root) -> None:
 
     english = i18n.LANG == "en"
 
+    def back(text: str) -> str:
+        return _reverse_index().get(text) or text
+
     def restore(widget) -> None:
         text = widget.property("vb_text_zh")
-        if isinstance(text, str) and hasattr(widget, "setText"):
+        if isinstance(text, str) and text and hasattr(widget, "setText"):
             widget.setText(text)
+        elif hasattr(widget, "text") and hasattr(widget, "setText"):
+            # 没有存过原文：这段文字是代码里 `setText(translate(...))` 直接
+            # 写进去的英文，按反查表翻回中文（文件处理页那块 “Queue”）。
+            original = _reverse_index().get(widget.text())
+            if original:
+                widget.setText(original)
         placeholder = widget.property("vb_placeholder_zh")
-        if isinstance(placeholder, str) and hasattr(widget, "setPlaceholderText"):
+        if isinstance(placeholder, str) and placeholder and hasattr(
+                widget, "setPlaceholderText"):
             widget.setPlaceholderText(placeholder)
+        elif hasattr(widget, "placeholderText") and hasattr(
+                widget, "setPlaceholderText"):
+            widget.setPlaceholderText(back(widget.placeholderText()))
         tooltip = widget.property("vb_tooltip_zh")
-        if isinstance(tooltip, str):
+        if isinstance(tooltip, str) and tooltip:
             widget.setToolTip(tooltip)
+        elif widget.toolTip():
+            widget.setToolTip(back(widget.toolTip()))
         if isinstance(widget, QComboBox):
             for index in range(widget.count()):
                 original = widget.property("vb_item_%d_zh" % index)
-                if isinstance(original, str):
+                if isinstance(original, str) and original:
                     widget.setItemText(index, original)
+                else:
+                    widget.setItemText(index, back(widget.itemText(index)))
 
     from .widgets import ElidedLabel
 

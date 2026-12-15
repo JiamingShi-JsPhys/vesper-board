@@ -430,9 +430,12 @@ class TodayPage(Page):
 
     def __init__(self, parent=None) -> None:
         super().__init__("今天", "—", parent)
+        self._unread: dict[str, int] | None = None
+        self._snap: Snapshot | None = None
         self.login_btn = self.add_action("登录", lambda: self.login_requested.emit())
         self.login_btn.hide()
-        self.add_action("刷新", lambda: self.refresh_requested.emit())
+        self.refresh_btn = self.add_action("刷新",
+                                           lambda: self.refresh_requested.emit())
 
         self.search = QLineEdit()
         self.search.setFont(theme.font(9))
@@ -495,6 +498,19 @@ class TodayPage(Page):
         self.body.addLayout(self.unread_box)
         self.body.addStretch(1)
 
+    def set_unread(self, counts: dict[str, int] | None) -> None:
+        """只重画底部那条「未读 N 条」：读掉一条消息后首页要立刻跟上。"""
+        self._unread = counts
+        if self._snap is None:
+            return
+        _drop_layout(self.unread_box)
+        self._render_unread(self._snap)
+
+    def set_busy(self, busy: bool) -> None:
+        """刷新期间把按钮按成「刷新中…」：不然点了没反应，用户以为按钮坏了。"""
+        self.refresh_btn.setEnabled(not busy)
+        self.refresh_btn.setText(translate("刷新中…") if busy else translate("刷新"))
+
     def _columns(self) -> QHBoxLayout:
         cols = QHBoxLayout()
         cols.setSpacing(22)
@@ -529,7 +545,9 @@ class TodayPage(Page):
         return cols
 
     # ---------------------------------------------------------------- 数据
-    def apply_snapshot(self, snap: Snapshot) -> None:
+    def apply_snapshot(self, snap: Snapshot, unread: dict[str, int] | None = None) -> None:
+        self._unread = unread
+        self._snap = snap
         now = datetime.now()
         self.subtitle.setText("%d 月 %d 日 · 周%s" % (
             now.month, now.day, "一二三四五六日"[now.weekday()]))
@@ -597,18 +615,33 @@ class TodayPage(Page):
             self.lessons_box.addWidget(card)
 
         _drop_layout(self.unread_box)
-        canvas_notices = sum(1 for n in snap.notices if n.source == "canvas")
-        other_notices = len(snap.notices) - canvas_notices
-        if snap.notices:
+        self._render_unread(snap)
+        self._render_due(snap, now)
+
+    def _render_unread(self, snap: Snapshot) -> None:
+        """底部那条「未读 N 条」：只算本机还没读过的公告 / 通知。"""
+        # 未读要以「本机记的已读」为准，不能拿快照里公告的总条数当未读数：
+        # 那样读完一条它也照旧写「未读 N 条」，点刷新当然看不出变化。
+        counts = self._unread
+        if counts is None:                      # 只给了快照的调用方：退回旧口径
+            canvas = sum(1 for n in snap.notices if n.source == "canvas")
+            counts = {"announce": canvas, "notice": len(snap.notices) - canvas}
+        announce = int(counts.get("announce", 0))
+        notice = int(counts.get("notice", 0))
+        total = announce + notice
+        if total:
             row = CardRow(
-                "未读 %d 条" % len(snap.notices),
-                "公告 %d · 通知 %d" % (canvas_notices, other_notices),
+                "未读 %d 条" % total,
+                "公告 %d · 通知 %d" % (announce, notice),
                 "查看", theme.ACCENT, interactive=True)
             row.clicked.connect(lambda: self.navigate.emit("messages"))
             self.unread_box.addWidget(row)
 
+    def _render_due(self, snap: Snapshot, now: datetime) -> None:
+        """「要交」那一列：按截止时间排序的前五条。"""
         pending = [a for a in snap.assignments if not a.is_submitted and a.needs_submission]
         pending.sort(key=lambda a: (a.due_at is None, a.due_at or now))
+        _drop_layout(self.due_box)
         if not pending:
             self.due_box.addWidget(_muted("没有待交的作业", 8.5))
         for assignment in pending[:5]:
@@ -2363,7 +2396,7 @@ class Shell(QWidget):
         self.assignments.restore_requested.connect(self._restore)
         self.messages = MessagesPage()
         self.messages.open_url.connect(self._open_url)
-        self.messages.unread_changed.connect(self.sidebar.set_message_badge)
+        self.messages.unread_changed.connect(self._on_unread_changed)
         self.plugins = PluginsPage(self.registry)
         self.plugins.changed.connect(self._reload_plugins)
         self.settings_page = SettingsView(self._settings, registry=self.registry)
@@ -2612,6 +2645,15 @@ class Shell(QWidget):
 
     def _request_login(self) -> None:
         self.login_requested.emit("canvas" if not self._canvas_ok else "ams")
+
+    def _on_unread_changed(self, count: int) -> None:
+        """读掉一条消息：角标和首页那条「未读 N 条」一起跟着变。"""
+        self.sidebar.set_message_badge(count)
+        self.today.set_unread(self.messages.unread_counts())
+
+    def set_busy(self, busy: bool) -> None:
+        """后台在拉数据时把「刷新」按成「刷新中…」：给了反馈才不像按钮坏了。"""
+        self.today.set_busy(bool(busy))
 
     def set_auth(self, canvas_ok: bool, ams_ok: bool) -> None:
         """没登录就在「今天」右上角挂一个登录按钮，不弹窗、不拦路。"""
@@ -2877,11 +2919,12 @@ class Shell(QWidget):
         self.sidebar.set_user(snap.user_name)
         pending = sum(1 for a in view.assignments
                       if not a.is_submitted and a.needs_submission)
-        self.today.apply_snapshot(view)
         self.courses.apply_snapshot(view)
         self.assignments.set_archived(archived)
         self.assignments.apply_snapshot(view)
         self.messages.apply_snapshot(view)
+        # 先让消息页吸收快照，再拿它按「本机已读」算出的未读数去画首页那条。
+        self.today.apply_snapshot(view, self.messages.unread_counts())
         # 消息角标用「未读数」而不是通知总数：全部读过之后角标应该消失。
         self.sidebar.set_badges(pending, self.messages.unread_count("all"))
         self.set_auth(view.canvas_ok, view.ams_ok)

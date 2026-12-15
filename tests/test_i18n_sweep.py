@@ -226,3 +226,31 @@ def test_message_box_body_is_translated(app):
     finally:
         i18n.set_language("zh")
         box.deleteLater()
+
+
+def test_switching_back_to_chinese_leaves_no_english(en_shell, app):
+    """英文看过一遍再切回中文，界面里不能再留英文（「Queue」就是这么来的）。
+
+    代码里 `setText(translate("队列"))` 写进去的是 "Queue"；`_apply_text`
+    以前会把当前值当成「中文原文」记下来，切回中文时还原出来的还是 "Queue"。
+    """
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from wsdock import i18n
+    from wsdock.ui import localize as localize_mod
+
+    en_shell.open_page("convert")          # 这一页的右上角会写 translate("队列")
+    app.processEvents()
+
+    i18n.set_language("zh")
+    en_shell._on_settings_changed()
+    app.processEvents()
+
+    english = {value for value in localize_mod._EN.values()
+               if isinstance(value, str) and value}
+    leftovers = []
+    for widget in (en_shell.findChildren(QLabel) + en_shell.findChildren(QPushButton)):
+        text = widget.text()
+        if text and text in english:
+            leftovers.append(text)
+    assert leftovers == [], "切回中文后仍是英文：%s" % sorted(set(leftovers))

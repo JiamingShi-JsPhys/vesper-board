@@ -261,3 +261,43 @@ def test_leaving_the_plugin_page_cancels_the_load(shell, app):
     assert shell._pending_plugin == ""
     assert shell.loading.running is False
     assert shell.stack.currentWidget() is shell.today
+
+
+def _today_labels(shell) -> list[str]:
+    """首页上**看得见**的文案：被移出布局的旧卡片只是还没被 deleteLater 收走。"""
+    from PySide6.QtWidgets import QLabel
+
+    return [w.text() for w in shell.today.findChildren(QLabel)
+            if w.isVisibleTo(shell.today)]
+
+
+def test_reading_messages_clears_today_unread(shell, app):
+    """读完消息后首页那条「未读 N 条」必须消失。
+
+    首页以前拿的是快照里公告的**总条数**，等于「永远未读」：读掉一条不
+    清零、点刷新也看不出变化（1.3.13 前就是这个症状）。
+    """
+    snap = Snapshot(notices=[Notice(uid="n1", title="A"),
+                             Notice(uid="n2", title="B")],
+                    canvas_ok=True, ams_ok=True)
+    shell.apply_snapshot(snap)
+    app.processEvents()
+    assert any("未读 2 条" in text for text in _today_labels(shell)), _today_labels(shell)
+
+    shell.messages._mark_all_read()
+    app.processEvents()
+
+    assert shell.messages.unread_count("all") == 0
+    assert not any("未读" in text for text in _today_labels(shell)), \
+        "读完消息后首页还挂着未读条"
+
+
+def test_busy_switches_the_refresh_button(shell):
+    """刷新期间按钮要变成「刷新中…」并禁用：点了没反应最像按钮坏了。"""
+    shell.set_busy(True)
+    assert shell.today.refresh_btn.text() == "刷新中…"
+    assert shell.today.refresh_btn.isEnabled() is False
+
+    shell.set_busy(False)
+    assert shell.today.refresh_btn.text() == "刷新"
+    assert shell.today.refresh_btn.isEnabled() is True
