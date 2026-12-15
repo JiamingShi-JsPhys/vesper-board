@@ -336,7 +336,9 @@ Section "程序文件" SEC_APP
   ; 拉起新版本是这一步的最后动作。
   IfSilent 0 restart_done
   ${If} $RestartApp == "1"
-    Exec '"$INSTDIR\${APP_EXE}"'
+    ; 用 ExecShell 而不是 Exec：交给系统按「打开程序」的方式拉起，工作目录
+    ; 是程序自己的目录，也不会被安装器的进程树/作业对象带走。
+    ExecShell "open" "$INSTDIR\${APP_EXE}"
     StrCpy $RestartApp 0        ; .onInstSuccess 若也会跑，别再拉第二个
   ${EndIf}
 restart_done:
@@ -354,7 +356,7 @@ SectionEnd
 ; 不会撞上命名互斥量把「自己启动自己」挡掉。
 Function .onInstSuccess
   ${If} $RestartApp == "1"
-    Exec '"$INSTDIR\${APP_EXE}"'
+    ExecShell "open" "$INSTDIR\${APP_EXE}"
   ${EndIf}
 FunctionEnd
 
