@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QVBoxLayout,
                                QWidget)
@@ -104,6 +104,10 @@ class Coach(QWidget):
         # “Got it”）时卡片忽地缩一下。
         self._card_width = 360
         self._card.setFixedWidth(self._card_width)
+        self._refresh_pending = False
+        # 页面后加的子控件会盖在蒙版上面，布局变了洞也要重画：盯住宿主，
+        # 尺寸/布局一变就重新量一遍（合并到下一个事件循环，只跑一次）。
+        self._owner.installEventFilter(self)
         self._render()
 
     # ------------------------------------------------------------------
@@ -114,16 +118,24 @@ class Coach(QWidget):
             widget = target
         else:
             widget = getattr(self._owner, str(target), None)
-        if widget is None or not widget.isVisible():
+        if widget is None:
             return None
-        return widget
+        try:
+            return widget if widget.isVisible() else None
+        except RuntimeError:
+            # 页面重渲染过（刷新/换插件），旧控件的 C++ 对象已经没了：
+            # 当成「没得指」，别让 paintEvent 抛异常——那会导致整块蒙版不画。
+            return None
 
     def _target_rect(self):
         widget = self._target()
         if widget is None:
             return None
         # 目标可能在滚动区里、和蒙版不是父子关系；统一绕一圈全局坐标。
-        rect = QRect(widget.mapToGlobal(QPoint(0, 0)), widget.size())
+        try:
+            rect = QRect(widget.mapToGlobal(QPoint(0, 0)), widget.size())
+        except RuntimeError:         # 同上：控件已销毁
+            return None
         rect.moveTopLeft(self.mapFromGlobal(rect.topLeft()))
         if rect.width() < 24 or rect.height() < 24:
             return None          # 还没铺开或者没显示，别画一个退化的洞
@@ -152,6 +164,35 @@ class Coach(QWidget):
         super().resizeEvent(event)
         self._place()
 
+    def showEvent(self, event) -> None:            # noqa: N802
+        super().showEvent(event)
+        # 显示的那一刻页面常常还没走完布局：卡片位置和「洞」都是拿旧几何量
+        # 的，蒙版就画成整页压暗、一处没框。隔一个事件循环再量一次。
+        self._schedule_refresh()
+
+    def eventFilter(self, obj, event) -> bool:     # noqa: N802
+        if obj is self._owner and event.type() in (
+                QEvent.Type.Resize, QEvent.Type.Show,
+                QEvent.Type.LayoutRequest):
+            self._schedule_refresh()
+        return super().eventFilter(obj, event)
+
+    def _schedule_refresh(self) -> None:
+        if self._refresh_pending:
+            return
+        self._refresh_pending = True
+        QTimer.singleShot(0, self._refresh)
+
+    def _refresh(self) -> None:
+        """按当前几何重新量一遍：卡片尺寸、位置、蒙版上的洞。"""
+        self._refresh_pending = False
+        if not self.isVisible():
+            return
+        self.raise_()
+        self._fit_card()
+        self._card.adjustSize()
+        self._place()          # 里面会 update()，蒙版跟着重画
+
     # ------------------------------------------------------------------
     def _place(self) -> None:
         self._card.adjustSize()
@@ -161,6 +202,7 @@ class Coach(QWidget):
         if hole is None:
             card.move(max(0, (width - card.width()) // 2),
                       max(0, (height - card.height()) // 2))
+            self.update()
             return
         x = hole.center().x() - card.width() // 2
         x = max(16, min(x, width - card.width() - 16))
@@ -173,6 +215,9 @@ class Coach(QWidget):
         else:
             y = max(16, height - card.height() - 16)
         card.move(int(x), int(y))
+        # 卡片只是子控件，它自己挪位置不会让父控件的蒙版重画——洞留在原处，
+        # 看起来就是「框选和说明对不上」。
+        self.update()
 
     def _render(self) -> None:
         step = self._steps[self._index]
@@ -192,16 +237,22 @@ class Coach(QWidget):
         self._next.setText(translate("知道了" if last else "下一步"))
         self._prev.setEnabled(self._index > 0)
         self._skip.setVisible(not last)
-        self._fit_width()
+        self._fit_card()
         self._card.adjustSize()
         self._place()
         self.update()
 
-    def _fit_width(self) -> None:
-        """按底排（计数 + 三颗按钮）的最小宽度定卡片宽度。
+    def _fit_card(self) -> None:
+        """定卡片宽度与正文高度。
 
-        布局在空间不够时不会报错，只会把按钮压到比文字还窄——看着就是
-        「按钮叠在一起」。宁可让卡片宽一点，也不让字被切。
+        宽度按底排（计数 + 三颗按钮）的最小宽度来：布局在空间不够时不会
+        报错，只会把按钮压到比文字还窄——看着就是「按钮叠在一起」。英文的
+        “Don't show again” 一颗就要两百多像素，写死 360 一定会互相压住。
+
+        高度不能靠 `QLabel.sizeHint()`：换了宽度之后它还按上一次的宽度报高
+        度，卡片就按「旧宽度下两行」的高度定死，真铺开时三行塞进两行的高度，
+        末行被底排压住、首行被卡片上沿切掉。换行后的真实行数只有
+        `heightForWidth()` 知道，所以正文高度直接按最终宽度写死。
         """
         self._foot.invalidate()
         # 用 sizeHint 而不是 minimumSize：`_ghost` 们可能被显式设成很窄的
@@ -214,7 +265,11 @@ class Coach(QWidget):
         width = min(self._card_width, cap)
         if width != self._card.width():
             self._card.setFixedWidth(width)
-        self._body.setFixedWidth(width - 32)
+        body_width = max(120, width - 32)
+        self._body.setFixedWidth(body_width)
+        needed = self._body.heightForWidth(body_width)
+        if needed > 0 and needed != self._body.height():
+            self._body.setFixedHeight(needed)
 
     def _go(self, delta: int) -> None:
         if delta > 0 and self._index >= len(self._steps) - 1:

@@ -106,7 +106,10 @@ class _CourseBlock(QFrame):
             super().contextMenuEvent(event)
             return
         menu = QMenu(self)
-        action = menu.addAction("删除日程")
+        menu.setStyleSheet(theme.menu_qss())
+        # 菜单是右键那一下才造的，全局控件树扫描（localize_widget）跑不到它：
+        # 英文界面里曾经蹦出一颗中文的「删除日程」。
+        action = menu.addAction(translate("删除日程"))
         chosen = menu.exec(event.globalPos())
         if chosen is action:
             self.on_delete(self.event_id)

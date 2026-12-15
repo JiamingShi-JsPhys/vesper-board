@@ -178,3 +178,142 @@ def test_close_app_tour_returns_to_origin_page(app, monkeypatch, tmp_path):
     shell._show_app_tour(force=True)
     shell._close_app_tour()
     assert shell.stack.currentWidget() is origin      # 看完回到出发页
+
+
+# ---------------------------------------------------------------- 卡片排版
+# 1.3.9 的知识库 / 文件工具首启引导：卡片还是 360 宽、正文高度按上一次的
+# 宽度算，英文的长句与三颗按钮全挤在一起——末行被底排压住，按钮互相覆盖。
+def _english_coach(app, monkeypatch, body, owner_width=1200):
+    from PySide6.QtWidgets import QLabel, QWidget
+    from wsdock import i18n
+    from wsdock.ui import theme
+    from wsdock.ui.coach import Coach
+
+    monkeypatch.setattr(i18n, "LANG", "en")
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+    owner = QWidget()
+    owner.resize(owner_width, 720)
+    target = QLabel("目标", owner)
+    target.setGeometry(40, 40, 640, 30)
+    target.show()
+    owner.show()
+    coach = Coach(owner, [("把文件拿进来", body, target),
+                          ("能用什么，这里都列着", ["这批文件跑得动的操作都列在这里。"],
+                           target)])
+    coach.setGeometry(owner.rect())
+    coach.show()
+    for _ in range(3):
+        app.processEvents()
+    return owner, target, coach
+
+
+def test_coach_card_fits_its_footer_in_english(app, monkeypatch):
+    """底排（计数 + 三颗按钮）必须排得开，不互相压住。"""
+    owner, target, coach = _english_coach(
+        app, monkeypatch,
+        ["Drag them in here, or use + Files / + Folder. Ctrl+O picks files, "
+         "Ctrl+V pastes files or a folder, and dropping works too."])
+
+    card = coach._card
+    buttons = [coach._prev, coach._skip, coach._next]
+    assert all(button.isVisible() for button in buttons), \
+        "第 1 步的底排应该是 上一步 / 不再显示 / 下一步 三颗"
+    for button in buttons:
+        assert card.rect().contains(button.geometry()), \
+            "%r 超出卡片边界" % button.text()
+    for left, right in zip(buttons, buttons[1:]):
+        assert left.geometry().right() < right.geometry().left(), \
+            "%r 和 %r 压在一起了" % (left.text(), right.text())
+    # 卡片宽度至少要有底排 sizeHint 那么宽（含左右内边距）
+    assert card.width() >= coach._foot.sizeHint().width() + 32
+
+    coach.deleteLater()
+    owner.deleteLater()
+
+
+def test_coach_body_is_tall_enough_for_wrapped_english(app, monkeypatch):
+    """正文高度按最终宽度算：行数不够就会压在底排上。"""
+    owner, target, coach = _english_coach(
+        app, monkeypatch,
+        ["Drag them in here, or use + Files / + Folder. Ctrl+O picks files, "
+         "Ctrl+V pastes files or a folder, and dropping works from Explorer "
+         "too. Everything stays on this machine — nothing is uploaded."])
+
+    body = coach._body
+    needed = body.heightForWidth(body.width())
+    assert needed > 0
+    assert body.height() >= needed, "正文比它的位置高，末行会被底排切掉"
+    # 正文下沿不能越过底排上沿
+    assert body.geometry().bottom() < coach._count.geometry().top()
+
+    coach.deleteLater()
+    owner.deleteLater()
+
+
+def test_coach_paints_veil_and_hole(app, monkeypatch):
+    """蒙版要压暗整页，只在目标处留洞 + 一圈强调色描边。"""
+    owner, target, coach = _english_coach(
+        app, monkeypatch, ["正文"], owner_width=400)
+    owner.setStyleSheet("background: #FFFFFF;")
+
+    hole = coach._target_rect()
+    assert hole is not None, "目标显示着却算不出洞，蒙版会整页压暗、一处没框"
+
+    image = owner.grab().toImage()
+    outside = image.pixelColor(4, owner.height() - 6)
+    inside = image.pixelColor(hole.center())
+    assert inside.value() > outside.value() + 40, "洞里没有留白，蒙版盖住了目标"
+
+    # 描边是强调色（蓝），沿着洞的上沿能扫到
+    ring = [image.pixelColor(x, hole.top() + 2)
+            for x in range(hole.left() + 8, hole.right() - 8, 2)]
+    assert any(color.blue() > color.red() + 60 for color in ring), \
+        "洞的描边没画出来"
+
+    coach.deleteLater()
+    owner.deleteLater()
+
+
+def test_coach_remeasures_after_page_layout(app, monkeypatch):
+    """引导在页面布局之前建好时，卡片先居中；布局一落定就跟回目标。
+
+    1.3.9 的知识库首启引导正是这一步没做：卡片停在中间，目标没有被框住。
+    """
+    from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+    from wsdock import i18n
+    from wsdock.ui import theme
+    from wsdock.ui.coach import Coach
+
+    monkeypatch.setattr(i18n, "LANG", "en")
+    theme.install_qss_hook()
+    theme.apply_mode("dark")
+
+    owner = QWidget()
+    owner.resize(900, 600)
+    column = QVBoxLayout(owner)
+    header = QLabel("页头")
+    search = QLabel("搜索框")
+    search.setFixedHeight(30)
+    column.addWidget(header)
+    column.addWidget(search)
+    column.addStretch(1)
+
+    # 还没 show：目标不可见，卡片只能整页居中
+    coach = Coach(owner, [("搜索", ["按课程、作者或关键词搜索。"], search)])
+    coach.setGeometry(owner.rect())
+    centered = coach._card.geometry().top()
+
+    coach.show()
+    owner.show()
+    for _ in range(4):
+        app.processEvents()
+
+    hole = coach._target_rect()
+    assert hole is not None, "页面布局好了，洞还是没算出来"
+    assert coach._card.geometry().top() != centered, "卡片停在中间没跟回目标"
+    assert coach._card.geometry().top() > hole.bottom(), "卡片应该贴在洞的下方"
+
+    coach.deleteLater()
+    owner.deleteLater()

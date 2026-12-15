@@ -43,6 +43,16 @@ def test_translate_returns_chinese_when_not_english():
     assert translate("作业") == "作业"
 
 
+def test_item_counts_pick_singular_for_one():
+    """英语的单复数：知识库分组标题曾写成「Chemistry 1 items」。"""
+    i18n.set_language("en")
+    assert translate("1 项") == "1 item"
+    assert translate("共 1 项") == "1 item"
+    assert translate("共 15 项") == "15 items"
+    assert translate("1 个") == "1 item"
+    assert translate("1 个页面") == "1 page"
+
+
 def test_widget_tree_translates_and_restores():
     from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
@@ -119,7 +129,7 @@ def test_plugin_host_page_and_tour_are_english(app):
     """
     from wsdock.settings import Settings
     from wsdock.ui.shell import PluginHostPage
-    from wsdock.ui.tour import Coach
+    from wsdock.ui.coach import Coach
 
     class Registry:
         class Manifest:
@@ -791,3 +801,49 @@ def test_timetable_weekday_names_follow_the_language(app):
     # 日期那一列不受影响
     assert view.day_labels[0][1] == "12/7"
     view.deleteLater()
+
+
+# ------------------------------------------------------------ 现场造的弹层
+def test_on_demand_menu_is_translated_before_showing(app):
+    """右键菜单是点那一下才 new 的，控件树扫描追不上，必须显示前自己翻。
+
+    1.3.9 英文界面里右键自建日程，蹦出来的还是中文的「删除日程」。
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+
+    from wsdock.ui.localize import install_auto_localize
+
+    i18n.set_language("en")
+    install_auto_localize(app)
+
+    menu = QMenu()
+    action = menu.addAction("删除日程")
+    menu.popup(QPoint(0, 0))
+    app.processEvents()
+    try:
+        assert action.text() == "Delete event", action.text()
+    finally:
+        menu.close()
+        menu.deleteLater()
+
+
+def test_on_demand_menu_stays_chinese_in_chinese(app):
+    """中文界面不能被「自动翻译」反过来改成英文。"""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+
+    from wsdock.ui.localize import install_auto_localize
+
+    i18n.set_language("zh")
+    install_auto_localize(app)
+
+    menu = QMenu()
+    action = menu.addAction("删除日程")
+    menu.popup(QPoint(0, 0))
+    app.processEvents()
+    try:
+        assert action.text() == "删除日程"
+    finally:
+        menu.close()
+        menu.deleteLater()

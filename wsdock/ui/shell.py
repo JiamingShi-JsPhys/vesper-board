@@ -35,13 +35,12 @@ from ..models import Snapshot
 from ..settings import Settings
 from ..version import APP_VERSION
 from . import glyphs, theme
-from .coach import Coach as WindowCoach      # 整窗蒙版导览（首次使用）
+from .coach import Coach                    # 蒙版导览：全 APP 共用一份实现
 from .kit import (Card, CardRow, ClickRow, LinkRow, Page, _drop_layout, _hline,
                   _label, _muted, _score_text, ams_hint, brand_pixmap)
 from .widgets import ElidedLabel
 from .loading import LoadingOverlay
-from .localize import localize_widget, translate
-from .tour import Coach as PageCoach         # 插件页蒙版导览（drawer 0.6.4）
+from .localize import install_auto_localize, localize_widget, translate
 from .pages.ai_chat import AiChatPage
 from .pages.assignments import AssignmentsPage
 from .pages.convert import ConvertPage
@@ -242,9 +241,9 @@ class Sidebar(QFrame):
         super().__init__(parent)
         self.setObjectName("side")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        # 英文的品牌名 "Vesper Board" 比「晚星看板」宽 49px，252 会把名字切掉；
-        # 英文侧栏加宽 44px，导航项（Schedule / Homework / Messages）也宽一些。
-        self.setFixedWidth(308 if i18n.LANG == "en" else 252)
+        # 宽度跟着品牌行实际字宽走（见 _fit_width）：英文的品牌名比「晚星看板」
+        # 宽 49px，写死 252 会切字；写死 308 又会被版本号多出的一位挤掉 4px。
+        self.setFixedWidth(252)
         self.setStyleSheet(
             "QFrame#side { background: %s; border: 1px solid %s;"
             " border-radius: 20px; }" % (theme.glass_bg(16), theme.card_border()))
@@ -269,8 +268,10 @@ class Sidebar(QFrame):
             mark.setStyleSheet(
                 "background: %s; color: white; border-radius: 6px;" % theme.ACCENT.name())
         brand.addWidget(mark)
-        brand.addWidget(_label("晚星看板", 10.5, weight=QFont.Weight.DemiBold), 1)
-        brand.addWidget(_muted(APP_VERSION, 8))
+        self._brand_label = _label("晚星看板", 10.5, weight=QFont.Weight.DemiBold)
+        brand.addWidget(self._brand_label, 1)
+        self._version_label = _muted(APP_VERSION, 8)
+        brand.addWidget(self._version_label)
         root.addLayout(brand)
 
         find = QPushButton("搜索…")
@@ -362,6 +363,28 @@ class Sidebar(QFrame):
         user.addWidget(chevron)
         root.addWidget(user_box)
         self.user_box = user_box
+
+    # ---------------------------------------------------------------- 宽度
+    def refresh_language(self) -> None:
+        """语言/版本变了就重量一次宽度（英文品牌名更长）。"""
+        self._fit_width()
+
+    def _fit_width(self) -> None:
+        """侧栏宽度跟着品牌行实际字宽走。
+
+        品牌名 + 版本号是唯一会变长的一行：英文的 `Vesper Board` 比「晚星看板」
+        宽 49px，而版本号从 `1.3.9` 变成 `1.3.10` 又多一位——写死 252 切名字，
+        写死 308 差 4px。按两个标签的 sizeHint 求和，以后版本号再进位也不会切。
+        """
+        # 图标 22 + 两处间距 8+8 + 根边距 12+12 + 品牌行边距 6+6
+        # + 边框 1+1 + 取整余量 2：少算这两像素，标签就比字窄一点，末字被切。
+        edges = 22 + 8 + 8 + 24 + 12 + 4
+        need = (edges + self._brand_label.sizeHint().width()
+                + self._version_label.sizeHint().width())
+        # 导航项（Schedule / Homework / Messages / 插件名）也要放得下：
+        # 英文的基础宽度沿用 1.3.9 的 308，中文仍是 252。
+        base = 308 if i18n.LANG == "en" else 252
+        self.setFixedWidth(max(base, need))
 
     # ---------------------------------------------------------------- 更新
     def set_active(self, key: str) -> None:
@@ -1437,7 +1460,7 @@ class PluginHostPage(Page):
             return
         if not self._items:
             return
-        coach = PageCoach(self, self._tour_steps())
+        coach = Coach(self, self._tour_steps())
         coach.setGeometry(self.rect())
         coach.closed.connect(self._close_tour)
         self._tour = coach
@@ -1873,7 +1896,8 @@ class PluginHostPage(Page):
             filtered.append(item)
         self._filtered = filtered
         if self._count is not None:
-            self._count.setText(translate("共 %d 项") % len(filtered))
+            # 先套数字再翻译：模板里挑不了单复数，`1 项` 会变成「1 items」。
+            self._count.setText(translate("共 %d 项" % len(filtered)))
         self._render_list()
         if (self._selected_key is not None
                 and all(id(item) != self._selected_key for item in filtered)):
@@ -1927,7 +1951,7 @@ class PluginHostPage(Page):
             if label:
                 self.list_body.addLayout(
                     self._section(translate(label),
-                                  translate("%d 项") % len(items)))
+                                  translate("%d 项" % len(items))))
             for item in items:
                 # 插件给的 note 已经含「笔记 · 2 PDF」，优先用它；没有才按 badge/star 拼。
                 note = str(item.get("note") or "")
@@ -2386,7 +2410,12 @@ class Shell(QWidget):
 
         self._reload_plugins()
         self.open_page("today")
+        # 右键菜单 / 点开才建的对话框是后来才 new 的，控件树扫描追不上：
+        # 挂到应用上，显示前自动过一遍英文层。
+        install_auto_localize(QApplication.instance())
         localize_widget(self)          # 英文模式下把首次构建的文案统一翻译
+        # 译文定下来之后再量侧栏宽度：品牌名刚被换成更长的英文。
+        self.sidebar.refresh_language()
         # 首次使用的全 APP 导览（ui/coach.py）：等窗口真正显示出来再开讲，
         # 构造时控件还没有几何，蒙版的洞会画在左上角。
         self._tour = None
@@ -2575,6 +2604,7 @@ class Shell(QWidget):
         self.settings_changed.emit()
         self._apply_window_title()
         localize_widget(self)          # 语言切换后立刻重译/还原
+        self.sidebar.refresh_language()   # 品牌名长短随语言变，宽度跟着重算
         # 自绘控件（形象卡片、周视图的星期名）与按数据拼的行，英文层都够不着：
         # 切语言后各自重建一遍。
         self.convert.refresh_language()
@@ -2704,7 +2734,7 @@ class Shell(QWidget):
         if not force and getattr(self._settings, "app_tour_seen", False):
             return
         self._tour_return = self._current_key
-        coach = WindowCoach(self, self._app_tour_steps(), goto=self.open_page)
+        coach = Coach(self, self._app_tour_steps(), goto=self.open_page)
         coach.setGeometry(self.rect())
         coach.closed.connect(self._close_app_tour)
         self._tour = coach

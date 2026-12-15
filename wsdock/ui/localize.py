@@ -276,7 +276,7 @@ _EN = {
     "主地址": "Primary address", "备用地址": "Fallback address",
     "下载失败": "Download failed",
 
-    "全部 %s": "All %s", "共 %d 项": "%d items",
+    "全部 %s": "All %s",
     "搜索课程、笔记或作者…": "Search courses, notes or authors…",
     "从左边选一条资料": "Pick an item on the left",
     "点开后显示仓库、作者、Star 和下载入口":
@@ -367,7 +367,7 @@ _EN = {
     "未读 %d 条": "%d unread",
     "公告 %d · 通知 %d": "%d announcements · %d notices",
     "0 个": "0", "%d 个": "%d", "%d 个页面": "%d pages",
-    "%d 项": "%d items", "%d 项 · 点一下恢复": "%d · click to restore",
+    "%d 项 · 点一下恢复": "%d · click to restore",
     "提交 %d 个文件": "Submit %d files",
     "（%d 个）": "(%d)",
     "卸载 %s": "Uninstall %s", "启用 %s": "Enable %s", "安装 %s": "Install %s",
@@ -673,8 +673,9 @@ _PATTERNS = (
     (re.compile(r"^已保存到 (.+)$"), _fmt("Saved to %s")),
     (re.compile(r"^下载失败：(.+)$"), _fmt("Download failed: %s")),
     (re.compile(r"^第 (\d+) / (\d+) 步$"), _fmt("Step %s of %s")),
-    (re.compile(r"^(\d+) 项$"), _fmt("%s items")),
-    (re.compile(r"^共 (\d+) 项$"), _fmt("%s items")),
+    # 单复数：「1 item」「15 items」。这里必须排掉 `%s items` 的老写法，
+    # 不然英文界面会出现「Chemistry 1 items」。
+    (re.compile(r"^共 (\d+) 项$"), _item_count),
     (re.compile(r"^刷新失败：(.+)$"), _fmt("Refresh failed: %s")),
     (re.compile(r"^已刷新 (\d+) 条资料$"), _fmt("%s resources refreshed")),
     (re.compile(r"^加载失败：(.+)$"), _fmt("Load failed: %s")),
@@ -949,6 +950,42 @@ def localize_widget(root) -> None:
             action.setProperty("vb_action_applied", translated)
 
 
+# ------------------------------------------------------------ 现场造的弹层
+# `localize_widget()` 只在「页面搭好」那一刻扫一遍控件树。右键菜单、点开才
+# 出现的对话框都是之后才 new 出来的，扫描永远追不上创建——英文界面里因此
+# 冒出过中文的「删除日程」。这里挂在应用上：QMenu / QDialog 每次显示之前过
+# 一遍翻译。`localize_widget()` 自己记着「原文 / 已应用」，重复跑不会把英文
+# 再翻一次，也不会覆盖用户数据。
+_AUTO_INSTALLED = False
+
+
+def install_auto_localize(app) -> None:
+    """让现场造的菜单/对话框在显示前自动过一遍英文层（只装一次）。"""
+    global _AUTO_INSTALLED
+    if _AUTO_INSTALLED or app is None:
+        return
+
+    import logging
+
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QDialog, QMenu
+
+    log = logging.getLogger(__name__)
+
+    class _AutoLocalizer(QObject):
+        def eventFilter(self, obj, event) -> bool:      # noqa: N802
+            if (i18n.LANG == "en" and event.type() == QEvent.Type.Show
+                    and isinstance(obj, (QMenu, QDialog))):
+                try:
+                    localize_widget(obj)
+                except Exception:      # noqa: BLE001 - 翻译坏了不能挡住弹窗
+                    log.warning("显示前翻译失败：%r", obj, exc_info=True)
+            return False
+
+    # 父对象设成 app：过滤器随应用一起活到进程结束。
+    app.installEventFilter(_AutoLocalizer(app))
+    _AUTO_INSTALLED = True
+
 
 # ---------------------------------------------------------------------------
 # 追加词条（1.3.1）：主窗口、托盘、气泡、登录、更新、插件中心
@@ -1076,7 +1113,7 @@ _TEMPLATES.update({
     "提交结果：%s": "Submission: %s",
     "周%s": "%s",
     "插件：%s": "Plugin: %s",
-    "共 %d 项": "%s items",
+    # 「共 N 项」不进模板表：模板没法挑单复数，交给 _PATTERNS 里的 _item_count。
     "%s 的文件已经装好，但插件系统这次没能启动，它暂时不会出现。请重启本程序再看。":
         "%s installed, but the plugin system did not start this time, so it will "
         "not appear yet. Restart the app and look again.",
