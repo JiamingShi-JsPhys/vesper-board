@@ -606,6 +606,12 @@ def _notice_counts(match: re.Match) -> str:
         a, "" if a == "1" else "s", n, "" if n == "1" else "s")
 
 
+def _week_counts(match: re.Match) -> str:
+    """「本周 3 项 · 今天 1 项」：两组数各自决定单复数。"""
+    a, b = match.group(1), match.group(2)
+    return "%s item%s this week · %s today" % (a, "" if a == "1" else "s", b)
+
+
 _PATTERNS = (
     (re.compile(r"^正在思考…（(.+) · 可能要几十秒）$"),
      _fmt("Thinking… (%s — may take a while)")),
@@ -627,7 +633,7 @@ _PATTERNS = (
     (re.compile(r"^第 (\d+) 节 · (.+)$"), _fmt("Period %s · %s")),
     (re.compile(r"^待交 (\d+) 项 · 暂无截止$"), _fmt("%s to submit · no due date")),
     (re.compile(r"^待交 (\d+) 项 · 最近 (\d+) 天$"), _fmt("%s to submit · soonest in %s days")),
-    (re.compile(r"^本周 (\d+) 项 · 今天 (\d+) 项$"), _fmt("%s items this week · %s today")),
+    (re.compile(r"^本周 (\d+) 项 · 今天 (\d+) 项$"), _week_counts),
     (re.compile(r"^(\d+) 个$"), _item_count),
     (re.compile(r"^(\d+) 个页面$"), _page_count),
     (re.compile(r"^(\d+) 项$"), _item_count),
@@ -897,10 +903,9 @@ def localize_widget(root) -> None:
         if isinstance(widget, QMessageBox):
             # QMessageBox 的正文不在任何子控件上，`_apply_text` 走 QLabel 那条
             # 路翻不到它；确认框的句子还带数字，只有这里能按模板换掉。
-            current = widget.text()
-            translated = translate(current)
-            if translated != current:
-                widget.setText(translated)
+            # 走 `_apply_text` 才记得住原文：同一个框显示第二次、或切回中文时
+            # 还能还原（1.3.10 之前这里是直接 setText，回不去）。
+            _apply_text(widget, "vb_text", widget.text, widget.setText)
             detail = widget.informativeText()
             if detail:
                 translated = translate(detail)
@@ -956,35 +961,41 @@ def localize_widget(root) -> None:
 # 冒出过中文的「删除日程」。这里挂在应用上：QMenu / QDialog 每次显示之前过
 # 一遍翻译。`localize_widget()` 自己记着「原文 / 已应用」，重复跑不会把英文
 # 再翻一次，也不会覆盖用户数据。
-_AUTO_INSTALLED = False
+_AUTO_FILTER = None          # (app, 过滤器)：换过 QApplication 要重装
 
 
 def install_auto_localize(app) -> None:
-    """让现场造的菜单/对话框在显示前自动过一遍英文层（只装一次）。"""
-    global _AUTO_INSTALLED
-    if _AUTO_INSTALLED or app is None:
+    """让现场造的菜单/对话框在显示前自动过一遍英文层（每个 app 只装一次）。"""
+    global _AUTO_FILTER
+    if app is None or (_AUTO_FILTER is not None and _AUTO_FILTER[0] is app):
         return
 
     import logging
 
-    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtCore import QEvent, QObject, Qt
     from PySide6.QtWidgets import QDialog, QMenu
 
     log = logging.getLogger(__name__)
 
     class _AutoLocalizer(QObject):
         def eventFilter(self, obj, event) -> bool:      # noqa: N802
-            if (i18n.LANG == "en" and event.type() == QEvent.Type.Show
-                    and isinstance(obj, (QMenu, QDialog))):
+            # 中文模式下也要过一遍：`localize_widget()` 在非英文时走的是
+            # 「恢复原文」，切回中文之后弹层才不会留着英文。
+            if event.type() == QEvent.Type.Show and isinstance(obj, (QMenu, QDialog)):
                 try:
                     localize_widget(obj)
+                    # 过滤器跑在对象自己的 showEvent 之前，此时它已经按中文
+                    # 定过尺寸了；换成更长的英文后要重新收一次边。
+                    if isinstance(obj, QDialog) and not obj.testAttribute(
+                            Qt.WidgetAttribute.WA_Resized):
+                        obj.adjustSize()
                 except Exception:      # noqa: BLE001 - 翻译坏了不能挡住弹窗
                     log.warning("显示前翻译失败：%r", obj, exc_info=True)
             return False
 
     # 父对象设成 app：过滤器随应用一起活到进程结束。
-    app.installEventFilter(_AutoLocalizer(app))
-    _AUTO_INSTALLED = True
+    _AUTO_FILTER = (app, _AutoLocalizer(app))
+    app.installEventFilter(_AUTO_FILTER[1])
 
 
 # ---------------------------------------------------------------------------

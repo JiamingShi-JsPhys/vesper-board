@@ -51,6 +51,9 @@ def test_item_counts_pick_singular_for_one():
     assert translate("共 15 项") == "15 items"
     assert translate("1 个") == "1 item"
     assert translate("1 个页面") == "1 page"
+    # 课表副标题是两组数，各自决定单复数
+    assert translate("本周 1 项 · 今天 1 项") == "1 item this week · 1 today"
+    assert translate("本周 3 项 · 今天 1 项") == "3 items this week · 1 today"
 
 
 def test_widget_tree_translates_and_restores():

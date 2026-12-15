@@ -3,6 +3,32 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 组织，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.11] — 2026-12-15
+
+1.3.10 发出去之后又对着改动做了一遍复核，补掉四处边角。
+
+### 修复
+
+- **重新量的计时器可能活过导览本身**：`QTimer.singleShot(0, self._refresh)`
+  只保住 Python 包装器，导览关掉（hide + deleteLater）后上一次排的计时器再响，
+  就是一句「Internal C++ object already deleted」。改成导览自己的子计时器，
+  收尾时一并停掉并摘掉宿主上的事件过滤器
+- **课表副标题的单复数**：`本周 1 项 · 今天 1 项` 还是「1 items this week」，
+  同一个毛病，两组数各自判单复数
+- **确认框正文还原不了**：1.3.10 顺手接上了「对话框显示前自动翻译」，但
+  `QMessageBox` 的正文是直接 setText，没记住原文——同一个框显示第二次或切回
+  中文就回不去。改走 `_apply_text`
+- **自动翻译的对话框按中文定过尺寸**：事件过滤器跑在对象自己的 `showEvent`
+  之前，换成更长的英文后没有重新收边；没被显式 resize 过的对话框补一次
+  `adjustSize()`。另外 `install_auto_localize()` 改成记住装给了哪个
+  QApplication，测试里换 app 不会静默失效
+- **空教程**：`Coach` 恢复到「没有步骤就直接收尾」，不再 IndexError
+
+### 测试
+
+- 新增 1 条（收尾后不再跟住宿主），单复数断言补上课表副标题
+- 全量 845 passed / 3 skipped
+
 ## [1.3.10] — 2026-12-15
 
 ### 修复

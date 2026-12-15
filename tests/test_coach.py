@@ -317,3 +317,28 @@ def test_coach_remeasures_after_page_layout(app, monkeypatch):
 
     coach.deleteLater()
     owner.deleteLater()
+
+
+def test_coach_stops_listening_after_finish(app, monkeypatch):
+    """关掉之后别再盯住宿主：调用方马上要 hide + deleteLater。
+
+    之前用 `QTimer.singleShot(0, self._refresh)` 排重新量，计时器只有 Python
+    包装器活着，导览被销毁后再响一次就是「Internal C++ object already deleted」。
+    """
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+
+    owner, target, coach = _english_coach(app, monkeypatch, ["正文"])
+
+    finished = []
+    coach.closed.connect(lambda: finished.append(True))
+    coach._finish()
+    assert finished == [True]
+    assert not coach._refresh_timer.isActive()
+
+    # 宿主再发一次布局请求，不该再把计时器点起来
+    QApplication.sendEvent(owner, QEvent(QEvent.Type.LayoutRequest))
+    assert not coach._refresh_timer.isActive(), "收尾后还在跟住宿主的布局"
+
+    coach.deleteLater()
+    owner.deleteLater()

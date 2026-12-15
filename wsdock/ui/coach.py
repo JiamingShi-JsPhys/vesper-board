@@ -104,7 +104,11 @@ class Coach(QWidget):
         # “Got it”）时卡片忽地缩一下。
         self._card_width = 360
         self._card.setFixedWidth(self._card_width)
-        self._refresh_pending = False
+        # 重新量的计时器（见 _schedule_refresh）：挂在 self 上，导览销毁时一起没。
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(0)
+        self._refresh_timer.timeout.connect(self._refresh)
         # 页面后加的子控件会盖在蒙版上面，布局变了洞也要重画：盯住宿主，
         # 尺寸/布局一变就重新量一遍（合并到下一个事件循环，只跑一次）。
         self._owner.installEventFilter(self)
@@ -113,6 +117,8 @@ class Coach(QWidget):
     # ------------------------------------------------------------------
     def _target(self):
         """这一条要指的控件；没显示出来就当没有，换成整页居中。"""
+        if not self._steps:
+            return None
         target = self._steps[self._index][2]
         if isinstance(target, QWidget):
             widget = target
@@ -166,6 +172,9 @@ class Coach(QWidget):
 
     def showEvent(self, event) -> None:            # noqa: N802
         super().showEvent(event)
+        # 页面后来加的子控件会盖在蒙版上面：显示时抬一次就够了，别在每次
+        # 重新量的时候都重排一遍子控件顺序（拖动窗口时会一帧一次）。
+        self.raise_()
         # 显示的那一刻页面常常还没走完布局：卡片位置和「洞」都是拿旧几何量
         # 的，蒙版就画成整页压暗、一处没框。隔一个事件循环再量一次。
         self._schedule_refresh()
@@ -178,17 +187,16 @@ class Coach(QWidget):
         return super().eventFilter(obj, event)
 
     def _schedule_refresh(self) -> None:
-        if self._refresh_pending:
-            return
-        self._refresh_pending = True
-        QTimer.singleShot(0, self._refresh)
+        # 计时器必须是自己的子对象：`QTimer.singleShot` 那种写法只有 Python
+        # 包装器活着，导览关掉（deleteLater）之后计时器一响就是
+        # 「Internal C++ object already deleted」。
+        if not self._refresh_timer.isActive():
+            self._refresh_timer.start()
 
     def _refresh(self) -> None:
         """按当前几何重新量一遍：卡片尺寸、位置、蒙版上的洞。"""
-        self._refresh_pending = False
         if not self.isVisible():
             return
-        self.raise_()
         self._fit_card()
         self._card.adjustSize()
         self._place()          # 里面会 update()，蒙版跟着重画
@@ -220,6 +228,9 @@ class Coach(QWidget):
         self.update()
 
     def _render(self) -> None:
+        if not self._steps:            # 数据驱动的页面可能给一条空教程
+            self._finish()
+            return
         step = self._steps[self._index]
         if len(step) > 3 and step[3] and self._goto is not None:
             self._goto(step[3])    # 跨页引导：先把要讲的页面切出来
@@ -279,6 +290,13 @@ class Coach(QWidget):
         self._render()
 
     def _finish(self) -> None:
+        # 走完/关掉就别再盯住宿主了：调用方随后会 hide + deleteLater，
+        # 这期间宿主的一次布局请求不该再惊动一个正在拆的控件。
+        try:
+            self._owner.removeEventFilter(self)
+        except RuntimeError:           # 宿主先没了
+            pass
+        self._refresh_timer.stop()
         self.closed.emit()
 
     # ------------------------------------------------------------------
