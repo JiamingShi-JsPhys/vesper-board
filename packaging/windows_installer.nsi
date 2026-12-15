@@ -1,4 +1,4 @@
-﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.3.11-setup.exe
+﻿; NSIS 安装脚本：dist\VesperBoard -> VesperBoard-1.3.12-setup.exe
 ; 用免安装的 NSIS 编译：
 ;   & "$env:TEMP\nsis\nsis-3.11\makensis.exe" packaging\windows_installer.nsi
 ;
@@ -20,9 +20,9 @@ Unicode True
 
 !define APP_NAME "晚星看板"
 !define APP_EXE "VesperBoard.exe"
-!define APP_VER "1.3.11"
+!define APP_VER "1.3.12"
 ; NSIS 的 VIProductVersion 要求四段数字，不能用 APP_VER 直接代替。
-!define APP_VER4 "1.3.11.0"
+!define APP_VER4 "1.3.12.0"
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VesperBoard"
 !define INNO_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4A61-3B7F-4C55-9A1E-5D0F2B8C7A31}_is1"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -241,24 +241,60 @@ FunctionEnd
 Section "程序文件" SEC_APP
   SectionIn RO
   Call ValidateInstDir
-  ; 升级时先结束正在运行的实例：否则文件被占用，新进程也会被单实例锁挡掉，
-  ; 用户看到的还是旧界面。
-  nsExec::Exec 'taskkill /IM ${APP_EXE} /F'
-  Pop $0
-  Sleep 600
-
-  ; 只清空「确实是我们自己的」目录：里面得有我们自己的主程序（含改名前的
-  ; WestlakeDock.exe）。用户如果把安装位置选在一个已有其它文件的目录——
-  ; 例如 `D://Apps`——这里不能替他把整个目录删掉。`uninstall.exe` 这种通用
-  ; 名字不算证据，别人的应用也有。
+  ; 先判断「这确实是我们自己的目录」——证据是主程序（含改名前的
+  ; WestlakeDock.exe）。必须**在删主程序之前**判断：下面为了确认进程退出会
+  ; 把 exe 删掉，删完再判断就永远为假，`RMDir /r` 会被跳过，旧版本留下的
+  ; 废弃文件就清不掉了。`uninstall.exe` 这种通用名字不算证据，别人的应用也有。
+  StrCpy $3 0
   ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
   ${OrIf} ${FileExists} "$INSTDIR\WestlakeDock.exe"
+    StrCpy $3 1
+  ${EndIf}
+
+  ; 升级时先结束正在运行的实例，而且是「确认结束了」才算数。
+  ; 只 taskkill + 固定 Sleep 不够：进程有时还在收尾，`RMDir /r` 对占用的文件
+  ; 是**静默跳过**，`File` 在 /S 模式下同样只跳过不报错——结果就是注册表和
+  ; `_internal` 都成了新版本，主程序还是旧 exe，用户看到「已更新」却仍在跑
+  ; 旧代码（1.3.11 那次更新就这样翻车过）。
+  ; 现在拿「能不能删掉主程序」当判据：删不掉就再 taskkill，最多等 10 秒；
+  ; 还不行就明确报错退出，绝不假装装好。
+  ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
+    StrCpy $2 0
+    ${Do}
+      Delete "$INSTDIR\${APP_EXE}"
+      ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+        ${ExitDo}
+      ${EndIf}
+      nsExec::Exec 'taskkill /IM ${APP_EXE} /F'
+      Pop $0
+      Sleep 500
+      IntOp $2 $2 + 1
+      ${If} $2 >= 20
+        SetErrorLevel 2
+        MessageBox MB_ICONSTOP|MB_OK "晚星看板还在运行，主程序文件被占用，这次更新没法替换它。$\r$\n$\r$\n请先退出晚星看板（托盘图标右键 → 退出），再重新运行这个安装包。"
+        Abort
+      ${EndIf}
+    ${Loop}
+    ; 刚退出的进程还会短暂占着映像，给系统一点时间松开句柄。
+    Sleep 300
+  ${EndIf}
+
+  ; 清空确认过是我们自己的目录（判据见上）。
+  ${If} $3 == 1
     RMDir /r "$INSTDIR"
   ${EndIf}
 
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File /r "..\dist\VesperBoard\*.*"
+
+  ; 拷完再确认主程序确实落地了：万一别的程序（杀软扫描、资源管理器）又把它
+  ; 占住，宁可在这里报错，也不要留下「版本号是新的、跑的是旧的」这种状态。
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+    SetErrorLevel 3
+    MessageBox MB_ICONSTOP|MB_OK "没能写入主程序文件，更新没有完成。$\r$\n$\r$\n请关闭晚星看板后重新运行这个安装包。"
+    Abort
+  ${EndIf}
 
   ; 升上来的机器可能留着旧名字的图标，指向已经被删掉的目录——点它只会
   ; 「没反应」，用户会以为新版坏了。同名图标下面马上会重建，这里只清旧名。
@@ -294,6 +330,16 @@ Section "程序文件" SEC_APP
   ; RMDir 删掉了，还留着的注册表项会变成「应用和功能」里一个指向空目录的
   ; 幽灵条目，这里顺手清掉。
   DeleteRegKey HKCU "${INNO_KEY}"
+
+  ; 应用内更新是静默安装，`.onInstSuccess` 在 /S 下不会跑（1.3.11 的两次自动
+  ; 更新实测都没能把程序拉起来）。这里补一次：注册表和快捷方式都写完了，
+  ; 拉起新版本是这一步的最后动作。
+  IfSilent 0 restart_done
+  ${If} $RestartApp == "1"
+    Exec '"$INSTDIR\${APP_EXE}"'
+    StrCpy $RestartApp 0        ; .onInstSuccess 若也会跑，别再拉第二个
+  ${EndIf}
+restart_done:
 SectionEnd
 
 Section "开机自动启动" SEC_AUTO
